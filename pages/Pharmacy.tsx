@@ -514,30 +514,66 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         batch.set(doc(db, 'avoirs_patient', avoirId), sanitizeData(newAvoir));
       }
 
-      // 5. Atomically Deduct Inventory Stock & Clear Soft Lock
-      items.forEach(it => {
-        const medId = it.id || it.medicationId;
-        const qty = it.quantity || 1;
-        const invItem = inventory.find(i => i.id === medId);
-        if (invItem && invItem.id) {
-          const newStock = Math.max(0, (invItem.stock || 0) - qty);
-          const newReserved = Math.max(0, (invItem.reservedStock || 0) - qty);
-          batch.update(doc(db, 'pharmacy_inventory', invItem.id), {
-            stock: newStock,
-            reservedStock: newReserved
-          });
-        }
-      });
+      // 5. Atomically Deduct Inventory Stock, Clear Soft Lock & Log to mouvements_stock (Idempotent via stock_deduit)
+      const stockAlreadyDeducted = Boolean((presc as any)?.stock_deduit === true);
+      const nowStockIso = new Date().toISOString();
+      if (!stockAlreadyDeducted) {
+        items.forEach(it => {
+          const medId = it.id || it.medicationId;
+          const qty = Math.max(1, Number(it.quantity) || 1);
+          const invItem =
+            inventory.find(i => i.id === medId) ||
+            inventory.find(i => (i.name || '').trim().toLowerCase() === (it.name || '').trim().toLowerCase());
+          if (invItem && invItem.id) {
+            const prevStock = Number(invItem.stock || 0);
+            const newStock = Math.max(0, prevStock - qty);
+            const newReserved = Math.max(0, (invItem.reservedStock || 0) - qty);
+            batch.update(doc(db, 'pharmacy_inventory', invItem.id), {
+              stock: newStock,
+              reservedStock: newReserved,
+              lastUpdated: nowStockIso
+            });
 
-      // 6. Mark as DELIVERED in pending_prescriptions (never delete, so clinical timelines & archives preserve the record)
+            // Traceability: immutable entry in `mouvements_stock`
+            const mvtRef = doc(collection(db, 'mouvements_stock'));
+            batch.set(mvtRef, sanitizeData({
+              id: mvtRef.id,
+              type: 'SORTIE',
+              stockCollection: 'pharmacy_inventory',
+              itemId: invItem.id,
+              itemName: invItem.name || it.name,
+              quantity: qty,
+              previousStock: prevStock,
+              newStock,
+              visite_id: (presc as any)?.visite_id || '',
+              acte_id: reqId,
+              acte_name: `Délivrance Pharmacie (${saleType}) : ${invItem.name || it.name}`,
+              user_id: user?.id || '',
+              user_name: user?.name || 'Pharmacien',
+              patientId: paymentRecord.patientId,
+              patientName: paymentRecord.patientName,
+              moduleSource: 'Pharmacie',
+              sourceDocCollection: 'payment_requests',
+              sourceDocId: reqId,
+              createdAt: nowStockIso
+            }));
+          }
+        });
+      }
+
+      // 6. Mark as DELIVERED in pending_prescriptions with idempotency flag `stock_deduit: true`
       const deliveredPatch = {
         status: 'DELIVERED',
         clinicalStatus: 'Délivré',
         isDelivered: true,
         paymentStatus: 'PAID',
         isPaid: true,
-        dispensedAt: new Date().toISOString(),
+        stock_deduit: true,
+        stock_deduit_at: nowStockIso,
+        dispensedAt: nowStockIso,
         dispensedBy: user?.name || 'Pharmacien',
+        pharmacist_id: user?.id || '',
+        pharmacist_name: user?.name || 'Pharmacien',
       };
       if (presc) {
         if (Array.isArray(presc.allFirebaseIds) && presc.allFirebaseIds.length > 0) {

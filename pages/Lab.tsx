@@ -14,6 +14,7 @@ import ModuleDashboard from '../components/ModuleDashboard';
 import { Breadcrumbs } from '../components/common/Breadcrumbs';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { isStatusEnAttente, isStatusPrelevementFait, isStatusTermine } from '../src/utils/labStatus';
+import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 
 interface LabProps {
@@ -161,6 +162,32 @@ const Lab: React.FC<LabProps> = ({
       for (const req of newRequests) {
         const docRef = doc(db, 'lab_requests', req.id);
         await setDoc(docRef, sanitizeData(stampTenantData(req, user, establishment)), { merge: true });
+
+        // Atomic Consumable Stock Deduction when Lab exam enters PRÉLÈVEMENT_FAIT / EN_COURS / TERMINÉ (strictly once via stock_deduit)
+        const isProcessed = isStatusPrelevementFait(req.status, (req as any).statut) || isStatusTermine(req.status, (req as any).statut);
+        if (isProcessed && !(req as any).stock_deduit) {
+          const examList: any[] = Array.isArray((req as any).exams) && (req as any).exams.length > 0
+            ? (req as any).exams
+            : [{ name: (req as any).examName || (req as any).examen || '' }];
+          for (const ex of examList) {
+            const exName = typeof ex === 'string' ? ex : (ex?.name || ex?.nom || '');
+            const exId = typeof ex === 'object' ? (ex?.actId || ex?.id) : undefined;
+            if (exName || exId) {
+              deductConsumablesForAct({
+                actId: exId,
+                actName: exName,
+                user,
+                establishment,
+                moduleSource: 'Laboratoire',
+                sourceDocCollection: 'lab_requests',
+                sourceDocId: req.id,
+                visiteId: (req as any).visite_id || '',
+                patientId: req.patientId || '',
+                patientName: req.patientName || '',
+              }).catch(() => {});
+            }
+          }
+        }
       }
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, 'lab_requests');

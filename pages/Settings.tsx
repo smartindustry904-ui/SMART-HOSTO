@@ -69,8 +69,8 @@ import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/util
 import { seedCommonReferentials } from '../src/utils/seedReferentials';
 
 interface SettingsProps {
-  activeTab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence';
-  setActiveTab: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence') => void;
+  activeTab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence';
+  setActiveTab: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence') => void;
   user: User | null;
   onBackToDashboard?: () => void;
   theme?: 'light' | 'dark';
@@ -1073,17 +1073,18 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           { label: 'Rôles', value: roles.length, onClick: () => setActiveTab('roles'), active: activeTab === 'roles' }
         ]}
         actions={
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-[660px]">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-[740px]">
             {[
-              { id: 'users', label: 'Utilisateurs' },
+              { id: 'users', label: 'Utilisateurs & RH' },
               { id: 'roles', label: 'Rôles' },
-              { id: 'establishment', label: 'Établissement' },
-              { id: 'licence', label: '💳 Licence & Abonnement' },
-              { id: 'appearance', label: '🎨 Thèmes & Couleurs' },
+              { id: 'hospitalisation', label: '🛏️ Chambres & Lits' },
               { id: 'referentials', label: 'Référentiels' },
-              { id: 'hospitalisation', label: '🛏️ Hospitalisation' },
+              { id: 'services', label: 'Services & Tarification' },
+              { id: 'establishment', label: 'Établissement' },
               { id: 'cashier_settings', label: 'Caisse' },
               { id: 'protocols', label: 'Protocoles' },
+              { id: 'appearance', label: '🎨 Thèmes' },
+              { id: 'licence', label: '💳 Licence' },
               { id: 'whatsapp_agent', label: '💬 WhatsApp IA' }
             ].map(tab => (
               <button

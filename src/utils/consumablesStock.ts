@@ -10,12 +10,17 @@ export interface DeductConsumablesParams {
   user?: User | null;
   establishment?: EstablishmentConfig | null;
   moduleSource?: string;
+  sourceDocCollection?: 'nursing_acts' | 'lab_requests' | 'pending_prescriptions' | 'payment_requests';
+  sourceDocId?: string;
+  visiteId?: string;
+  patientId?: string;
+  patientName?: string;
 }
 
 /**
  * Automatically decrements configured consumables (hospital_consumables) and
- * attached pharmacy items (pharmacy_inventory) when a medical act or nursing care
- * is marked as Completed (Fait). Triggers low-stock alerts if threshold is reached.
+ * attached pharmacy items (pharmacy_inventory) when a medical act, lab exam, or nursing care
+ * is executed. Enforces idempotency (`stock_deduit = true`) and logs every deduction to `mouvements_stock`.
  */
 export async function deductConsumablesForAct({
   actId,
@@ -23,13 +28,25 @@ export async function deductConsumablesForAct({
   quantityMultiplier = 1,
   user,
   establishment,
-  moduleSource = 'Soins'
+  moduleSource = 'Soins',
+  sourceDocCollection,
+  sourceDocId,
+  visiteId = '',
+  patientId = '',
+  patientName = ''
 }: DeductConsumablesParams): Promise<{ deductedCount: number; lowStockItems: string[] }> {
   const activeTenantId = getActiveTenantId(user, establishment);
   const mult = Math.max(1, Number(quantityMultiplier) || 1);
   let targetAct: any = null;
 
   try {
+    // 0. Strict Idempotency Guard: never deduct stock twice for the same source document
+    if (sourceDocCollection && sourceDocId) {
+      const srcSnap = await getDoc(doc(db, sourceDocCollection, sourceDocId));
+      if (srcSnap.exists() && (srcSnap.data() as any)?.stock_deduit === true) {
+        return { deductedCount: 0, lowStockItems: [] };
+      }
+    }
     // 1. Find the parameterized MedicalAct
     if (actId) {
       const snap = await getDoc(doc(db, 'medical_acts', actId));
@@ -96,6 +113,31 @@ export async function deductConsumablesForAct({
         quantite: nextStock,
         lastUpdated: nowIso
       }));
+
+      // Immutable stock movement audit trail in `mouvements_stock`
+      const mvtRef = doc(collection(db, 'mouvements_stock'));
+      batch.set(mvtRef, sanitizeData(stampTenantData({
+        id: mvtRef.id,
+        type: 'SORTIE',
+        stockCollection: colName,
+        itemId: stockDoc.id,
+        itemName,
+        quantity: qtyToDeduct,
+        previousStock: currentStock,
+        newStock: nextStock,
+        visite_id: visiteId || '',
+        acte_id: targetAct?.id || actId || '',
+        acte_name: targetAct?.name || targetAct?.nom || actName || '',
+        user_id: user?.id || '',
+        user_name: user?.name || user?.username || moduleSource,
+        patientId: patientId || '',
+        patientName: patientName || '',
+        moduleSource,
+        sourceDocCollection: sourceDocCollection || '',
+        sourceDocId: sourceDocId || '',
+        createdAt: nowIso
+      }, user, establishment)));
+
       deductedCount++;
 
       if (nextStock <= threshold) {
@@ -167,6 +209,13 @@ export async function deductConsumablesForAct({
     }
 
     if (deductedCount > 0) {
+      if (sourceDocCollection && sourceDocId) {
+        batch.set(
+          doc(db, sourceDocCollection, sourceDocId),
+          sanitizeData({ stock_deduit: true, stock_deduit_at: nowIso }),
+          { merge: true }
+        );
+      }
       await batch.commit();
       if (lowStockItems.length > 0 && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('app-notification', {

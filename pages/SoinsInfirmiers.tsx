@@ -858,13 +858,18 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         })
         .catch((err) => console.warn('Cascading care schedule recalculation error:', err));
 
-      // 2b. Automated Stock Decrement (Consommables linked to this act in Paramètres)
+      // 2b. Automated Stock Decrement (Consommables linked to this act in Paramètres — idempotent via stock_deduit)
       deductConsumablesForAct({
         actId: act.actId,
         actName: act.actName || act.actType || act.careName,
         user,
         establishment,
-        moduleSource: 'Soins Infirmiers'
+        moduleSource: 'Soins Infirmiers',
+        sourceDocCollection: 'nursing_acts',
+        sourceDocId: act.id,
+        visiteId: act.visite_id || '',
+        patientId: act.patientId || '',
+        patientName: act.patientName || '',
       }).catch(() => {});
 
       // Also assign any related payment request for this soin to the nurse who executed it

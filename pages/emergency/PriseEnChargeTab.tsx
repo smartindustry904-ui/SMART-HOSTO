@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { VoiceNoteRecorder } from './VoiceNoteRecorder';
 import { PrescriptionSoinsTab } from '../consultation/PrescriptionSoinsTab';
+import { EmergencyPrescriptionsPanel } from './EmergencyPrescriptionsPanel';
 import { UniversalHospitalisationModal } from '../../components/common/UniversalHospitalisationModal';
 
 interface PriseEnChargeTabProps {
@@ -38,7 +39,7 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
   currentUser,
   theme = 'light'
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'resume' | 'parametres' | 'soins' | 'suivi' | 'sortie'>('resume');
+  const [activeSubTab, setActiveSubTab] = useState<'resume' | 'parametres' | 'soins' | 'labo' | 'ordonnance' | 'suivi' | 'sortie'>('resume');
   const [showHospitalisationModal, setShowHospitalisationModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -423,12 +424,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
         </div>
       )}
 
-      {/* 5 Simple Tabs Header (Section 31) */}
+      {/* Tabs Header */}
       <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-1">
         {[
           { id: 'resume', label: 'Résumé', count: null },
           { id: 'parametres', label: 'Paramètres', count: encounter.vitals?.length || 0 },
           { id: 'soins', label: 'Prescrire un Soin', count: encounter.cares?.length || 0 },
+          { id: 'labo', label: 'Prescrire Examens Labo', count: null },
+          { id: 'ordonnance', label: 'Prescrire Médicaments', count: null },
           { id: 'suivi', label: 'Suivi Médical', count: encounter.followUps?.length || 0 },
           { id: 'sortie', label: 'Sortie', count: null }
         ].map((tab) => {
@@ -457,6 +460,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
       </div>
 
       {/* TAB 1: RÉSUMÉ */}
+      {activeSubTab === 'labo' && (
+        <EmergencyPrescriptionsPanel mode="LABO" encounter={encounter} currentUser={currentUser} />
+      )}
+
+      {activeSubTab === 'ordonnance' && (
+        <EmergencyPrescriptionsPanel mode="PHARMA" encounter={encounter} currentUser={currentUser} />
+      )}
+
       {activeSubTab === 'resume' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-in fade-in duration-300">
           {/* Vitals Summary Card */}

@@ -158,13 +158,15 @@ const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const settingsMenu = [
-    { id: 'users', label: 'Utilisateurs', icon: Users },
+    { id: 'users', label: 'Utilisateurs & RH', icon: Users },
     { id: 'roles', label: 'Rôles & Permissions', icon: Shield },
-    { id: 'establishment', label: 'Établissement', icon: Hospital },
-    { id: 'appearance', label: 'Thèmes & Couleurs', icon: Palette },
+    { id: 'hospitalisation', label: 'Chambres & Lits', icon: BedDouble },
     { id: 'referentials', label: 'Référentiels', icon: Database },
-    { id: 'protocols', label: 'Catalogue Protocoles', icon: FileText },
+    { id: 'services', label: 'Services & Tarification', icon: Hospital },
+    { id: 'establishment', label: 'Établissement', icon: Settings },
     { id: 'cashier_settings', label: 'Paramètres de la caisse', icon: CreditCard },
+    { id: 'protocols', label: 'Catalogue Protocoles', icon: FileText },
+    { id: 'appearance', label: 'Thèmes & Couleurs', icon: Palette },
     { id: 'whatsapp_agent', label: 'Agent WhatsApp IA', icon: MessageSquare },
   ];
 
