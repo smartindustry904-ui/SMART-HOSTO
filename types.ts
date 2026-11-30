@@ -229,12 +229,17 @@ export type BedStatus = 'LIBRE' | 'OCCUPÉ' | 'AVAILABLE' | 'OCCUPIED';
 
 export type BedCategory = 'hospitalisation' | 'materniter' | 'all' | 'other';
 
+export type RoomType = 'INDIVIDUELLE_VIP' | 'SEMI_PRIVEE' | 'SALLE_COMMUNE';
+
 export interface Bed {
   id: string;
   name: string;
   status: BedStatus;
   roomId: string;
   roomName?: string;
+  roomType?: RoomType;
+  roomTypeLabel?: string;
+  equipements?: string[];
   wardId?: string;
   wardName?: string;
   dailyRate?: number;
@@ -353,6 +358,11 @@ export interface Room {
   capacity: number;
   wardId?: string;
   wardName?: string;
+  roomType?: RoomType;
+  roomTypeLabel?: string;
+  equipements?: string[];
+  dailyRate?: number;
+  tarifJournalier?: number;
 }
 
 export type PharmacySubMenu = 'dashboard' | 'prescriptions' | 'sales' | 'history';

@@ -26,7 +26,15 @@ import { useHospitalServices, useSettings, useMedicalActs, getDefaultMedicalActs
 import { db, sanitizeData } from '../src/firebase';
 import { collection, doc, setDoc, getDocs, query, where, updateDoc, onSnapshot, getDoc, writeBatch } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
-import { isBedLibre, findActiveInpatientLocationFromLists } from '../src/utils/hospitalisation';
+import {
+  isBedLibre,
+  findActiveInpatientLocationFromLists,
+  ROOM_TYPE_OPTIONS,
+  resolveRoomTypeLabel,
+  resolveBedEffectiveRate,
+  formatBedPricingOptionLabel,
+  syncInpatientProRataBilling,
+} from '../src/utils/hospitalisation';
 import { findActiveVisitForPatient, flagActiveVisitForUrgences } from '../src/utils/visitCycle';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 
@@ -2339,26 +2347,39 @@ const Consultation: React.FC<ConsultationProps> = ({
         lastUpdated: nowIso
       });
 
-      // 3. Create inpatient record
+      // 3. Create inpatient record with locked daily rate & room tier
       const inpatientId = `INP-${Math.floor(Math.random() * 1000000)}`;
+      const lockedDailyRate = resolveBedEffectiveRate(selectedBedObj, selectedRoomObj);
+      const lockedRoomType = selectedRoomObj?.roomType || selectedBedObj?.roomType || 'SEMI_PRIVEE';
+      const lockedRoomTypeLabel = resolveRoomTypeLabel(lockedRoomType, selectedRoomObj?.roomTypeLabel || selectedBedObj?.roomTypeLabel);
+      const lockedEquipements = (selectedRoomObj?.equipements && selectedRoomObj.equipements.length > 0)
+        ? selectedRoomObj.equipements
+        : (selectedBedObj?.equipements || []);
       const inpRef = doc(db, 'inpatient_records', inpatientId);
-      batch.set(inpRef, sanitizeData({
+      const inpatientRecordPayload = {
         id: inpatientId,
+        visite_id: (activePatient as any).visite_id || '',
         patientId: activePatient.id,
         patientName: `${activePatient.lastName} ${activePatient.firstName}`,
         bedId: directAdmissionForm.bedId,
         bedName: selectedBedObj?.name || '',
         roomId: selectedBedObj?.roomId || '',
         roomName: selectedRoomObj?.name || selectedBedObj?.roomName || '',
-        dailyRate: Number(selectedBedObj?.dailyRate ?? selectedBedObj?.tarifJournalier ?? 0),
+        roomType: lockedRoomType,
+        roomTypeLabel: lockedRoomTypeLabel,
+        equipements: lockedEquipements,
+        dailyRate: lockedDailyRate,
+        tarifJournalier: lockedDailyRate,
         admissionDate: nowIso,
+        admittedAt: nowIso,
         status: 'admitted',
         doctorName: user?.name || 'Docteur',
         doctorId: user?.id || '',
         reason: directAdmissionForm.reason || activePatient.motif || '',
         priority: directAdmissionForm.priority,
         service: directAdmissionForm.service
-      }));
+      };
+      batch.set(inpRef, sanitizeData(stampTenantData(inpatientRecordPayload, user, establishment)));
 
       // 4. Audit Log
       const auditRef = doc(collection(db, 'audit_logs'));
@@ -2369,9 +2390,16 @@ const Consultation: React.FC<ConsultationProps> = ({
         time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         timestamp: new Date().toISOString(),
         action: `Admission directe depuis consultation - Patient: ${activePatient.lastName} ${activePatient.firstName}`,
-        details: { inpatientId, bedId: directAdmissionForm.bedId },
+        details: { inpatientId, bedId: directAdmissionForm.bedId, dailyRate: lockedDailyRate },
         module: 'Consultation'
       });
+
+      // Immediately initialize Day 1 Pro-Rata Inpatient Billing line in Caisse folio
+      syncInpatientProRataBilling({
+        record: inpatientRecordPayload,
+        user,
+        establishment,
+      }).catch((err) => console.warn('Initial direct admission pro-rata billing sync error:', err));
 
       await batch.commit();
 
@@ -3183,27 +3211,84 @@ const Consultation: React.FC<ConsultationProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-6">
-                  {/* Bed Selection */}
-                  <div className="space-y-3">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Assignation Lit</label>
+                  {/* Bed Selection grouped by Room Type with transparent daily pricing */}
+                  <div className="space-y-2.5 col-span-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Assignation Lit & Tarif Journalier (LIBRE uniquement)</label>
                     <select 
                       value={directAdmissionForm.bedId}
                       onChange={(e) => setDirectAdmissionForm({ ...directAdmissionForm, bedId: e.target.value })}
-                      className="w-full px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900"
+                      className="w-full px-4 py-3.5 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-xs text-slate-900"
                       required
                     >
-                      <option value="">Choisir un lit disponible...</option>
-                      {beds.filter(b => isBedLibre(b.status) && (!b.category || b.category === 'hospitalisation' || b.category === 'all')).map(b => {
-                        const rName = b.roomName || rooms.find(r => r.id === b.roomId)?.name || 'Chambre';
-                        const wName = b.wardName ? `${b.wardName} • ` : '';
-                        const rate = Number(b.dailyRate ?? b.tarifJournalier ?? 0);
+                      <option value="">Choisir un lit disponible par type de chambre...</option>
+                      {(() => {
+                        const availableBeds = beds.filter(b => isBedLibre(b.status) && (!b.category || b.category === 'hospitalisation' || b.category === 'all'));
+                        const knownCodes = new Set(ROOM_TYPE_OPTIONS.map(t => t.code));
+                        const otherBeds = availableBeds.filter(b => {
+                          const r = rooms.find(rm => rm.id === b.roomId);
+                          const rt = r?.roomType || b.roomType;
+                          return !rt || !knownCodes.has(rt as any);
+                        });
                         return (
-                          <option key={b.id} value={b.id}>
-                            {wName}{rName} — {b.name}{rate > 0 ? ` (${rate.toLocaleString()} FCFA/jour)` : ''}
-                          </option>
+                          <>
+                            {ROOM_TYPE_OPTIONS.map(tier => {
+                              const tierBeds = availableBeds.filter(b => {
+                                const r = rooms.find(rm => rm.id === b.roomId);
+                                return (r?.roomType || b.roomType) === tier.code;
+                              });
+                              if (tierBeds.length === 0) return null;
+                              return (
+                                <optgroup key={tier.code} label={`${tier.label} (${tierBeds.length} libre${tierBeds.length > 1 ? 's' : ''})`}>
+                                  {tierBeds.map(b => {
+                                    const r = rooms.find(rm => rm.id === b.roomId);
+                                    return (
+                                      <option key={b.id} value={b.id}>
+                                        {formatBedPricingOptionLabel(b, r)}
+                                      </option>
+                                    );
+                                  })}
+                                </optgroup>
+                              );
+                            })}
+                            {otherBeds.length > 0 && (
+                              <optgroup label={`Chambres Standards (${otherBeds.length})`}>
+                                {otherBeds.map(b => {
+                                  const r = rooms.find(rm => rm.id === b.roomId);
+                                  return (
+                                    <option key={b.id} value={b.id}>
+                                      {formatBedPricingOptionLabel(b, r)}
+                                    </option>
+                                  );
+                                })}
+                              </optgroup>
+                            )}
+                          </>
                         );
-                      })}
+                      })()}
                     </select>
+                    {directAdmissionForm.bedId && (() => {
+                      const selB = beds.find(b => b.id === directAdmissionForm.bedId);
+                      if (!selB) return null;
+                      const selR = rooms.find(r => r.id === selB.roomId);
+                      const selRate = resolveBedEffectiveRate(selB, selR);
+                      const selType = resolveRoomTypeLabel(selR?.roomType || selB.roomType, selR?.roomTypeLabel || selB.roomTypeLabel);
+                      const selEquips = (selR?.equipements && selR.equipements.length > 0) ? selR.equipements : (selB.equipements || []);
+                      return (
+                        <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-black text-indigo-950 truncate">
+                              {selR?.name || selB.roomName || 'Chambre'} — {selB.name} • {selType}
+                            </p>
+                            {selEquips.length > 0 && (
+                              <p className="text-[10px] font-semibold text-indigo-700 truncate">{selEquips.join(' • ')}</p>
+                            )}
+                          </div>
+                          <span className="px-3 py-1 bg-indigo-600 text-white rounded-lg font-black font-mono text-[11px] shrink-0">
+                            {selRate.toLocaleString('fr-FR')} CFA / jour
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Priority */}

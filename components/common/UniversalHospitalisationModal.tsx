@@ -4,7 +4,16 @@ import { db, sanitizeData } from '../../src/firebase';
 import { collection, onSnapshot, doc, getDoc, writeBatch } from 'firebase/firestore';
 import { Bed, Room, User as UserType, EstablishmentConfig } from '../../types';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
-import { isBedLibre, isBedOccupe, findActiveInpatientLocationFromLists } from '../../src/utils/hospitalisation';
+import {
+  isBedLibre,
+  isBedOccupe,
+  findActiveInpatientLocationFromLists,
+  ROOM_TYPE_OPTIONS,
+  resolveRoomTypeLabel,
+  resolveBedEffectiveRate,
+  formatBedPricingOptionLabel,
+  syncInpatientProRataBilling,
+} from '../../src/utils/hospitalisation';
 
 export interface UniversalHospitalisationPatient {
   id: string;
@@ -144,7 +153,10 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
       const wardObj = wards.find(w => w.id === (bedData.wardId || (roomObj as any)?.wardId));
       const roomName = roomObj?.name || bedData.roomName || 'Chambre';
       const wardName = wardObj?.name || bedData.wardName || (roomObj as any)?.wardName || '';
-      const dailyRate = Number(bedData.dailyRate ?? bedData.tarifJournalier ?? 15000);
+      const roomType = roomObj?.roomType || bedData.roomType || 'SEMI_PRIVEE';
+      const roomTypeLabel = resolveRoomTypeLabel(roomType, roomObj?.roomTypeLabel || bedData.roomTypeLabel);
+      const equipements = (roomObj?.equipements && roomObj.equipements.length > 0) ? roomObj.equipements : (bedData.equipements || []);
+      const dailyRate = resolveBedEffectiveRate(bedData, roomObj);
 
       const now = new Date();
       const nowIso = now.toISOString();
@@ -154,7 +166,7 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
 
       const batch = writeBatch(db);
 
-      // 1. Update Bed to OCCUPÉ with admission timestamp
+      // 1. Update Bed to OCCUPÉ with admission timestamp & locked room tier
       batch.update(bedRef, sanitizeData({
         status: 'OCCUPÉ',
         patientId: patient.id,
@@ -172,13 +184,16 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         priority,
         dailyRate,
         tarifJournalier: dailyRate,
+        roomType,
+        roomTypeLabel,
+        equipements,
         roomName,
         wardName,
         lastUpdated: nowIso
       }));
 
-      // 2. Create active Inpatient Record
-      batch.set(doc(db, 'inpatient_records', recordId), sanitizeData(stampTenantData({
+      // 2. Create active Inpatient Record with locked daily rate
+      const inpatientPayload = {
         id: recordId,
         patientId: patient.id,
         patientName: patientFullName,
@@ -189,6 +204,9 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         bedName: bedData.name,
         roomId: bedData.roomId || '',
         roomName,
+        roomType,
+        roomTypeLabel,
+        equipements,
         wardId: bedData.wardId || wardObj?.id || '',
         wardName,
         dailyRate,
@@ -205,7 +223,8 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         careCharges: 0,
         createdAt: nowIso,
         lastUpdated: nowIso
-      }, user, establishment)));
+      };
+      batch.set(doc(db, 'inpatient_records', recordId), sanitizeData(stampTenantData(inpatientPayload, user, establishment)));
 
       // 3. Update patient profile if document exists
       const pRef = doc(db, 'patients', patient.id);
@@ -237,6 +256,13 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
       }, user, establishment)));
 
       await batch.commit();
+
+      // 5. Immediately initialize Day 1 Pro-Rata Inpatient Billing line in Caisse folio
+      syncInpatientProRataBilling({
+        record: inpatientPayload,
+        user,
+        establishment,
+      }).catch((err) => console.warn('Initial pro-rata inpatient billing sync error:', err));
 
       if (onSuccess) {
         await onSuccess(bedData, recordId);
@@ -312,20 +338,71 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
               onChange={(e) => setSelectedBedId(e.target.value)}
               className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="">-- Sélectionner un lit libre --</option>
-              {libreBeds.map(b => {
-                const room = rooms.find(r => r.id === b.roomId);
-                const ward = wards.find(w => w.id === (b.wardId || (room as any)?.wardId));
-                const rate = Number(b.dailyRate ?? b.tarifJournalier ?? 15000);
-                const wLabel = ward?.name || b.wardName ? `${ward?.name || b.wardName} • ` : '';
-                const rLabel = room?.name || b.roomName || 'Chambre';
+              <option value="">-- Sélectionner un lit libre par type de chambre --</option>
+              {ROOM_TYPE_OPTIONS.map(tier => {
+                const tierBeds = libreBeds.filter(b => {
+                  const room = rooms.find(r => r.id === b.roomId);
+                  return (room?.roomType || b.roomType) === tier.code;
+                });
+                if (tierBeds.length === 0) return null;
                 return (
-                  <option key={b.id} value={b.id}>
-                    {wLabel}{rLabel} — {b.name} ({rate.toLocaleString()} FCFA/jour)
-                  </option>
+                  <optgroup key={tier.code} label={`${tier.label} (${tierBeds.length} libre${tierBeds.length > 1 ? 's' : ''})`}>
+                    {tierBeds.map(b => {
+                      const room = rooms.find(r => r.id === b.roomId);
+                      const ward = wards.find(w => w.id === (b.wardId || (room as any)?.wardId));
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {formatBedPricingOptionLabel(b, room, ward)}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 );
               })}
+              {(() => {
+                const knownCodes = new Set(ROOM_TYPE_OPTIONS.map(t => t.code));
+                const otherBeds = libreBeds.filter(b => {
+                  const room = rooms.find(r => r.id === b.roomId);
+                  const rt = room?.roomType || b.roomType;
+                  return !rt || !knownCodes.has(rt as any);
+                });
+                if (otherBeds.length === 0) return null;
+                return (
+                  <optgroup label={`Chambres Standards (${otherBeds.length})`}>
+                    {otherBeds.map(b => {
+                      const room = rooms.find(r => r.id === b.roomId);
+                      const ward = wards.find(w => w.id === (b.wardId || (room as any)?.wardId));
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {formatBedPricingOptionLabel(b, room, ward)}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                );
+              })()}
             </select>
+            {selectedBedId && (() => {
+              const selBed = libreBeds.find(b => b.id === selectedBedId);
+              if (!selBed) return null;
+              const selRoom = rooms.find(r => r.id === selBed.roomId);
+              const selRate = resolveBedEffectiveRate(selBed, selRoom);
+              const selType = resolveRoomTypeLabel(selRoom?.roomType || selBed.roomType, selRoom?.roomTypeLabel || selBed.roomTypeLabel);
+              const selEquips = (selRoom?.equipements && selRoom.equipements.length > 0) ? selRoom.equipements : (selBed.equipements || []);
+              return (
+                <div className="mt-2 p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-black text-indigo-950 truncate">{selType}</p>
+                    {selEquips.length > 0 && (
+                      <p className="text-[10px] font-semibold text-indigo-700 truncate">{selEquips.join(' • ')}</p>
+                    )}
+                  </div>
+                  <span className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg font-black font-mono text-[11px] shrink-0">
+                    {selRate.toLocaleString('fr-FR')} CFA / jour
+                  </span>
+                </div>
+              );
+            })()}
             {libreBeds.length === 0 && (
               <p className="text-[11px] text-rose-600 font-bold mt-1.5">
                 Aucun lit LIBRE disponible dans les paramètres. Configurez des lits dans Paramètres &gt; Hospitalisation.

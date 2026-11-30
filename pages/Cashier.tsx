@@ -16,6 +16,7 @@ import { PrintReceiptModal, PrintableReceiptData } from '../components/common/Pr
 import { LambdaConversionModal } from '../components/common/LambdaConversionModal';
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
 
 interface CashierProps {
   user: any;
@@ -136,6 +137,29 @@ const Cashier: React.FC<CashierProps> = ({
       setPatientsList(allPatients.filter(p => belongsToTenant(p, activeTenantId)));
     }, err => {
       console.warn("Could not sync patients in Cashier:", err);
+    });
+    return () => unsub();
+  }, [activeTenantId]);
+
+  // Automated Daily Pro-Rata Inpatient Billing Engine:
+  // Keeps every ongoing hospitalization stay's daily line (`Frais d'hospitalisation (X jours x Tarif)`)
+  // synchronized in the patient's Caisse folio automatically.
+  useEffect(() => {
+    const qActiveStays = query(collection(db, 'inpatient_records'), where('status', '==', 'admitted'));
+    const unsub = onSnapshot(qActiveStays, (snap) => {
+      snap.docs.forEach((recDoc) => {
+        const record = { id: recDoc.id, ...recDoc.data() } as any;
+        if (!belongsToTenant(record, activeTenantId)) return;
+        const existingPr = paymentRequests.find(p => p.id === `HOSP-STAY-${record.id}`);
+        syncInpatientProRataBilling({
+          record,
+          user,
+          establishment,
+          existingPaymentRequest: existingPr,
+        }).catch(err => console.warn('Daily pro-rata inpatient billing sync error:', err));
+      });
+    }, (err) => {
+      console.warn('Snapshot error inpatient_records pro-rata billing:', err);
     });
     return () => unsub();
   }, [activeTenantId]);

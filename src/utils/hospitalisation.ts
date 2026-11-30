@@ -1,4 +1,7 @@
-import { BedStatus } from '../../types';
+import { BedStatus, RoomType } from '../../types';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db, sanitizeData } from '../firebase';
+import { stampTenantData } from './tenant';
 
 /**
  * Normalizes any bed status string to the strict binary states: 'LIBRE' | 'OCCUPÉ'.
@@ -172,4 +175,216 @@ export function generateCareScheduleTasks(
   }
 
   return slots;
+}
+
+// ============================================================================
+// ROOM STANDARDS, PRICING TIERS & AUTOMATED PRO-RATA DAILY INPATIENT BILLING
+// ============================================================================
+
+export interface RoomTypeOption {
+  code: RoomType;
+  label: string;
+  shortLabel: string;
+  defaultCapacity: number;
+  suggestedDailyRate: number;
+}
+
+export const ROOM_TYPE_OPTIONS: RoomTypeOption[] = [
+  {
+    code: 'INDIVIDUELLE_VIP',
+    label: 'Individuelle / VIP (1 personne)',
+    shortLabel: 'Individuelle / VIP',
+    defaultCapacity: 1,
+    suggestedDailyRate: 25000,
+  },
+  {
+    code: 'SEMI_PRIVEE',
+    label: 'Semi-Privée (2 personnes)',
+    shortLabel: 'Semi-Privée',
+    defaultCapacity: 2,
+    suggestedDailyRate: 15000,
+  },
+  {
+    code: 'SALLE_COMMUNE',
+    label: 'Salle Commune (Multi-lits)',
+    shortLabel: 'Salle Commune',
+    defaultCapacity: 4,
+    suggestedDailyRate: 8000,
+  },
+];
+
+export const ROOM_EQUIPMENT_OPTIONS: string[] = [
+  'Climatisation',
+  'Salle de bain privée',
+  'Oxygène mural',
+  'Télévision',
+  'Wi-Fi',
+  'Lit médicalisé électrique',
+  'Réfrigérateur',
+];
+
+export function resolveRoomTypeLabel(roomType?: RoomType | string, fallback?: string): string {
+  const found = ROOM_TYPE_OPTIONS.find(o => o.code === roomType);
+  if (found) return found.shortLabel;
+  return fallback || 'Standard';
+}
+
+export function resolveBedEffectiveRate(bed: any, room?: any): number {
+  const candidates = [
+    bed?.dailyRate,
+    bed?.tarifJournalier,
+    room?.dailyRate,
+    room?.tarifJournalier,
+  ];
+  for (const c of candidates) {
+    const num = Number(c);
+    if (!isNaN(num) && num > 0) return num;
+  }
+  return 15000;
+}
+
+export function formatBedPricingOptionLabel(bed: any, room?: any, ward?: any): string {
+  const rName = room?.name || bed?.roomName || 'Chambre';
+  const wPrefix = (ward?.name || bed?.wardName) ? `${ward?.name || bed?.wardName} • ` : '';
+  const typeLabel = resolveRoomTypeLabel(room?.roomType || bed?.roomType, room?.roomTypeLabel || bed?.roomTypeLabel);
+  const equips: string[] = Array.isArray(room?.equipements) && room.equipements.length > 0
+    ? room.equipements
+    : (Array.isArray(bed?.equipements) ? bed.equipements : []);
+  const equipStr = equips.length > 0 ? ` (${equips.slice(0, 3).join(', ')})` : '';
+  const rate = resolveBedEffectiveRate(bed, room);
+  return `${wPrefix}${rName} - ${bed?.name || 'Lit'} | ${typeLabel}${equipStr} | Tarif : ${rate.toLocaleString('fr-FR')} CFA / jour`;
+}
+
+/**
+ * Computes billable hospitalization days:
+ * Nombre de jours = max(1, Date de sortie (ou Date du jour) - Date d'admission)
+ * Uses calendar-day difference (at least 1 billable day upon admission).
+ */
+export function calculateInpatientStayDays(
+  admissionDate?: string | Date,
+  endDate: string | Date = new Date()
+): number {
+  if (!admissionDate) return 1;
+  const adm = admissionDate instanceof Date ? admissionDate : new Date(admissionDate);
+  const end = endDate instanceof Date ? endDate : new Date(endDate);
+  if (isNaN(adm.getTime()) || isNaN(end.getTime())) return 1;
+
+  // Normalize to local midnight so each calendar day elapsed increments cleanly
+  const admMid = new Date(adm.getFullYear(), adm.getMonth(), adm.getDate()).getTime();
+  const endMid = new Date(end.getFullYear(), end.getMonth(), end.getDate()).getTime();
+  const diffDays = Math.floor((endMid - admMid) / (24 * 60 * 60 * 1000));
+  // Day of admission counts as Day 1; each subsequent calendar day adds +1
+  return Math.max(1, diffDays + 1);
+}
+
+export interface ProRataSyncResult {
+  invoiceId: string;
+  days: number;
+  dailyRate: number;
+  totalAmount: number;
+  amountPaid: number;
+  remainingAmount: number;
+  updated: boolean;
+}
+
+/**
+ * Deterministic Pro-Rata Daily Inpatient Billing Sync:
+ * Creates or updates a single canonical invoice (`HOSP-STAY-${record.id}`) in `payment_requests`
+ * with line item: `Frais d'hospitalisation (X jours x [Tarif Journalier])`.
+ * Safe to call repeatedly — only writes to Firestore when day count, total, or lock state changes.
+ */
+export async function syncInpatientProRataBilling(params: {
+  record: any;
+  user?: any;
+  establishment?: any;
+  endDate?: Date | string;
+  isFinalLock?: boolean;
+  existingPaymentRequest?: any;
+}): Promise<ProRataSyncResult | null> {
+  const { record, user, establishment, endDate = new Date(), isFinalLock = false, existingPaymentRequest } = params;
+  if (!record?.id || !record?.patientId) return null;
+
+  const dailyRate = Math.max(0, Number(record.dailyRate ?? record.tarifJournalier ?? 0));
+  if (dailyRate <= 0) return null;
+
+  const admRef = record.admittedAt || record.admissionDate || record.createdAt;
+  const days = record.finalDaysLocked && record.lockedDays
+    ? Math.max(1, Number(record.lockedDays))
+    : calculateInpatientStayDays(admRef, endDate);
+
+  const totalAmount = days * dailyRate;
+  const invoiceId = `HOSP-STAY-${record.id}`;
+  const prRef = doc(db, 'payment_requests', invoiceId);
+
+  let currentDoc = existingPaymentRequest;
+  if (!currentDoc) {
+    try {
+      const snap = await getDoc(prRef);
+      if (snap.exists()) {
+        currentDoc = { id: snap.id, ...snap.data() };
+      }
+    } catch {
+      // ignore read failure and proceed
+    }
+  }
+
+  const amountPaid = Math.max(0, Number(currentDoc?.amountPaid || 0));
+  const remainingAmount = Math.max(0, totalAmount - amountPaid);
+  const nextStatus = remainingAmount <= 0 ? 'PAID' : amountPaid > 0 ? 'PARTIAL' : 'PENDING';
+  const roomMeta = [record.roomName, record.bedName].filter(Boolean).join(' - ');
+  const lineLabel = `Frais d'hospitalisation (${days} jour${days > 1 ? 's' : ''} x ${dailyRate.toLocaleString('fr-FR')} CFA)${roomMeta ? ` — ${roomMeta}` : ''}`;
+
+  const needsWrite =
+    !currentDoc ||
+    Number(currentDoc.totalAmount || 0) !== totalAmount ||
+    Number(currentDoc.stayDays || 0) !== days ||
+    (isFinalLock && !currentDoc.finalDaysLocked);
+
+  if (needsWrite) {
+    const nowIso = new Date().toISOString();
+    const payload = stampTenantData({
+      id: invoiceId,
+      inpatientRecordId: record.id,
+      visite_id: record.visite_id || currentDoc?.visite_id || '',
+      patientId: record.patientId,
+      patientName: record.patientName || currentDoc?.patientName || 'Patient Hospitalisé',
+      requestingService: 'Hospitalisation',
+      sourceModule: 'Hospitalisation',
+      type: 'HOSPITALISATION',
+      items: [
+        {
+          id: `hosp-stay-line-${record.id}`,
+          name: lineLabel,
+          quantity: days,
+          unitPrice: dailyRate,
+          totalPrice: totalAmount,
+          status: remainingAmount <= 0 ? 'PAID' : 'PENDING',
+        },
+      ],
+      stayDays: days,
+      dailyRate,
+      tarifJournalier: dailyRate,
+      totalAmount,
+      amountPaid,
+      remainingAmount,
+      status: nextStatus,
+      finalDaysLocked: isFinalLock || Boolean(currentDoc?.finalDaysLocked),
+      lockedDays: isFinalLock ? days : (currentDoc?.lockedDays || undefined),
+      createdAt: currentDoc?.createdAt || record.admittedAt || nowIso,
+      createdBy: currentDoc?.createdBy || record.doctorName || user?.name || 'Système Hospitalisation',
+      updatedAt: nowIso,
+    }, user, establishment);
+
+    await setDoc(prRef, sanitizeData(payload), { merge: true });
+  }
+
+  return {
+    invoiceId,
+    days,
+    dailyRate,
+    totalAmount,
+    amountPaid,
+    remainingAmount,
+    updated: needsWrite,
+  };
 }

@@ -50,6 +50,7 @@ import { Breadcrumbs } from '../components/common/Breadcrumbs';
 import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
 
 interface ReceptionProps {
   user?: UserType;
@@ -2798,8 +2799,36 @@ const Reception: React.FC<ReceptionProps> = ({
     const targetPatientIds = Array.from(new Set([patient.patientId, patient.id, patient.dmeId].filter(Boolean)));
     const dbUnpaidDetails: string[] = [];
     let dbUnpaidSum = 0;
+    const activeInpatientDocsToClose: Array<{ id: string; lockedDays: number }> = [];
 
     try {
+      // 0. Lock final inpatient stay day count & reconcile exact hospitalization fee in Caisse BEFORE clearance check
+      for (const pid of targetPatientIds) {
+        const inpSnap = await getDocs(
+          query(collection(db, 'inpatient_records'), where('patientId', '==', pid), where('status', '==', 'admitted'))
+        );
+        for (const inpDoc of inpSnap.docs) {
+          const rec = { id: inpDoc.id, ...inpDoc.data() } as any;
+          if (!belongsToTenant(rec, activeTenantId)) continue;
+          const synced = await syncInpatientProRataBilling({
+            record: rec,
+            user,
+            establishment,
+            endDate: new Date(),
+            isFinalLock: true,
+          });
+          if (synced) {
+            activeInpatientDocsToClose.push({ id: rec.id, lockedDays: synced.days });
+            await updateDoc(doc(db, 'inpatient_records', rec.id), {
+              finalDaysLocked: true,
+              lockedDays: synced.days,
+              totalHospitalizationFee: synced.totalAmount,
+              lastUpdated: new Date().toISOString(),
+            }).catch(() => {});
+          }
+        }
+      }
+
       for (const pid of targetPatientIds) {
         const [prSnap, debtSnap, rxSnap, labSnap] = await Promise.all([
           getDocs(query(collection(db, 'payment_requests'), where('patientId', '==', pid))),
@@ -2935,8 +2964,8 @@ const Reception: React.FC<ReceptionProps> = ({
           ((b.patientId && targetPatientIds.includes(b.patientId)) ||
             (b.patientDme && targetPatientIds.includes(b.patientDme)))
       );
-      const p6 = Promise.all(
-        bedsToFree.map((b: any) =>
+      const p6 = Promise.all([
+        ...bedsToFree.map((b: any) =>
           updateDoc(doc(db, 'beds', b.id), {
             status: 'LIBRE',
             patientId: null,
@@ -2945,8 +2974,18 @@ const Reception: React.FC<ReceptionProps> = ({
             currentInpatientId: null,
             lastUpdated: new Date().toISOString(),
           }).catch(() => {})
-        )
-      );
+        ),
+        ...activeInpatientDocsToClose.map((inp) =>
+          updateDoc(doc(db, 'inpatient_records', inp.id), {
+            status: 'discharged',
+            finalDaysLocked: true,
+            lockedDays: inp.lockedDays,
+            dischargeDate: new Date().toISOString(),
+            dischargedAt: new Date().toISOString(),
+            lastUpdated: new Date().toISOString(),
+          }).catch(() => {})
+        ),
+      ]);
 
       await Promise.all([p1, p2, p3, p4, p5]);
 

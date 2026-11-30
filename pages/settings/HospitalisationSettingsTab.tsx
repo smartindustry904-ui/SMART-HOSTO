@@ -1,10 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { BedDouble, Building2, DoorOpen, Plus, Trash2, CheckCircle2, Edit3, Loader2 } from 'lucide-react';
-import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { BedDouble, Building2, DoorOpen, Plus, Trash2, CheckCircle2, Edit3, Loader2, Sparkles } from 'lucide-react';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore';
 import { db, sanitizeData } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
-import { normalizeBedStatus } from '../../src/utils/hospitalisation';
-import { Ward, Room, Bed } from '../../types';
+import {
+  normalizeBedStatus,
+  ROOM_TYPE_OPTIONS,
+  ROOM_EQUIPMENT_OPTIONS,
+  resolveRoomTypeLabel,
+  resolveBedEffectiveRate,
+} from '../../src/utils/hospitalisation';
+import { Ward, Room, Bed, RoomType } from '../../types';
 
 interface HospitalisationSettingsTabProps {
   user?: any;
@@ -29,7 +35,11 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
 
   const [roomName, setRoomName] = useState('');
   const [roomWardId, setRoomWardId] = useState('');
+  const [roomType, setRoomType] = useState<RoomType>('SEMI_PRIVEE');
   const [roomCapacity, setRoomCapacity] = useState('2');
+  const [roomDailyRate, setRoomDailyRate] = useState('15000');
+  const [roomEquipments, setRoomEquipments] = useState<string[]>(['Climatisation']);
+  const [autoCreateBeds, setAutoCreateBeds] = useState(true);
 
   const [bedName, setBedName] = useState('');
   const [bedRoomId, setBedRoomId] = useState('');
@@ -38,6 +48,19 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
   const [isSavingWard, setIsSavingWard] = useState(false);
   const [isSavingRoom, setIsSavingRoom] = useState(false);
   const [isSavingBed, setIsSavingBed] = useState(false);
+
+  const toggleEquipment = (eq: string) => {
+    setRoomEquipments(prev => prev.includes(eq) ? prev.filter(item => item !== eq) : [...prev, eq]);
+  };
+
+  const handleRoomTypeChange = (nextType: RoomType) => {
+    setRoomType(nextType);
+    const opt = ROOM_TYPE_OPTIONS.find(o => o.code === nextType);
+    if (opt) {
+      setRoomCapacity(String(opt.defaultCapacity));
+      setRoomDailyRate(String(opt.suggestedDailyRate));
+    }
+  };
 
   useEffect(() => {
     const unsubWards = onSnapshot(collection(db, 'wards'), (snap) => {
@@ -78,17 +101,62 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
     try {
       const ward = wards.find(w => w.id === roomWardId);
       const id = `${activeTenantId}_room_${Date.now()}`;
-      await setDoc(doc(db, 'rooms', id), sanitizeData(stampTenantData({
+      const capacity = Math.max(1, Math.min(20, Number(roomCapacity) || 1));
+      const rate = Math.max(0, Number(roomDailyRate) || 0);
+      const typeLabel = resolveRoomTypeLabel(roomType);
+      const nowIso = new Date().toISOString();
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'rooms', id), sanitizeData(stampTenantData({
         id,
         name: roomName.trim(),
         wardId: ward?.id || '',
         wardName: ward?.name || 'Pavillon Général',
         description: ward?.name || 'Hospitalisation',
-        capacity: Math.max(1, Number(roomCapacity) || 2),
-        createdAt: new Date().toISOString()
+        roomType,
+        roomTypeLabel: typeLabel,
+        equipements: roomEquipments,
+        dailyRate: rate,
+        tarifJournalier: rate,
+        capacity,
+        createdAt: nowIso
       }, user, establishment)));
+
+      // Automatically generate associated beds (Lit A, Lit B, ...) inheriting room tier & daily rate
+      if (autoCreateBeds) {
+        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (let i = 0; i < capacity; i++) {
+          const suffix = i < letters.length ? letters[i] : String(i + 1);
+          const autoBedId = `${activeTenantId}_bed_${Date.now()}_${i}`;
+          batch.set(doc(db, 'beds', autoBedId), sanitizeData(stampTenantData({
+            id: autoBedId,
+            name: `Lit ${suffix}`,
+            roomId: id,
+            roomName: roomName.trim(),
+            roomType,
+            roomTypeLabel: typeLabel,
+            equipements: roomEquipments,
+            wardId: ward?.id || '',
+            wardName: ward?.name || 'Pavillon Général',
+            service: ward?.service || 'Hospitalisation',
+            dailyRate: rate,
+            tarifJournalier: rate,
+            category: 'hospitalisation',
+            status: 'LIBRE',
+            createdAt: nowIso,
+            lastUpdated: nowIso,
+          }, user, establishment)));
+        }
+      }
+
+      await batch.commit();
       setRoomName('');
-      showMessage?.('success', 'Chambre ajoutée avec succès');
+      showMessage?.(
+        'success',
+        autoCreateBeds
+          ? `Chambre ajoutée avec ${capacity} lit(s) héritant du tarif (${rate.toLocaleString()} ${currency}/j)`
+          : 'Chambre ajoutée avec succès'
+      );
     } finally {
       setIsSavingRoom(false);
     }
@@ -101,7 +169,7 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
     try {
       const room = rooms.find(r => r.id === bedRoomId);
       const ward = wards.find(w => w.id === room?.wardId);
-      const rate = Math.max(0, Number(bedDailyRate) || 0);
+      const rate = Math.max(0, Number(bedDailyRate) || Number(room?.dailyRate ?? room?.tarifJournalier ?? 0));
       const id = editingBedId || `${activeTenantId}_bed_${Date.now()}`;
 
       await setDoc(doc(db, 'beds', id), sanitizeData(stampTenantData({
@@ -109,6 +177,9 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
         name: bedName.trim(),
         roomId: room?.id || bedRoomId,
         roomName: room?.name || '',
+        roomType: room?.roomType || 'SEMI_PRIVEE',
+        roomTypeLabel: resolveRoomTypeLabel(room?.roomType, room?.roomTypeLabel),
+        equipements: room?.equipements || [],
         wardId: ward?.id || room?.wardId || '',
         wardName: ward?.name || room?.wardName || '',
         service: ward?.service || 'Hospitalisation',
@@ -182,10 +253,10 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
           </div>
         </div>
 
-        {/* 2. Chambres */}
+        {/* 2. Chambres & Standards */}
         <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-xs space-y-4">
           <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
-            <DoorOpen size={16} className="text-emerald-600" /> 2. Chambres ({rooms.length})
+            <DoorOpen size={16} className="text-emerald-600" /> 2. Chambres & Standards ({rooms.length})
           </h4>
           <form onSubmit={handleAddRoom} className="space-y-2.5">
             <select
@@ -196,36 +267,99 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
               <option value="">-- Pavillon (Optionnel) --</option>
               {wards.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
+            <select
+              value={roomType}
+              onChange={(e) => handleRoomTypeChange(e.target.value as RoomType)}
+              className="w-full px-3 py-2 bg-emerald-50/60 border border-emerald-200 rounded-xl text-xs font-black text-emerald-900 outline-none focus:border-emerald-500"
+            >
+              {ROOM_TYPE_OPTIONS.map(opt => (
+                <option key={opt.code} value={opt.code}>{opt.label}</option>
+              ))}
+            </select>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
-                placeholder="Nom chambre (ex: Chambre 12)"
+                placeholder="Nom (ex: Chambre VIP 201)"
                 className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-emerald-500"
                 required
               />
               <input
                 type="number"
                 min={1}
+                max={20}
                 value={roomCapacity}
                 onChange={(e) => setRoomCapacity(e.target.value)}
-                title="Capacité"
+                title="Nombre de lits"
                 className="w-16 px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-center outline-none"
               />
             </div>
+            <div className="relative">
+              <input
+                type="number"
+                min={0}
+                value={roomDailyRate}
+                onChange={(e) => setRoomDailyRate(e.target.value)}
+                placeholder={`Tarif Journalier (${currency}/jour)`}
+                className="w-full px-3 py-2 pr-24 bg-indigo-50/50 border border-indigo-200 rounded-xl text-xs font-black text-indigo-800 outline-none focus:border-indigo-500"
+                required
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-black text-indigo-500 uppercase">
+                {currency} / jour
+              </span>
+            </div>
+            {/* Equipements / Standards multi-select chips */}
+            <div className="space-y-1">
+              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Équipements / Standard</p>
+              <div className="flex flex-wrap gap-1.5">
+                {ROOM_EQUIPMENT_OPTIONS.map(eq => {
+                  const active = roomEquipments.includes(eq);
+                  return (
+                    <button
+                      key={eq}
+                      type="button"
+                      onClick={() => toggleEquipment(eq)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}{eq}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer pt-0.5">
+              <input
+                type="checkbox"
+                checked={autoCreateBeds}
+                onChange={(e) => setAutoCreateBeds(e.target.checked)}
+                className="w-3.5 h-3.5 rounded accent-emerald-600"
+              />
+              <span>Générer automatiquement {Math.max(1, Number(roomCapacity) || 1)} lit(s) (Lit A, Lit B...)</span>
+            </label>
             <button type="submit" disabled={isSavingRoom} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer">
-              {isSavingRoom ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} {isSavingRoom ? 'Ajout...' : 'Ajouter Chambre'}
+              {isSavingRoom ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} {isSavingRoom ? 'Ajout...' : 'Créer Chambre & Lits'}
             </button>
           </form>
           <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
             {rooms.map(r => (
               <div key={r.id} className="py-2 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-extrabold text-slate-800">{r.name}</p>
-                  <p className="text-[10px] text-slate-500">{r.wardName || r.description || 'Général'} • {r.capacity} lits</p>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-slate-800 truncate">
+                    {r.name} <span className="text-[10px] font-bold text-emerald-700">• {resolveRoomTypeLabel(r.roomType, r.roomTypeLabel)}</span>
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {r.wardName || r.description || 'Général'} • {r.capacity} lit(s) • <span className="font-black text-indigo-600">{Number(r.dailyRate ?? r.tarifJournalier ?? 0).toLocaleString()} {currency}/j</span>
+                  </p>
+                  {r.equipements && r.equipements.length > 0 && (
+                    <p className="text-[9.5px] text-slate-400 truncate">{r.equipements.join(' • ')}</p>
+                  )}
                 </div>
-                <button onClick={() => deleteDoc(doc(db, 'rooms', r.id))} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer">
+                <button onClick={() => deleteDoc(doc(db, 'rooms', r.id))} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer shrink-0">
                   <Trash2 size={13} />
                 </button>
               </div>
@@ -241,12 +375,23 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
           <form onSubmit={handleSaveBed} className="space-y-2.5">
             <select
               value={bedRoomId}
-              onChange={(e) => setBedRoomId(e.target.value)}
+              onChange={(e) => {
+                const nextRoomId = e.target.value;
+                setBedRoomId(nextRoomId);
+                const selectedR = rooms.find(r => r.id === nextRoomId);
+                if (selectedR && (selectedR.dailyRate || selectedR.tarifJournalier)) {
+                  setBedDailyRate(String(selectedR.dailyRate ?? selectedR.tarifJournalier));
+                }
+              }}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-indigo-500"
               required
             >
               <option value="">-- Sélectionner une Chambre * --</option>
-              {rooms.map(r => <option key={r.id} value={r.id}>{r.name} {r.wardName ? `(${r.wardName})` : ''}</option>)}
+              {rooms.map(r => (
+                <option key={r.id} value={r.id}>
+                  {r.name} • {resolveRoomTypeLabel(r.roomType, r.roomTypeLabel)} ({Number(r.dailyRate ?? r.tarifJournalier ?? 0).toLocaleString()} {currency}/j)
+                </option>
+              ))}
             </select>
             <div className="grid grid-cols-2 gap-2">
               <input
