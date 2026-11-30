@@ -1,5 +1,5 @@
 import { BedStatus, RoomType } from '../../types';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
 import { db, sanitizeData } from '../firebase';
 import { stampTenantData } from './tenant';
 
@@ -175,6 +175,104 @@ export function generateCareScheduleTasks(
   }
 
   return slots;
+}
+
+/**
+ * Returns the prescribed interval in milliseconds for a multi-stage care frequency.
+ * Returns 0 for one-off tasks ('UNE_FOIS').
+ */
+export function getFrequencyIntervalMs(frequency?: CareFrequencyCode | string): number {
+  if (!frequency || frequency === 'UNE_FOIS') return 0;
+  const opt = CARE_FREQUENCY_OPTIONS.find(o => o.code === frequency);
+  const dosesPerDay = opt ? Math.max(1, opt.times.length || 1) : 0;
+  if (dosesPerDay <= 0) return 0;
+  return (24 / dosesPerDay) * 60 * 60 * 1000;
+}
+
+/**
+ * Cascading Late-Execution Schedule Recalculation:
+ * When a nurse executes a stage of a multi-stage Soin AFTER its scheduled time (heure_execution > heure_prevue),
+ * recalculates `heure_prevue` (`scheduledDate`, `scheduledTime`, `scheduledAt`) for all remaining pending sibling stages
+ * of that same prescription anchored from `actualExecutionDate`:
+ *   next_heure_prevue = heure_execution_reelle + (k * intervalle_prescrit)
+ * Flags each recalculated task with `horaire_recalcule = true` and preserves `originalScheduledTime`.
+ */
+export async function recalculateLateCareSchedule(params: {
+  executedAct: any;
+  allActs: any[];
+  actualExecutionDate?: Date;
+}): Promise<number> {
+  const { executedAct, allActs, actualExecutionDate = new Date() } = params;
+  const groupId = executedAct?.prescriptionGroupId;
+  if (!groupId) return 0;
+
+  const intervalMs = getFrequencyIntervalMs(executedAct?.frequency);
+  if (intervalMs <= 0) return 0;
+
+  // Determine originally scheduled timestamp for the executed act
+  let scheduledMs: number | null = null;
+  if (executedAct.scheduledAt) {
+    const parsed = new Date(executedAct.scheduledAt).getTime();
+    if (!isNaN(parsed)) scheduledMs = parsed;
+  } else if (executedAct.scheduledDate && executedAct.scheduledTime) {
+    const parsed = new Date(`${executedAct.scheduledDate}T${executedAct.scheduledTime}:00`).getTime();
+    if (!isNaN(parsed)) scheduledMs = parsed;
+  }
+  if (scheduledMs === null) return 0;
+
+  const actualMs = actualExecutionDate.getTime();
+  // Trigger recalculation only when execution is genuinely late (> 1 minute past scheduled time)
+  if (actualMs <= scheduledMs + 60_000) return 0;
+
+  const pendingSiblings = (allActs || [])
+    .filter((a: any) => {
+      if (!a || a.id === executedAct.id) return false;
+      if (a.prescriptionGroupId !== groupId) return false;
+      const st = String(a.status || '').toUpperCase();
+      return st !== 'FAIT' && st !== 'REALISE' && st !== 'RÉALISÉ' && st !== 'ANNULE' && st !== 'CANCELLED';
+    })
+    .sort((a: any, b: any) => {
+      const aMs = a.scheduledAt ? new Date(a.scheduledAt).getTime() : 0;
+      const bMs = b.scheduledAt ? new Date(b.scheduledAt).getTime() : 0;
+      return aMs - bMs;
+    });
+
+  if (pendingSiblings.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  const nowIso = new Date().toISOString();
+
+  pendingSiblings.forEach((sib: any, idx: number) => {
+    const nextMs = actualMs + (idx + 1) * intervalMs;
+    const dt = new Date(nextMs);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+
+    const prevTime = sib.originalScheduledTime || sib.scheduledTime || '';
+    const prevAt = sib.originalScheduledAt || sib.scheduledAt || '';
+
+    batch.set(
+      doc(db, 'nursing_acts', sib.id),
+      sanitizeData({
+        scheduledDate: `${y}-${m}-${d}`,
+        scheduledTime: `${hh}:${mm}`,
+        scheduledAt: dt.toISOString(),
+        horaire_recalcule: true,
+        originalScheduledTime: prevTime,
+        originalScheduledAt: prevAt,
+        recalculatedAt: nowIso,
+        recalculatedReason: 'retard précédent',
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    );
+  });
+
+  await batch.commit();
+  return pendingSiblings.length;
 }
 
 // ============================================================================

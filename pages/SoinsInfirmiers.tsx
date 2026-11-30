@@ -16,7 +16,7 @@ import { UniversalHospitalisationModal } from '../components/common/UniversalHos
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { PaymentStatusBadge } from '../src/components/PaymentStatusBadge';
 import { resolvePaymentBadgeStatus } from '../src/utils/visitCycle';
-import { isBedOccupe } from '../src/utils/hospitalisation';
+import { isBedOccupe, recalculateLateCareSchedule } from '../src/utils/hospitalisation';
 
 interface SoinsInfirmiersProps {
   user?: UserType;
@@ -843,6 +843,21 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       // 2. Background Firestore persistence via local IndexedDB cache
       setDoc(actRef, sanitizeData(stampTenantData(completedActPayload, user, establishment)), { merge: true }).catch(() => {});
 
+      // 2a. Cascading Schedule Recalculation if this multi-stage Soin was executed late
+      recalculateLateCareSchedule({
+        executedAct: act,
+        allActs: nursingActs,
+        actualExecutionDate: today,
+      })
+        .then((adjustedCount) => {
+          if (adjustedCount > 0) {
+            window.dispatchEvent(new CustomEvent('app-notification', {
+              detail: `⏱️ Retard détecté : ${adjustedCount} étape(s) suivante(s) automatiquement recalculée(s) pour ${act.patientName}.`
+            }));
+          }
+        })
+        .catch((err) => console.warn('Cascading care schedule recalculation error:', err));
+
       // 2b. Automated Stock Decrement (Consommables linked to this act in Paramètres)
       deductConsumablesForAct({
         actId: act.actId,
@@ -878,7 +893,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
           { 
             label: activeTab === 'soins' ? 'Actes & Soins Prescrits' :
                    activeTab === 'historique' ? 'Historique' :
-                   activeTab === 'hospitalisation' ? 'Hospitalisation' : 'Triage & Constantes',
+                   (activeTab === 'soins_hosp' || activeTab === 'hospitalisation') ? 'Soins Hospitalisation' : 'Triage & Constantes',
             active: true
           }
         ]}
@@ -944,19 +959,6 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             >
               <FileText size={14} />
               <span>Historique</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('hospitalisation')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'hospitalisation'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : theme === 'dark'
-                  ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <BedDouble size={14} />
-              <span>Lits</span>
             </button>
           </div>
         }
@@ -2189,7 +2191,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       )}
 
       {/* SOINS HOSPITALISATION — GROUPED BY PATIENT / BED ("PATIENTS PAR LIT") */}
-      {activeTab === 'soins_hosp' && (
+      {(activeTab === 'soins_hosp' || activeTab === 'hospitalisation') && (
         <div className="bg-white rounded-[28px] border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4 animate-in fade-in duration-200">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -2440,6 +2442,14 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                       >
                                         {slaLabel}
                                       </span>
+                                      {act.horaire_recalcule && (
+                                        <span
+                                          className="px-2 py-0.5 rounded-md text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0"
+                                          title={act.originalScheduledTime ? `Horaire initialement prévu : ${act.originalScheduledTime}` : 'Recalculé suite au retard de l’étape précédente'}
+                                        >
+                                          ⏱️ Horaire ajusté (retard précédent)
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
 
@@ -2504,19 +2514,6 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             </div>
           )}
         </div>
-      )}
-
-      {/* HOSPITALISATION TAB */}
-      {activeTab === 'hospitalisation' && (
-        <Inpatient
-          user={user}
-          paymentRequests={paymentRequests}
-          setPaymentRequests={setPaymentRequests}
-          activeTab="dashboard"
-          setActiveTab={() => {}}
-          onBackToDashboard={onBackToDashboard}
-          theme={theme}
-        />
       )}
       </main>
 

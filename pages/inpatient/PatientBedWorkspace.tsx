@@ -116,10 +116,39 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
     description: '',
     frequency: 'Q6H' as CareFrequencyCode,
     durationDays: 1,
+    startMode: 'NOW' as 'NOW' | 'PLUS_1H' | 'PLUS_24H' | 'CUSTOM',
+    customStartDateTime: '',
     observation: '',
     status: 'Prévu' as 'Réalisé' | 'Prévu'
   });
+  const [careStartError, setCareStartError] = useState<string | null>(null);
   const [isSavingCare, setIsSavingCare] = useState(false);
+
+  const toLocalDateTimeInputValue = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const resolveCareStartDate = (
+    mode: 'NOW' | 'PLUS_1H' | 'PLUS_24H' | 'CUSTOM',
+    customValue: string
+  ): { date: Date | null; error: string | null } => {
+    const nowMs = Date.now();
+    if (mode === 'NOW') return { date: new Date(nowMs), error: null };
+    if (mode === 'PLUS_1H') return { date: new Date(nowMs + 60 * 60 * 1000), error: null };
+    if (mode === 'PLUS_24H') return { date: new Date(nowMs + 24 * 60 * 60 * 1000), error: null };
+    if (!customValue) {
+      return { date: null, error: 'Veuillez choisir une date et une heure de début.' };
+    }
+    const parsed = new Date(customValue);
+    if (isNaN(parsed.getTime())) {
+      return { date: null, error: 'Date/heure personnalisée invalide.' };
+    }
+    if (parsed.getTime() < nowMs - 30_000) {
+      return { date: null, error: 'Impossible de programmer un début dans le passé. Choisissez une date/heure future.' };
+    }
+    return { date: parsed, error: null };
+  };
 
   const [showObservationForm, setShowObservationForm] = useState(false);
   const [obsForm, setObsForm] = useState({
@@ -239,11 +268,18 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
     const descText = careForm.description.trim() || actName;
     if (!descText) return;
 
+    const { date: startDate, error: startErr } = resolveCareStartDate(careForm.startMode, careForm.customStartDateTime);
+    if (startErr || !startDate) {
+      setCareStartError(startErr || 'Date de début invalide.');
+      return;
+    }
+    setCareStartError(null);
+
     setIsSavingCare(true);
     try {
       const now = new Date();
       const unitPrice = Number(selectedAct?.price ?? selectedAct?.prixBase ?? 0);
-      const slots = generateCareScheduleTasks(careForm.frequency, careForm.durationDays, now);
+      const slots = generateCareScheduleTasks(careForm.frequency, careForm.durationDays, startDate);
       const totalCareCost = unitPrice * slots.length;
       const freqMeta = CARE_FREQUENCY_OPTIONS.find(f => f.code === careForm.frequency);
 
@@ -1030,6 +1066,93 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                 </div>
               </div>
 
+              {/* Début du soin (Prescriber Start-Time Selector) */}
+              <div className="p-4 bg-white rounded-2xl border border-slate-200/90 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
+                    <Clock size={13} className="text-indigo-600" />
+                    Début du soin (t0)
+                  </label>
+                  {(() => {
+                    const resolved = resolveCareStartDate(careForm.startMode, careForm.customStartDateTime);
+                    if (!resolved.date) return null;
+                    const firstLabel = resolved.date.toLocaleString('fr-FR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    return (
+                      <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg">
+                        1ère étape : {firstLabel}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { id: 'NOW' as const, label: 'Immédiat', sub: 'Maintenant' },
+                    { id: 'PLUS_1H' as const, label: 'Dans 1 heure', sub: 'NOW() + 1h' },
+                    { id: 'PLUS_24H' as const, label: 'Demain', sub: 'NOW() + 24h' },
+                    { id: 'CUSTOM' as const, label: 'Personnalisé', sub: 'Date & Heure' },
+                  ].map((opt) => {
+                    const active = careForm.startMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setCareStartError(null);
+                          setCareForm(prev => ({
+                            ...prev,
+                            startMode: opt.id,
+                            customStartDateTime:
+                              opt.id === 'CUSTOM' && !prev.customStartDateTime
+                                ? toLocalDateTimeInputValue(new Date(Date.now() + 30 * 60 * 1000))
+                                : prev.customStartDateTime,
+                          }));
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="block text-xs font-black leading-tight">{opt.label}</span>
+                        <span className={`block text-[10px] font-semibold mt-0.5 ${active ? 'text-indigo-100' : 'text-slate-400'}`}>
+                          {opt.sub}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {careForm.startMode === 'CUSTOM' && (
+                  <div className="pt-1">
+                    <input
+                      type="datetime-local"
+                      min={toLocalDateTimeInputValue(new Date())}
+                      value={careForm.customStartDateTime}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCareForm(prev => ({ ...prev, customStartDateTime: val }));
+                        const check = resolveCareStartDate('CUSTOM', val);
+                        setCareStartError(check.error);
+                      }}
+                      className="w-full sm:w-72 px-3.5 py-2 bg-slate-50 border border-indigo-200 rounded-xl text-xs font-black text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                      required
+                    />
+                  </div>
+                )}
+
+                {careStartError && (
+                  <p className="text-[11px] font-black text-rose-600 flex items-center gap-1.5">
+                    <AlertCircle size={13} /> {careStartError}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-1">
@@ -1069,7 +1192,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingCare}
+                  disabled={isSavingCare || Boolean(careStartError)}
                   className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-xs"
                 >
                   {isSavingCare ? "Enregistrement..." : "Enregistrer le soin"}
