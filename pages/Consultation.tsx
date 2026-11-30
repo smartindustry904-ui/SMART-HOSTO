@@ -221,6 +221,8 @@ const Consultation: React.FC<ConsultationProps> = ({
   const [showHospitalizationDialog, setShowHospitalizationDialog] = useState(false);
   const [showClosureDialog, setShowClosureDialog] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [dispatchToPharmacy, setDispatchToPharmacy] = useState(true);
+  const [dispatchToLab, setDispatchToLab] = useState(true);
   const [isEndingSession, setIsEndingSession] = useState(false);
   const [isHospitalizing, setIsHospitalizing] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
@@ -1571,10 +1573,13 @@ const Consultation: React.FC<ConsultationProps> = ({
     };
 
     setCompilationData(validatedData);
+    setDispatchToPharmacy((validatedData.prescriptions || []).some((p: any) => !p.isTransmitted));
+    setDispatchToLab((validatedData.examensDemandes || []).some((e: any) => !e.isTransmitted));
     setShowClosureDialog(true);
   };
 
-  const handleConfirmClosure = async () => {
+  const handleConfirmClosure = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (isClosing) return;
     if (!compilationData || !activePatient) return;
     setIsClosing(true);
@@ -1655,8 +1660,10 @@ const Consultation: React.FC<ConsultationProps> = ({
         updatedAt: today.toISOString()
       }, user)));
 
-      // 2. Create the Pharmacy Request document in 'pending_prescriptions' ONLY for untransmitted prescriptions
-      const untransmittedPrescriptions = (compilationData.prescriptions || []).filter((p: any) => !p.isTransmitted);
+      // 2. Create the Pharmacy Request document in 'pending_prescriptions' ONLY when dispatchToPharmacy is checked
+      const untransmittedPrescriptions = dispatchToPharmacy
+        ? (compilationData.prescriptions || []).filter((p: any) => !p.isTransmitted)
+        : [];
       if (untransmittedPrescriptions.length > 0) {
         const prescId = compilationData.prescriptionId || `ORD-${activePatient.id}-${consultationId}`;
         const pharmDocRef = doc(db, 'pending_prescriptions', prescId);
@@ -1676,6 +1683,7 @@ const Consultation: React.FC<ConsultationProps> = ({
           items: untransmittedPrescriptions.map((p: any) => ({
             name: p.name,
             posology: p.posologie,
+            quantity: Number(p.quantity) || 1,
             price: p.price || 1500,
             practitionerId: practitionerId,
             practitionerName: practitionerName
@@ -1685,8 +1693,10 @@ const Consultation: React.FC<ConsultationProps> = ({
         }, user)), { merge: true });
       }
 
-      // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY for untransmitted exams
-      const untransmittedExams = (compilationData.examensDemandes || []).filter((e: any) => !e.isTransmitted);
+      // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY when dispatchToLab is checked
+      const untransmittedExams = dispatchToLab
+        ? (compilationData.examensDemandes || []).filter((e: any) => !e.isTransmitted)
+        : [];
       if (untransmittedExams.length > 0) {
         const labId = compilationData.labRequestId || `LAB-${activePatient.id}-${consultationId}`;
         const labDocRef = doc(db, 'lab_requests', labId);
@@ -1814,7 +1824,7 @@ const Consultation: React.FC<ConsultationProps> = ({
       let billCount = 1;
       const seenItemNamesInThisInvoice = new Set<string>();
       
-      if (compilationData.prescriptions) {
+      if (dispatchToPharmacy && compilationData.prescriptions) {
         compilationData.prescriptions.forEach((p: any) => {
           if (p.isTransmitted || p.status === 'PAID' || p.isPaid) return; // Strict filter on transmitted / paid prescriptions
           const cleanName = (p.name || '').trim();
@@ -1828,19 +1838,20 @@ const Consultation: React.FC<ConsultationProps> = ({
           }
           seenItemNamesInThisInvoice.add(normalizedKey);
 
-          const itemPrice = p.price || 1500;
+          const qty = Math.max(1, Number(p.quantity) || 1);
+          const itemPrice = Number(p.price) || 1500;
           invoiceItems.push({
             id: `item-med-${billCount++}`,
             name: invoiceItemName,
-            quantity: 1,
+            quantity: qty,
             unitPrice: itemPrice,
-            totalPrice: itemPrice,
+            totalPrice: itemPrice * qty,
             status: 'PENDING'
           });
         });
       }
       
-      if (compilationData.examensDemandes) {
+      if (dispatchToLab && compilationData.examensDemandes) {
         compilationData.examensDemandes.forEach((e: any) => {
           if (e.isTransmitted || e.status === 'PAID' || e.status === 'payé' || e.isPaid) return; // Strict filter on transmitted / paid exams
           const cleanName = (e.name || '').trim();
@@ -1854,13 +1865,14 @@ const Consultation: React.FC<ConsultationProps> = ({
           }
           seenItemNamesInThisInvoice.add(normalizedKey);
 
-          const itemPrice = e.price || 2500;
+          const qty = Math.max(1, Number(e.quantity) || 1);
+          const itemPrice = Number(e.price) || 2500;
           invoiceItems.push({
             id: `item-exam-${billCount++}`,
             name: invoiceItemName,
-            quantity: 1,
+            quantity: qty,
             unitPrice: itemPrice,
-            totalPrice: itemPrice,
+            totalPrice: itemPrice * qty,
             status: 'PENDING'
           });
         });
@@ -3381,347 +3393,271 @@ const Consultation: React.FC<ConsultationProps> = ({
         </div>
       )}
 
-      {/* 3. STEPPED CLOSURE & BILLING VALIDATION DIALOG (Point 9) */}
+      {/* 3. SINGLE UNIFIED CLOSING MODAL (Modal de Clôture Unique — Atomic Transaction) */}
       {showClosureDialog && compilationData && activePatient && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-300">
-          <div className="bg-white rounded-[32px] border border-slate-200 w-full max-w-xl p-6 sm:p-8 shadow-2xl relative max-h-[92vh] overflow-y-auto custom-scrollbar">
-            <button 
-              type="button"
-              disabled={isClosing}
-              onClick={() => setShowClosureDialog(false)} 
-              className="absolute top-6 right-6 p-2.5 bg-slate-100 text-slate-500 rounded-2xl hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer disabled:opacity-40"
-            >
-              <X size={18} />
-            </button>
-
-            <h3 className="text-xl font-black text-slate-900 mb-1">Clôture de Consultation</h3>
-            <p className="text-slate-500 text-xs mb-5 font-medium italic">
-              Vérifiez le récapitulatif complet et le solde Caisse pour {activePatient.lastName} {activePatient.firstName}.
-            </p>
-
-            <div className="space-y-4 mb-8">
-              {/* Check 1: Observation note ready */}
-              <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <Check size={14} />
-                </div>
-                <div>
-                  <h4 className="text-xs font-black text-slate-900 uppercase">1. Observation clinique validée</h4>
-                  <p className="text-[10px] text-slate-500 font-semibold">Générée avec succès (~{compilationData.observation?.length} car.)</p>
-                </div>
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-[130] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+          <form
+            onSubmit={handleConfirmClosure}
+            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl shadow-2xl relative max-h-[92vh] flex flex-col overflow-hidden"
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-900 shrink-0">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                  Clôture de Consultation — Validation Unique
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                  Patient : <span className="font-bold text-slate-800 dark:text-slate-200">{activePatient.lastName} {activePatient.firstName}</span> • Tout est enregistré et transmis en une seule opération.
+                </p>
               </div>
+              <button 
+                type="button"
+                disabled={isClosing}
+                onClick={() => setShowClosureDialog(false)} 
+                className="p-2 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded-xl hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-40"
+                title="Fermer"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-              {/* Check 2: Diagnosis CIM-10 ready */}
-              <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <Check size={14} />
-                </div>
-                <div>
-                  <h4 className="text-xs font-black text-slate-900 uppercase">2. Diagnostic d'entrée codé</h4>
-                  <p className="text-[10px] text-blue-600 font-black uppercase font-mono mt-0.5">
-                    {(compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
-                      ? compilationData.hypotheses.principal
-                      : (compilationData.motif || activePatient?.motif || 'Consultation Clinique')}
-                  </p>
-                </div>
-              </div>
-
-              {/* Check 3: Digital Prescription / Pharmacy sync */}
-              <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                {compilationData.prescriptions && compilationData.prescriptions.length > 0 ? (
-                  <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                    <Check size={14} />
-                  </div>
-                ) : (
-                  <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-400 flex items-center justify-center shrink-0 mt-0.5 text-xs font-black">
-                    -
-                  </div>
-                )}
-                <div>
-                  <h4 className="text-xs font-black text-slate-900 uppercase">3. Ordonnance électronique transmise</h4>
-                  <p className="text-[10px] text-slate-500 font-semibold">
-                    {compilationData.prescriptions && compilationData.prescriptions.length > 0 
-                      ? `${compilationData.prescriptions.length} médicaments configurés`
-                      : 'Aucun médicament prescrit'
-                    }
-                  </p>
-                </div>
-              </div>
-
-              {/* Check 4: Invoice breakdown */}
+            {/* Scrollable All-in-One Body */}
+            <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar space-y-5 flex-1">
               {(() => {
+                const finalDiag = (compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
+                  ? compilationData.hypotheses.principal
+                  : (compilationData.motif || activePatient?.motif || 'Consultation Clinique');
+
                 const patientIdVariants = [
                   activePatient.id,
                   activePatient.patientId,
                   (activePatient as any).docId,
                   (activePatient as any).dmeId
                 ].filter(Boolean);
+                const isPatientMatch = (targetId?: string) =>
+                  Boolean(targetId && patientIdVariants.some(pid => String(pid).toLowerCase() === String(targetId).toLowerCase()));
 
-                const isPatientMatch = (targetId?: string) => {
-                  if (!targetId) return false;
-                  return patientIdVariants.some(pid => String(pid).toLowerCase() === String(targetId).toLowerCase());
-                };
-
-                const isConsultationPaid = Boolean(
-                  activePatient.paymentStatus === 'SOLDE' || 
-                  activePatient.paymentStatus === 'PAID' || 
-                  activePatient.paymentStatus === 'payé' || 
-                  activePatient.status === 'SOLDE' || 
-                  activePatient.paid === true || 
-                  activePatient.isPaid === true || 
-                  activePatient.ticketStatut === 'PAYE' || 
-                  activePatient.ticketStatut === 'PAYÉ' || 
-                  activePatient.ticketStatut === 'VALIDE' ||
-                  activePatient.admissionFeePaid === true ||
-                  (paymentRequests || []).some(pr => 
-                    isPatientMatch(pr.patientId) && 
-                    (pr.status === 'PAID' || pr.status === 'SOLDE' || (pr as any).isPaid === true) && 
-                    (
-                      pr.type === 'CONSULTATION' || 
-                      pr.type === 'ACCUEIL' || 
-                      pr.sourceModule === 'Accueil' || 
-                      pr.requestingService === 'Accueil' || 
-                      (pr.items || []).some((item: any) => /consultation|orientation|dossier|ticket|accueil|frais/i.test(item.name || ''))
-                    )
-                  )
-                );
-
-                const isConsultationPendingInDB = !isConsultationPaid && (paymentRequests || []).some(pr => 
-                  isPatientMatch(pr.patientId) && 
-                  (pr.status === 'PENDING' || pr.status === 'PARTIAL') && 
-                  (
-                    pr.type === 'CONSULTATION' || 
-                    pr.type === 'ACCUEIL' || 
-                    pr.sourceModule === 'Accueil' || 
-                    pr.requestingService === 'Accueil' || 
-                    (pr.items || []).some((item: any) => /consultation|orientation|dossier|ticket|accueil|frais/i.test(item.name || ''))
-                  )
-                );
-
-                const consultFee = isConsultationPaid ? 0 : 10000;
-
-                const checkItemIsPaid = (item: any) => {
-                  return Boolean(
+                const resolveItemFinStatus = (item: any): 'PAID' | 'EXONERE' | 'UNPAID' => {
+                  const rawStatus = String(item.finStatus || item.paymentStatus || item.status || '').toUpperCase();
+                  if (item.isExonerated || rawStatus === 'EXONERE' || rawStatus === 'EXONÉRÉ' || rawStatus === 'FREE') return 'EXONERE';
+                  if (
                     item.isPaid === true ||
-                    item.status === 'PAID' ||
-                    item.status === 'SOLDE' ||
-                    item.status === 'payé' ||
-                    (paymentRequests || []).some(pr => 
-                      isPatientMatch(pr.patientId) && 
-                      (pr.status === 'PAID' || pr.status === 'SOLDE' || (pr as any).isPaid === true) &&
-                      (pr.items || []).some((it: any) => it.name && it.name.toLowerCase().includes((item.name || '').toLowerCase()))
-                    )
-                  );
-                };
-
-                const checkItemIsTransmitted = (item: any) => {
-                  return Boolean(
-                    item.isTransmitted === true ||
-                    item.status === 'TRANSMITTED' ||
-                    item.transmitted === true ||
-                    (paymentRequests || []).some(pr => 
+                    rawStatus === 'PAID' ||
+                    rawStatus === 'SOLDE' ||
+                    rawStatus === 'PAYÉ' ||
+                    rawStatus === 'PAYE' ||
+                    (paymentRequests || []).some(pr =>
                       isPatientMatch(pr.patientId) &&
-                      (pr.items || []).some((it: any) => it.name && it.name.toLowerCase().includes((item.name || '').toLowerCase()))
+                      (pr.status === 'PAID' || pr.status === 'SOLDE' || (pr as any).isPaid === true) &&
+                      (pr.items || []).some((it: any) => it.name && item.name && it.name.toLowerCase().includes(item.name.toLowerCase()))
                     )
-                  );
+                  ) {
+                    return 'PAID';
+                  }
+                  return 'UNPAID';
                 };
 
-                const allPrescriptions = compilationData.prescriptions || [];
-                const allExams = compilationData.examensDemandes || [];
+                // Merge session items + already-loaded DB folio items without duplicates
+                const mergeCategoryItems = (dbItems: any[], sessionItems: any[], defaultUnitPrice: number, prefix: string) => {
+                  const map = new Map<string, any>();
+                  (dbItems || []).forEach((it: any) => {
+                    const key = String(it.name || '').replace(/^(examen\s*(lab\s*)?:|ordonnance\s*:)\s*/i, '').trim().toLowerCase();
+                    if (!key) return;
+                    map.set(key, {
+                      id: it.id || `${prefix}-db-${key}`,
+                      name: it.name,
+                      quantity: Math.max(1, Number(it.quantity) || 1),
+                      unitPrice: Number(it.unitPrice ?? it.totalPrice ?? 0),
+                      totalPrice: Number(it.totalPrice ?? it.unitPrice ?? 0),
+                      finStatus: it.finStatus || resolveItemFinStatus(it),
+                      isTransmitted: true,
+                    });
+                  });
+                  (sessionItems || []).forEach((it: any, idx: number) => {
+                    const cleanName = String(it.name || '').trim();
+                    const key = cleanName.toLowerCase();
+                    if (!key || map.has(key)) return;
+                    const qty = Math.max(1, Number(it.quantity) || 1);
+                    const unit = (it.price !== undefined && it.price !== null && !isNaN(Number(it.price))) ? Number(it.price) : defaultUnitPrice;
+                    map.set(key, {
+                      id: `${prefix}-sess-${idx}-${key}`,
+                      name: cleanName,
+                      quantity: qty,
+                      unitPrice: unit,
+                      totalPrice: unit * qty,
+                      finStatus: resolveItemFinStatus(it),
+                      isTransmitted: Boolean(it.isTransmitted),
+                    });
+                  });
+                  return Array.from(map.values());
+                };
 
-                const unpaidPrescriptions = allPrescriptions.filter((p: any) => !checkItemIsPaid(p));
-                const unpaidExams = allExams.filter((e: any) => !checkItemIsPaid(e));
+                const mergedLabs = mergeCategoryItems(closureUnpaidSummary.labs, compilationData.examensDemandes || [], 2500, 'lab');
+                const mergedPharma = mergeCategoryItems(closureUnpaidSummary.pharma, compilationData.prescriptions || [], 1500, 'pharma');
+                const mergedActs = closureUnpaidSummary.acts || [];
 
-                const prescrDue = unpaidPrescriptions.reduce((sum: number, p: any) => sum + (Number(p.price) || 0), 0);
-                const examsDue = unpaidExams.reduce((sum: number, e: any) => sum + (Number(e.price) || 0), 0);
-                const totalPatientDue = consultFee + prescrDue + examsDue;
+                const computeUnpaidTotal = (items: any[], included: boolean) =>
+                  included
+                    ? items.reduce((sum, it) => sum + (it.finStatus === 'UNPAID' ? Number(it.totalPrice || it.unitPrice || 0) : 0), 0)
+                    : items.reduce((sum, it) => sum + (it.isTransmitted && it.finStatus === 'UNPAID' ? Number(it.totalPrice || it.unitPrice || 0) : 0), 0);
 
-                const transmittedPendingDue = 
-                  (isConsultationPendingInDB ? consultFee : 0) +
-                  unpaidPrescriptions.filter((p: any) => checkItemIsTransmitted(p)).reduce((sum: number, p: any) => sum + (Number(p.price) || 0), 0) +
-                  unpaidExams.filter((e: any) => checkItemIsTransmitted(e)).reduce((sum: number, e: any) => sum + (Number(e.price) || 0), 0);
+                const totalRemainingDue =
+                  computeUnpaidTotal(mergedActs, true) +
+                  computeUnpaidTotal(mergedLabs, dispatchToLab) +
+                  computeUnpaidTotal(mergedPharma, dispatchToPharmacy);
+
+                const untransmittedPharmaCount = (compilationData.prescriptions || []).filter((p: any) => !p.isTransmitted).length;
+                const untransmittedLabsCount = (compilationData.examensDemandes || []).filter((e: any) => !e.isTransmitted).length;
 
                 return (
-                  <div className="p-5 bg-blue-50/50 border border-blue-100 rounded-2xl">
-                    <h4 className="text-xs font-black text-blue-900 uppercase mb-3 tracking-wider">4. Ventilation de paiement générée</h4>
-                    <div className="text-xs font-bold space-y-2.5 divide-y divide-blue-100/60">
-                      <div className="flex justify-between items-center text-slate-700 pt-1">
-                        <span className="flex items-center gap-1.5">
-                          Acte de Consultation
-                          {isConsultationPaid ? (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase">
-                              ✓ Soldé
-                            </span>
-                          ) : isConsultationPendingInDB ? (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[8.5px] font-black uppercase flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-                              Transmis en Caisse
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className={isConsultationPaid ? "text-emerald-700 font-black font-mono" : "text-slate-900 font-bold font-mono"}>
-                          {isConsultationPaid ? "0 FCFA (Soldé)" : "10 000 FCFA"}
+                  <>
+                    {/* SECTION 1: Final Clinical Diagnosis & Notes Recap */}
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[11px] font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">1</span>
+                          Diagnostic Final & Notes Cliniques
+                        </h4>
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-2 py-0.5 rounded-full">
+                          ✓ Prêt à sceller
                         </span>
                       </div>
-
-                      {allPrescriptions.map((p: any, idx: number) => {
-                        const isPaid = checkItemIsPaid(p);
-                        const isTransmitted = checkItemIsTransmitted(p);
-                        const displayPrice = (p.price !== undefined && p.price !== null && !isNaN(Number(p.price))) ? Number(p.price) : 0;
-                        return (
-                          <div key={idx} className="flex justify-between items-center text-slate-600 pt-2 font-medium">
-                            <span className="truncate max-w-[200px] flex items-center gap-1.5">
-                              💊 {p.name}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-slate-900 text-xs">
-                                {displayPrice > 0 ? `${displayPrice.toLocaleString()} FCFA` : 'Tarif standard'}
-                              </span>
-                              {isPaid ? (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[8.5px] font-black uppercase">
-                                  ✓ Soldé en Caisse
-                                </span>
-                              ) : isTransmitted ? (
-                                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[8.5px] font-black uppercase flex items-center gap-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-                                  Transmis en Caisse
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[8.5px] font-bold uppercase">
-                                  ⏳ À facturer
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {allExams.map((e: any, idx: number) => {
-                        const isPaid = checkItemIsPaid(e);
-                        const isTransmitted = checkItemIsTransmitted(e);
-                        const displayPrice = (e.price !== undefined && e.price !== null && !isNaN(Number(e.price))) ? Number(e.price) : 0;
-                        return (
-                          <div key={idx} className="flex justify-between items-center text-slate-600 pt-2 font-medium">
-                            <span className="truncate max-w-[200px] flex items-center gap-1.5">
-                              🔬 Ex: {e.name}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-slate-900 text-xs">
-                                {displayPrice > 0 ? `${displayPrice.toLocaleString()} FCFA` : 'Tarif standard'}
-                              </span>
-                              {isPaid ? (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[8.5px] font-black uppercase">
-                                  ✓ Soldé en Caisse
-                                </span>
-                              ) : isTransmitted ? (
-                                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[8.5px] font-black uppercase flex items-center gap-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-                                  Transmis en Caisse
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[8.5px] font-bold uppercase">
-                                  ⏳ À facturer
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      <div className="pt-3">
-                        <div className="flex justify-between items-center text-slate-900 font-black text-sm">
-                          <span>Reste à régler par le patient :</span>
-                          <span className={totalPatientDue === 0 ? "text-emerald-600 font-black" : "text-amber-800 font-black font-mono text-base"}>
-                            {totalPatientDue === 0 ? "0 FCFA (Tout est soldé)" : `${totalPatientDue.toLocaleString()} FCFA`}
-                          </span>
-                        </div>
-                        {totalPatientDue > 0 && transmittedPendingDue > 0 && (
-                          <p className="text-[10px] text-blue-700 font-bold mt-1 text-right">
-                            📡 {transmittedPendingDue.toLocaleString()} FCFA déjà transmis à la Caisse / Pharmacie (en attente de paiement)
-                          </p>
-                        )}
+                      <div className="bg-white dark:bg-slate-900 rounded-xl p-3 border border-slate-200/70 dark:border-slate-800 space-y-1.5">
+                        <p className="text-xs font-black text-blue-700 dark:text-blue-400 uppercase font-mono">
+                          {finalDiag}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                          {compilationData.observation || 'Observation clinique enregistrée.'}
+                        </p>
                       </div>
                     </div>
-                  </div>
+
+                    {/* SECTION 2: Complete Itemized Breakdown & Payment Status Badges */}
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 space-y-3.5">
+                      <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700 pb-2">
+                        <h4 className="text-[11px] font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">2</span>
+                          Actes, Prescriptions & Statut Caisse
+                        </h4>
+                        {closureUnpaidSummary.loading && (
+                          <Loader2 size={14} className="animate-spin text-blue-600" />
+                        )}
+                      </div>
+
+                      {[
+                        { title: 'Examens de Laboratoire', icon: '🧪', items: mergedLabs },
+                        { title: 'Médicaments / Pharmacie', icon: '💊', items: mergedPharma },
+                        { title: 'Actes & Soins Infirmiers', icon: '💉', items: mergedActs },
+                      ].map((group) => (
+                        <div key={group.title} className="space-y-1.5">
+                          <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                            <span>{group.icon}</span>
+                            <span>{group.title} ({group.items.length})</span>
+                          </p>
+                          {group.items.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic pl-2">Aucun élément prescrit</p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {group.items.map((it: any) => (
+                                <div key={it.id} className="flex justify-between items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                                  <span className="truncate flex-1">
+                                    {it.name}
+                                    <span className="ml-1.5 text-[10px] font-bold text-slate-400">×{it.quantity || 1}</span>
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0">
+                                    {Number(it.totalPrice || it.unitPrice || 0).toLocaleString()} F
+                                  </span>
+                                  {it.finStatus === 'PAID' ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-[9px] font-black shrink-0">
+                                      🟢 Payé
+                                    </span>
+                                  ) : it.finStatus === 'EXONERE' ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 text-[9px] font-black shrink-0">
+                                      🔵 Exonéré
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 text-[9px] font-black shrink-0">
+                                      🔴 En attente Caisse
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+
+                      <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700 flex items-center justify-between">
+                        <span className="text-xs font-black text-slate-900 dark:text-white uppercase">Total Restant à Régler (Caisse) :</span>
+                        <span className={`text-base font-black font-mono ${totalRemainingDue === 0 ? 'text-emerald-600' : 'text-rose-700 dark:text-rose-400'}`}>
+                          {totalRemainingDue === 0 ? '0 FCFA (Soldé)' : `${totalRemainingDue.toLocaleString()} FCFA`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* SECTION 3: Destination Dispatch Checkboxes */}
+                    <div className="p-4 bg-blue-50/60 dark:bg-blue-500/10 rounded-2xl border border-blue-200/80 dark:border-blue-500/30 space-y-2.5">
+                      <h4 className="text-[11px] font-black text-blue-950 dark:text-blue-200 uppercase tracking-wider flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">3</span>
+                        Transmission aux Services Destinataires
+                      </h4>
+                      <div className="space-y-2">
+                        <label className={`flex items-center justify-between gap-3 p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-blue-100 dark:border-slate-800 ${untransmittedPharmaCount === 0 ? 'opacity-60' : 'cursor-pointer hover:border-blue-300'}`}>
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={dispatchToPharmacy && untransmittedPharmaCount > 0}
+                              disabled={isClosing || untransmittedPharmaCount === 0}
+                              onChange={(e) => setDispatchToPharmacy(e.target.checked)}
+                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Envoyer l'ordonnance à la Pharmacie
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-black text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 px-2 py-0.5 rounded-md">
+                            {untransmittedPharmaCount > 0 ? `${untransmittedPharmaCount} à transmettre` : 'Aucun / Déjà envoyé'}
+                          </span>
+                        </label>
+
+                        <label className={`flex items-center justify-between gap-3 p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-blue-100 dark:border-slate-800 ${untransmittedLabsCount === 0 ? 'opacity-60' : 'cursor-pointer hover:border-blue-300'}`}>
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={dispatchToLab && untransmittedLabsCount > 0}
+                              disabled={isClosing || untransmittedLabsCount === 0}
+                              onChange={(e) => setDispatchToLab(e.target.checked)}
+                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Envoyer les examens au Laboratoire
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-black text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-500/10 px-2 py-0.5 rounded-md">
+                            {untransmittedLabsCount > 0 ? `${untransmittedLabsCount} à transmettre` : 'Aucun / Déjà envoyé'}
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                  </>
                 );
               })()}
-
-              {/* Unified Complete Recap Breakdown for active visite_id */}
-              <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3.5">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-                  <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                    Récapitulatif Complet — Clôture de Consultation
-                  </h4>
-                  {closureUnpaidSummary.loading && (
-                    <Loader2 size={14} className="animate-spin text-blue-600" />
-                  )}
-                </div>
-
-                {[
-                  { title: 'Examens de Laboratoire', icon: '🧪', items: closureUnpaidSummary.labs },
-                  { title: 'Médicaments / Pharmacie', icon: '💊', items: closureUnpaidSummary.pharma },
-                  { title: 'Actes & Soins Infirmiers', icon: '💉', items: closureUnpaidSummary.acts },
-                ].map((group) => (
-                  <div key={group.title} className="space-y-1.5">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                      <span>{group.icon}</span>
-                      <span>{group.title} ({group.items.length})</span>
-                    </p>
-                    {group.items.length === 0 ? (
-                      <p className="text-[11px] text-slate-400 italic pl-2">Aucun élément prescrit</p>
-                    ) : (
-                      <div className="space-y-1.5 pl-1">
-                        {group.items.map((it: any) => (
-                          <div key={it.id} className="flex justify-between items-center gap-2 text-[11px] font-semibold text-slate-700 bg-white px-2.5 py-1.5 rounded-xl border border-slate-100">
-                            <span className="truncate flex-1">
-                              {it.name} {it.quantity > 1 ? `×${it.quantity}` : ''}
-                            </span>
-                            <span className="font-mono font-bold text-slate-900 shrink-0">
-                              {Number(it.totalPrice || it.unitPrice || 0).toLocaleString()} F
-                            </span>
-                            {it.finStatus === 'PAID' ? (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-black shrink-0">
-                                🟢 Payé
-                              </span>
-                            ) : it.finStatus === 'EXONERE' ? (
-                              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-black shrink-0">
-                                🔵 Exonéré
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-black shrink-0">
-                                🔴 En attente Caisse
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                  <span className="text-xs font-black text-slate-900 uppercase">Total Global Restant à Payer :</span>
-                  <span className={`text-base font-black font-mono ${closureUnpaidSummary.totalGlobal === 0 ? 'text-emerald-600' : 'text-rose-700'}`}>
-                    {closureUnpaidSummary.totalGlobal.toLocaleString()} FCFA
-                  </span>
-                </div>
-              </div>
             </div>
 
-            <div className="flex gap-4">
+            {/* Single Master Action Footer */}
+            <div className="px-6 py-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 flex items-center gap-3 shrink-0">
               <button
                 type="button"
                 disabled={isClosing}
                 onClick={() => setShowClosureDialog(false)}
-                className="flex-1 py-4 bg-slate-100 text-slate-600 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                className="px-5 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-black uppercase tracking-wider hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Retour
               </button>
               <button
-                type="button"
-                onClick={handleConfirmClosure}
+                type="submit"
                 disabled={isClosing}
-                className={`flex-1 py-4 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-colors shadow-lg cursor-pointer flex items-center justify-center gap-2 ${
+                className={`flex-1 py-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors shadow-lg cursor-pointer flex items-center justify-center gap-2 ${
                   isClosing 
                     ? 'bg-slate-400 cursor-not-allowed shadow-none' 
                     : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
@@ -3729,15 +3665,18 @@ const Consultation: React.FC<ConsultationProps> = ({
               >
                 {isClosing ? (
                   <>
-                    <Loader2 className="animate-spin text-white shrink-0" size={15} />
-                    Enregistrement en cours...
+                    <Loader2 className="animate-spin text-white shrink-0" size={16} />
+                    Clôture en cours...
                   </>
                 ) : (
-                  'Valider / Clôturer'
+                  <>
+                    <Check size={16} />
+                    Valider et Transmettre
+                  </>
                 )}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
       {/* 4. DISCHARGE REORIENTATION DIALOG */}

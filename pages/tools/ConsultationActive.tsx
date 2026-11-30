@@ -1406,16 +1406,8 @@ Orientation: ${orientation}
   };
 
   const handleTriggerCloturer = () => {
-    // Unsent orders guardrail check
-    const hasUnsentPrescr = prescriptions.some(p => !p.isTransmitted) || (!isPrescriptionTransmitted && prescriptions.length > 0);
-    const hasUnsentEx = examensDemandes.some(e => !e.isTransmitted) || (!isExamsTransmitted && examensDemandes.length > 0);
-
-    if (hasUnsentPrescr || hasUnsentEx) {
-      setUnsentPendingAction('CLOTURER');
-      setShowUnsentWarningModal(true);
-      return;
-    }
-
+    // Open the Single Unified Closing Modal directly (no sequential pre-send warning modal)
+    // All clinical notes, prescriptions, lab orders, and billing folios are reviewed & dispatched atomically in one step.
     executeCloturer();
   };
 
