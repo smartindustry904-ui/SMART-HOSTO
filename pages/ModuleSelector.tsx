@@ -261,14 +261,6 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
                   Sélectionnez votre espace de travail clinique ou administratif
                 </p>
               </div>
-              <div className={`inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl border text-xs sm:text-sm font-bold ${
-                theme === 'dark'
-                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.15),inset_0_1px_0_0_rgba(255,255,255,0.15)]'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm'
-              }`}>
-                 <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_#10b981]" />
-                 <span>Synchronisation Temps Réel & Cache Offline-First Actifs</span>
-              </div>
             </div>
 
             {/* Loading State */}
