@@ -2992,61 +2992,62 @@ Orientation: ${orientation}
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 border-t pt-4">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start border-t pt-4">
                     {/* Add individual exam */}
-                    <div className="lg:col-span-2 space-y-4">
+                    <div className="lg:col-span-2 min-w-0 relative z-10 space-y-4">
                       {(() => {
-                        const categories = ['Tous', ...Array.from(new Set(EXAMS_CATALOG.map(e => e.category || 'Général')))];
+                        const categories = ['Tous', ...Array.from(new Set(EXAMS_CATALOG.map(e => e.category || 'Laboratoire')))];
+                        const normText = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                        const qNorm = normText(examSearchQuery || '').trim();
                         const filteredExams = EXAMS_CATALOG.filter(ex => {
-                          const qEx = (examSearchQuery || '').toLowerCase();
-                          const matchesSearch = (ex.name || '').toLowerCase().includes(qEx) || 
-                                                (ex.category || '').toLowerCase().includes(qEx);
-                          const matchesCategory = selectedExamCategory === 'Tous' || (ex.category || 'Général') === selectedExamCategory;
+                          const nameNorm = normText(ex.name || '');
+                          const catNorm = normText(ex.category || '');
+                          const isPaluAlias = qNorm.startsWith('pal') && (nameNorm.includes('goutte epaisse') || nameNorm.includes('palud'));
+                          const matchesSearch = !qNorm || nameNorm.includes(qNorm) || catNorm.includes(qNorm) || isPaluAlias;
+                          const matchesCategory = qNorm ? true : (selectedExamCategory === 'Tous' || (ex.category || 'Laboratoire') === selectedExamCategory);
                           return matchesSearch && matchesCategory;
                         });
 
                         return (
-                          <div className="p-5 bg-slate-50 border border-slate-200/60 rounded-3xl space-y-4">
-                            <div className="flex flex-col md:flex-row gap-3 items-start md:items-center justify-between">
-                              {/* Search Input */}
-                              <div className="relative flex-1 w-full">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                                <input 
-                                  type="text"
-                                  value={examSearchQuery}
-                                  onChange={(e) => setExamSearchQuery(e.target.value)}
-                                  placeholder="Rechercher dans le catalogue de l'établissement..."
-                                  className="w-full pl-9 pr-8 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-purple-500 shadow-sm"
-                                />
-                                {examSearchQuery && (
-                                  <button type="button" onClick={() => setExamSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                                    <X size={14} />
-                                  </button>
-                                )}
-                              </div>
+                          <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200/80 rounded-3xl space-y-3.5 overflow-hidden">
+                            {/* Dedicated Lab Exam Search Bar (Full width, never squished or overlapped) */}
+                            <div className="relative w-full">
+                              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-purple-500" size={16} />
+                              <input 
+                                type="text"
+                                value={examSearchQuery}
+                                onChange={(e) => setExamSearchQuery(e.target.value)}
+                                placeholder="Rechercher un examen labo... (ex: PAL, NFS, Glycémie, ECBU)"
+                                className="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-purple-500 shadow-2xs"
+                              />
+                              {examSearchQuery && (
+                                <button type="button" onClick={() => setExamSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                                  <X size={14} />
+                                </button>
+                              )}
+                            </div>
 
-                              {/* Category select as badge buttons */}
-                              <div className="flex items-center gap-1 flex-wrap shrink-0">
-                                {categories.map(cat => (
-                                  <button
-                                    key={cat}
-                                    type="button"
-                                    onClick={() => setSelectedExamCategory(cat)}
-                                    className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                                      selectedExamCategory === cat 
-                                        ? 'bg-purple-600 text-white' 
-                                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                                    }`}
-                                  >
-                                    {cat}
-                                  </button>
-                                ))}
-                              </div>
+                            {/* Category pills on their own clean wrapped row */}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {categories.map(cat => (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => setSelectedExamCategory(cat)}
+                                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                                    selectedExamCategory === cat 
+                                      ? 'bg-purple-600 text-white shadow-xs' 
+                                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {cat}
+                                </button>
+                              ))}
                             </div>
 
                             {/* Filtered Exams List */}
                             {filteredExams.length > 0 ? (
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[260px] overflow-y-auto pr-1 custom-scrollbar">
                                 {filteredExams.map((ex) => {
                                   const cleanExamName = ex.name.trim();
                                   const isAdded = examensDemandes.some(item => item.name.trim().toLowerCase() === cleanExamName.toLowerCase());
@@ -3189,8 +3190,8 @@ Orientation: ${orientation}
                       </div>
                     </div>
 
-                    {/* Laboratory Pre-estimation breakdown (Right 1 col) */}
-                    <div className="lg:col-span-1 bg-slate-950 text-white p-6 rounded-3xl flex flex-col justify-between gap-4">
+                    {/* Laboratory Pre-estimation breakdown (Right 1 col - isolated stacking context) */}
+                    <div className="lg:col-span-1 relative z-0 lg:sticky lg:top-4 self-start bg-slate-950 text-white p-6 rounded-3xl flex flex-col justify-between gap-4">
                       <div className="space-y-4">
                         <div>
                           <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">Estimation Laboratoire</p>

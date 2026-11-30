@@ -400,20 +400,25 @@ const Consultation: React.FC<ConsultationProps> = ({
         const visiteId = activePatient.visite_id || '';
         const pids = [activePatient.patientId, activePatient.id, activePatient.dmeId].filter(Boolean) as string[];
 
-        const isUnpaidCaisseItem = (d: any) => {
-          if (d.isCancelled || d.isPaid === true) return false;
+        const resolveItemFinStatus = (d: any): 'PAID' | 'EXONERE' | 'PENDING' => {
           const ps = String(d.payment_status || d.paymentStatus || d.statut_financier || '').toUpperCase().trim();
           const st = String(d.status || '').toUpperCase().trim();
-          if (['PAID', 'PAYE', 'PAYÉ', 'SOLDE', 'SOLDÉ', 'EXONERE', 'EXONÉRÉ', 'ANNULE', 'CANCELLED'].includes(ps)) return false;
-          if (['PAID', 'SOLDE', 'CANCELLED', 'ANNULE'].includes(st)) return false;
-          return (
-            ps === 'EN_ATTENTE_CAISSE' ||
-            ps === 'PENDING' ||
-            ps === 'UNPAID' ||
-            !ps ||
-            st === 'PENDING' ||
-            st === 'EN_ATTENTE_CAISSE'
-          );
+          const bs = String(d.billingStatus || '').toLowerCase().trim();
+          if (d.isExonerated || d.isFreeFollowUp || ['EXONERE', 'EXONÉRÉ', 'ASSURANCE', 'PEC', 'GRATUIT', 'SUIVI'].includes(ps) || bs === 'exonéré') {
+            return 'EXONERE';
+          }
+          if (d.isPaid === true || ['PAID', 'PAYE', 'PAYÉ', 'SOLDE', 'SOLDÉ'].includes(ps) || ['PAID', 'SOLDE'].includes(st) || bs === 'paid' || bs === 'payé') {
+            return 'PAID';
+          }
+          if (d.paymentRequestId) {
+            const linkedPr = (paymentRequests || []).find((pr: any) => pr.id === d.paymentRequestId);
+            if (linkedPr) {
+              const prSt = String(linkedPr.status || '').toUpperCase();
+              if (['PAID', 'SOLDE', 'SOLDÉ'].includes(prSt)) return 'PAID';
+              if (['EXONERE', 'EXONÉRÉ'].includes(prSt)) return 'EXONERE';
+            }
+          }
+          return 'PENDING';
         };
 
         const matchesSession = (d: any) => {
@@ -421,18 +426,23 @@ const Consultation: React.FC<ConsultationProps> = ({
           return pids.includes(d.patientId) || pids.includes(d.patientDme) || pids.includes(d.dmeId);
         };
 
+        const isNotCancelled = (d: any) =>
+          !d.isCancelled &&
+          !String(d.status || '').toUpperCase().includes('ANNUL') &&
+          !String(d.status || '').toUpperCase().includes('CANCEL');
+
         const [actsSnap, labsSnap, pharmaSnap] = await Promise.all([
           getDocs(visiteId ? query(collection(db, 'nursing_acts'), where('visite_id', '==', visiteId)) : query(collection(db, 'nursing_acts'), where('patientId', '==', pids[0] || ''))),
           getDocs(visiteId ? query(collection(db, 'lab_requests'), where('visite_id', '==', visiteId)) : query(collection(db, 'lab_requests'), where('patientId', '==', pids[0] || ''))),
           getDocs(visiteId ? query(collection(db, 'pending_prescriptions'), where('visite_id', '==', visiteId)) : query(collection(db, 'pending_prescriptions'), where('patientId', '==', pids[0] || ''))),
         ]);
 
-        // Group Actes & Soins (deduplicating grouped recurring prescriptions by prescriptionGroupId/actName)
+        // Group Actes & Soins (all prescribed items with live financial status)
         const actsSeen = new Set<string>();
         const actsList: any[] = [];
         actsSnap.docs.forEach(docSnap => {
           const d = { id: docSnap.id, ...(docSnap.data() as any) };
-          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isUnpaidCaisseItem(d)) return;
+          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isNotCancelled(d)) return;
           const groupKey = d.prescriptionGroupId || d.id;
           if (actsSeen.has(groupKey)) return;
           actsSeen.add(groupKey);
@@ -444,6 +454,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             quantity: qty,
             unitPrice,
             totalPrice: Number(d.totalPrice ?? unitPrice * qty),
+            finStatus: resolveItemFinStatus(d),
           });
         });
 
@@ -451,7 +462,8 @@ const Consultation: React.FC<ConsultationProps> = ({
         const labsList: any[] = [];
         labsSnap.docs.forEach(docSnap => {
           const d = { id: docSnap.id, ...(docSnap.data() as any) };
-          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isUnpaidCaisseItem(d)) return;
+          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isNotCancelled(d)) return;
+          const finStatus = resolveItemFinStatus(d);
           if (Array.isArray(d.exams) && d.exams.length > 0) {
             d.exams.forEach((ex: any, i: number) => {
               const unitPrice = Number(ex.price ?? 0);
@@ -461,6 +473,7 @@ const Consultation: React.FC<ConsultationProps> = ({
                 quantity: 1,
                 unitPrice,
                 totalPrice: unitPrice,
+                finStatus,
               });
             });
           } else {
@@ -471,6 +484,7 @@ const Consultation: React.FC<ConsultationProps> = ({
               quantity: 1,
               unitPrice,
               totalPrice: unitPrice,
+              finStatus,
             });
           }
         });
@@ -479,7 +493,8 @@ const Consultation: React.FC<ConsultationProps> = ({
         const pharmaList: any[] = [];
         pharmaSnap.docs.forEach(docSnap => {
           const d = { id: docSnap.id, ...(docSnap.data() as any) };
-          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isUnpaidCaisseItem(d)) return;
+          if (!belongsToTenant(d, activeTenantId) || !matchesSession(d) || !isNotCancelled(d)) return;
+          const finStatus = resolveItemFinStatus(d);
           if (Array.isArray(d.items) && d.items.length > 0) {
             d.items.forEach((it: any, i: number) => {
               const qty = Number(it.quantity || 1);
@@ -490,6 +505,7 @@ const Consultation: React.FC<ConsultationProps> = ({
                 quantity: qty,
                 unitPrice,
                 totalPrice: Number(it.totalPrice ?? unitPrice * qty),
+                finStatus,
               });
             });
           } else {
@@ -501,32 +517,45 @@ const Consultation: React.FC<ConsultationProps> = ({
               quantity: qty,
               unitPrice,
               totalPrice: unitPrice * qty,
+              finStatus,
             });
           }
         });
 
-        // Merge unsaved/pending items from compilationData if not already in Firestore
+        // Merge unsaved local items from compilationData if not already in Firestore
         (compilationData?.prescriptions || []).forEach((p: any, idx: number) => {
-          if (p.isPaid || p.isTransmitted) return;
           const exists = pharmaList.some(x => x.name.toLowerCase() === String(p.name || '').toLowerCase());
           if (!exists) {
+            const qty = Number(p.quantity || p.totalBoxes || 1);
             const unitPrice = Number(p.price || 0);
-            pharmaList.push({ id: `local-ph-${idx}`, name: p.name, quantity: 1, unitPrice, totalPrice: unitPrice });
+            pharmaList.push({
+              id: `local-ph-${idx}`,
+              name: p.name,
+              quantity: qty,
+              unitPrice,
+              totalPrice: unitPrice * qty,
+              finStatus: resolveItemFinStatus(p),
+            });
           }
         });
         (compilationData?.examensDemandes || []).forEach((e: any, idx: number) => {
-          if (e.isPaid || e.isTransmitted) return;
           const exists = labsList.some(x => x.name.toLowerCase() === String(e.name || '').toLowerCase());
           if (!exists) {
             const unitPrice = Number(e.price || 0);
-            labsList.push({ id: `local-lab-${idx}`, name: e.name, quantity: 1, unitPrice, totalPrice: unitPrice });
+            labsList.push({
+              id: `local-lab-${idx}`,
+              name: e.name,
+              quantity: 1,
+              unitPrice,
+              totalPrice: unitPrice,
+              finStatus: resolveItemFinStatus(e),
+            });
           }
         });
 
-        const totalGlobal = [...actsList, ...labsList, ...pharmaList].reduce(
-          (sum, item) => sum + Number(item.totalPrice || 0),
-          0
-        );
+        const totalGlobal = [...actsList, ...labsList, ...pharmaList]
+          .filter(item => item.finStatus === 'PENDING')
+          .reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
 
         if (!cancelled) {
           setClosureUnpaidSummary({
@@ -538,7 +567,7 @@ const Consultation: React.FC<ConsultationProps> = ({
           });
         }
       } catch (err) {
-        console.warn('Error loading end-of-consultation unpaid summary:', err);
+        console.warn('Error loading end-of-consultation recap:', err);
         if (!cancelled) {
           setClosureUnpaidSummary(prev => ({ ...prev, loading: false }));
         }
@@ -3393,17 +3422,19 @@ const Consultation: React.FC<ConsultationProps> = ({
       {/* 3. STEPPED CLOSURE & BILLING VALIDATION DIALOG (Point 9) */}
       {showClosureDialog && compilationData && activePatient && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-300">
-          <div className="bg-white rounded-[40px] border border-slate-200 w-full max-w-md p-10 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-[32px] border border-slate-200 w-full max-w-xl p-6 sm:p-8 shadow-2xl relative max-h-[92vh] overflow-y-auto custom-scrollbar">
             <button 
+              type="button"
+              disabled={isClosing}
               onClick={() => setShowClosureDialog(false)} 
-              className="absolute top-8 right-8 p-3 bg-slate-100 text-slate-500 rounded-2xl hover:bg-rose-50 hover:text-rose-600 transition-all"
+              className="absolute top-6 right-6 p-2.5 bg-slate-100 text-slate-500 rounded-2xl hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer disabled:opacity-40"
             >
               <X size={18} />
             </button>
 
-            <h3 className="text-2xl font-black text-slate-900 mb-1">Workflow Validation</h3>
-            <p className="text-slate-500 text-sm mb-6 font-medium italic">
-              Validation requise pour clôturer le dossier de {activePatient.lastName}.
+            <h3 className="text-xl font-black text-slate-900 mb-1">Clôture de Consultation</h3>
+            <p className="text-slate-500 text-xs mb-5 font-medium italic">
+              Vérifiez le récapitulatif complet et le solde Caisse pour {activePatient.lastName} {activePatient.firstName}.
             </p>
 
             <div className="space-y-4 mb-8">
@@ -3653,39 +3684,52 @@ const Consultation: React.FC<ConsultationProps> = ({
                 );
               })()}
 
-              {/* Check 5: Complete Aggregated Unpaid Summary by visite_id (EN_ATTENTE_CAISSE) */}
-              <div className="p-5 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-black text-amber-900 uppercase tracking-wider">
-                    5. Bilan des Prescriptions (EN_ATTENTE_CAISSE)
+              {/* Unified Complete Recap Breakdown for active visite_id */}
+              <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3.5">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                  <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                    Récapitulatif Complet — Clôture de Consultation
                   </h4>
                   {closureUnpaidSummary.loading && (
-                    <Loader2 size={14} className="animate-spin text-amber-700" />
+                    <Loader2 size={14} className="animate-spin text-blue-600" />
                   )}
                 </div>
 
                 {[
-                  { title: 'Actes & Soins', items: closureUnpaidSummary.acts },
-                  { title: 'Examens Labo', items: closureUnpaidSummary.labs },
-                  { title: 'Ordonnance (Pharmacie)', items: closureUnpaidSummary.pharma },
+                  { title: 'Examens de Laboratoire', icon: '🧪', items: closureUnpaidSummary.labs },
+                  { title: 'Médicaments / Pharmacie', icon: '💊', items: closureUnpaidSummary.pharma },
+                  { title: 'Actes & Soins Infirmiers', icon: '💉', items: closureUnpaidSummary.acts },
                 ].map((group) => (
-                  <div key={group.title} className="space-y-1">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">
-                      {group.title} ({group.items.length})
+                  <div key={group.title} className="space-y-1.5">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <span>{group.icon}</span>
+                      <span>{group.title} ({group.items.length})</span>
                     </p>
                     {group.items.length === 0 ? (
-                      <p className="text-[11px] text-slate-400 italic pl-2">Aucun élément en attente Caisse</p>
+                      <p className="text-[11px] text-slate-400 italic pl-2">Aucun élément prescrit</p>
                     ) : (
-                      <div className="space-y-1 pl-2">
+                      <div className="space-y-1.5 pl-1">
                         {group.items.map((it: any) => (
-                          <div key={it.id} className="flex justify-between items-center text-[11px] font-semibold text-slate-700">
-                            <span className="truncate max-w-[200px]">
+                          <div key={it.id} className="flex justify-between items-center gap-2 text-[11px] font-semibold text-slate-700 bg-white px-2.5 py-1.5 rounded-xl border border-slate-100">
+                            <span className="truncate flex-1">
                               {it.name} {it.quantity > 1 ? `×${it.quantity}` : ''}
                             </span>
                             <span className="font-mono font-bold text-slate-900 shrink-0">
-                              {Number(it.unitPrice || 0).toLocaleString()} F
-                              {it.quantity > 1 ? ` (${Number(it.totalPrice || 0).toLocaleString()} F)` : ''}
+                              {Number(it.totalPrice || it.unitPrice || 0).toLocaleString()} F
                             </span>
+                            {it.finStatus === 'PAID' ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-black shrink-0">
+                                🟢 Payé
+                              </span>
+                            ) : it.finStatus === 'EXONERE' ? (
+                              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-black shrink-0">
+                                🔵 Exonéré
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-black shrink-0">
+                                🔴 En attente Caisse
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -3693,9 +3737,9 @@ const Consultation: React.FC<ConsultationProps> = ({
                   </div>
                 ))}
 
-                <div className="pt-2.5 border-t border-amber-200 flex items-center justify-between">
-                  <span className="text-xs font-black text-amber-950 uppercase">Total Global à payer à la Caisse :</span>
-                  <span className="text-sm font-black font-mono text-rose-700">
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-black text-slate-900 uppercase">Total Global Restant à Payer :</span>
+                  <span className={`text-base font-black font-mono ${closureUnpaidSummary.totalGlobal === 0 ? 'text-emerald-600' : 'text-rose-700'}`}>
                     {closureUnpaidSummary.totalGlobal.toLocaleString()} FCFA
                   </span>
                 </div>
@@ -3704,12 +3748,15 @@ const Consultation: React.FC<ConsultationProps> = ({
 
             <div className="flex gap-4">
               <button
+                type="button"
+                disabled={isClosing}
                 onClick={() => setShowClosureDialog(false)}
-                className="flex-1 py-4 bg-slate-100 text-slate-600 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-slate-200 transition-colors cursor-pointer"
+                className="flex-1 py-4 bg-slate-100 text-slate-600 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Retour
               </button>
               <button
+                type="button"
                 onClick={handleConfirmClosure}
                 disabled={isClosing}
                 className={`flex-1 py-4 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-colors shadow-lg cursor-pointer flex items-center justify-center gap-2 ${
@@ -3720,11 +3767,11 @@ const Consultation: React.FC<ConsultationProps> = ({
               >
                 {isClosing ? (
                   <>
-                    <RefreshCw className="animate-spin text-white shrink-0" size={14} />
-                    Envoi en cours...
+                    <Loader2 className="animate-spin text-white shrink-0" size={15} />
+                    Enregistrement en cours...
                   </>
                 ) : (
-                  'Confirmer & Valoriser'
+                  'Valider / Clôturer'
                 )}
               </button>
             </div>
