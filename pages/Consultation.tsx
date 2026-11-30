@@ -243,6 +243,41 @@ const Consultation: React.FC<ConsultationProps> = ({
     loading: boolean;
   }>({ acts: [], labs: [], pharma: [], totalGlobal: 0, loading: false });
   const [showReorientModal, setShowReorientModal] = useState(false);
+  const [pendingActionConfirm, setPendingActionConfirm] = useState<{
+    title: string;
+    targetService: string;
+    warningMessage: string;
+    consequences: string[];
+    confirmLabel: string;
+    tone: 'rose' | 'blue' | 'emerald' | 'amber';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [isExecutingConfirmedAction, setIsExecutingConfirmedAction] = useState(false);
+
+  const getCurrentCircuitPosition = (patient: any): string => {
+    if (!patient) return 'Consultation Médicale';
+    if (isCurrentlyHospitalized) {
+      return `Hospitalisation (${currentHospLocation || 'Lit Occupé'}) • Cycle Actif`;
+    }
+    if (patient.status === 'ready_for_discharge') {
+      return 'Consultation Clôturée • En attente d’orientation / Sortie';
+    }
+    const svc = patient.service || patient.queueName || 'Médecine Générale';
+    return `Consultation (${svc}) • En cours`;
+  };
+
+  const executeConfirmedAction = async () => {
+    if (!pendingActionConfirm || isExecutingConfirmedAction) return;
+    setIsExecutingConfirmedAction(true);
+    try {
+      await pendingActionConfirm.onConfirm();
+      setPendingActionConfirm(null);
+    } catch (err) {
+      console.error('Confirmed action execution error:', err);
+    } finally {
+      setIsExecutingConfirmedAction(false);
+    }
+  };
   const [activePatientAppointments, setActivePatientAppointments] = useState<any[]>([]);
   const [isCurrentlyHospitalized, setIsCurrentlyHospitalized] = useState(false);
   const [currentHospLocation, setCurrentHospLocation] = useState<string>('');
@@ -2978,7 +3013,20 @@ const Consultation: React.FC<ConsultationProps> = ({
                               type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
-                                handleHospitalize();
+                                const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
+                                setPendingActionConfirm({
+                                  title: 'Demander une Hospitalisation',
+                                  targetService: 'Hospitalisation (Lit)',
+                                  warningMessage: `⚠️ Attention : Vous êtes sur le point d'orienter ${pName} de la Consultation vers l'Hospitalisation. Cette action va ouvrir le sélecteur de lit LIBRE, verrouiller son tarif journalier et initialiser sa facturation Caisse.`,
+                                  consequences: [
+                                    'Conservation du cycle de visite actif (visite_id) et du dossier clinique',
+                                    'Verrouillage du tarif journalier de la chambre choisie',
+                                    'Synchronisation automatique avec la Caisse et le service Hospitalisation',
+                                  ],
+                                  confirmLabel: 'Confirmer & Choisir un Lit',
+                                  tone: 'blue',
+                                  onConfirm: () => handleHospitalize(),
+                                });
                               }}
                               className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
                                 isCurrentlyHospitalized ? 'text-rose-600 bg-rose-50/70 hover:bg-rose-100' : 'text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700'
@@ -2995,7 +3043,20 @@ const Consultation: React.FC<ConsultationProps> = ({
                               type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
-                                handleReorientPatient(activePatient, 'Urgences');
+                                const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
+                                setPendingActionConfirm({
+                                  title: 'Transfert vers les Urgences',
+                                  targetService: 'Urgences (Triage)',
+                                  warningMessage: `⚠️ Attention : Vous êtes sur le point de transférer ce patient (${pName}) de la Consultation vers les Urgences. Cette action va mettre à jour sa position dans le circuit de l'hôpital et notifier le service destinataire.`,
+                                  consequences: [
+                                    'Mise à jour immédiate du cycle actif (visite_id) vers la file Urgences',
+                                    'Conservation intégrale des constantes, notes et facturation Caisse',
+                                    'Notification en temps réel de l’équipe des Urgences',
+                                  ],
+                                  confirmLabel: 'Confirmer le transfert',
+                                  tone: 'rose',
+                                  onConfirm: () => handleReorientPatient(activePatient, 'Urgences'),
+                                });
                               }}
                               className="w-full px-3 py-2 text-left text-xs font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center gap-2 transition-colors cursor-pointer"
                             >
@@ -3036,7 +3097,20 @@ const Consultation: React.FC<ConsultationProps> = ({
                               type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
-                                handleDischargeDirectly(activePatient);
+                                const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
+                                setPendingActionConfirm({
+                                  title: 'Sortie Directe (Domicile)',
+                                  targetService: 'Sortie Administrative (Accueil / Caisse)',
+                                  warningMessage: `⚠️ Attention : Vous êtes sur le point de libérer ${pName} de la Consultation vers la Sortie Administrative (Domicile). Cette action va clôturer sa présence en salle de consultation et notifier l'Accueil.`,
+                                  consequences: [
+                                    'Retrait du patient de la file d’attente Consultation',
+                                    'Création de la fiche de Sortie Administrative (vérification Caisse requise)',
+                                    'Enregistrement dans le journal d’audit médical',
+                                  ],
+                                  confirmLabel: 'Confirmer la sortie directe',
+                                  tone: 'emerald',
+                                  onConfirm: () => handleDischargeDirectly(activePatient),
+                                });
                               }}
                               className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 flex items-center gap-2 transition-colors cursor-pointer"
                             >
@@ -3050,8 +3124,24 @@ const Consultation: React.FC<ConsultationProps> = ({
                       </div>
 
                       <button 
-                        onClick={handleEndSession}
-                        disabled={isEndingSession}
+                        type="button"
+                        onClick={() => {
+                          const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
+                          setPendingActionConfirm({
+                            title: 'Terminer la session de consultation',
+                            targetService: 'Sortie Administrative / Fin de Session',
+                            warningMessage: `⚠️ Attention : Vous êtes sur le point de terminer la session de consultation pour ${pName}. Cette action va enregistrer la fin de prise en charge et mettre à jour sa position dans le circuit.`,
+                            consequences: [
+                              'Clôture de la session active dans votre espace Consultation',
+                              'Synchronisation avec la Sortie Administrative (Accueil)',
+                              'Retour à la Salle d’attente pour le patient suivant',
+                            ],
+                            confirmLabel: 'Confirmer & Terminer',
+                            tone: 'amber',
+                            onConfirm: () => handleEndSession(),
+                          });
+                        }}
+                        disabled={isEndingSession || isExecutingConfirmedAction}
                         className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors border border-rose-200/80 dark:border-rose-500/30 cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {isEndingSession ? (
@@ -3789,9 +3879,23 @@ const Consultation: React.FC<ConsultationProps> = ({
               ].map((srv) => (
                 <button
                   key={srv.name}
+                  type="button"
                   onClick={() => {
-                    handleReorientPatient(activePatient, srv.name);
+                    const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
                     setShowReorientModal(false);
+                    setPendingActionConfirm({
+                      title: `Réorientation vers ${srv.name}`,
+                      targetService: srv.name,
+                      warningMessage: `⚠️ Attention : Vous êtes sur le point de transférer ce patient (${pName}) de la Consultation vers ${srv.name}. Cette action va mettre à jour sa position dans le circuit de l'hôpital et notifier le service destinataire.`,
+                      consequences: [
+                        `Ajout immédiat dans la file d’attente du service ${srv.name}`,
+                        'Conservation du cycle de visite actif et de l’historique clinique',
+                        `Notification en temps réel de l’équipe ${srv.name}`,
+                      ],
+                      confirmLabel: `Confirmer le transfert vers ${srv.name}`,
+                      tone: srv.name === 'Urgences' ? 'rose' : 'blue',
+                      onConfirm: () => handleReorientPatient(activePatient, srv.name),
+                    });
                   }}
                   className={`w-full text-left p-5 border rounded-2xl hover:scale-[1.02] hover:shadow-lg transition-all flex flex-col justify-between cursor-pointer ${srv.color}`}
                 >
@@ -3873,6 +3977,141 @@ const Consultation: React.FC<ConsultationProps> = ({
               >
                 {isUpdatingConsultType ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
                 <span>{showConsultationTypeModal === 'EDIT' ? 'Appliquer & Sync Caisse' : 'Démarrer'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. CONTEXT-AWARE ACTION CONFIRMATION & ROUTING MODAL (Modal de Confirmation d'Action) */}
+      {pendingActionConfirm && activePatient && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-[140] flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className={`px-6 py-4 border-b flex items-center justify-between gap-3 ${
+              pendingActionConfirm.tone === 'rose'
+                ? 'bg-rose-50/90 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/30'
+                : pendingActionConfirm.tone === 'emerald'
+                  ? 'bg-emerald-50/90 dark:bg-emerald-500/10 border-emerald-200/80 dark:border-emerald-500/30'
+                  : pendingActionConfirm.tone === 'amber'
+                    ? 'bg-amber-50/90 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/30'
+                    : 'bg-blue-50/90 dark:bg-blue-500/10 border-blue-200/80 dark:border-blue-500/30'
+            }`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 text-white shadow-sm ${
+                  pendingActionConfirm.tone === 'rose'
+                    ? 'bg-rose-600'
+                    : pendingActionConfirm.tone === 'emerald'
+                      ? 'bg-emerald-600'
+                      : pendingActionConfirm.tone === 'amber'
+                        ? 'bg-amber-600'
+                        : 'bg-blue-600'
+                }`}>
+                  <AlertTriangle size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white truncate">
+                    {pendingActionConfirm.title}
+                  </h3>
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                    Patient : {activePatient.lastName} {activePatient.firstName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isExecutingConfirmedAction}
+                onClick={() => setPendingActionConfirm(null)}
+                className="p-2 rounded-xl hover:bg-white/70 dark:hover:bg-slate-800 text-slate-500 transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 space-y-4">
+              {/* Current Circuit Position Reference Badge */}
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 rounded-2xl border border-slate-200/80 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  <span>Position actuelle dans le circuit</span>
+                  {(activePatient as any).visite_id && (
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      Cycle : {(activePatient as any).visite_id}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap text-xs font-black">
+                  <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200">
+                    📍 {getCurrentCircuitPosition(activePatient)}
+                  </span>
+                  <ChevronRight size={14} className="text-slate-400 shrink-0" />
+                  <span className={`px-2.5 py-1 rounded-lg border ${
+                    pendingActionConfirm.tone === 'rose'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : pendingActionConfirm.tone === 'emerald'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : pendingActionConfirm.tone === 'amber'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-blue-50 text-blue-700 border-blue-200'
+                  }`}>
+                    {pendingActionConfirm.targetService}
+                  </span>
+                </div>
+              </div>
+
+              {/* Explicit Warning Box */}
+              <div className="p-4 bg-amber-50/80 dark:bg-amber-500/10 border border-amber-200/90 dark:border-amber-500/30 rounded-2xl text-xs font-bold text-amber-950 dark:text-amber-200 leading-relaxed">
+                {pendingActionConfirm.warningMessage}
+              </div>
+
+              {/* Operational Consequences Checklist */}
+              {pendingActionConfirm.consequences.length > 0 && (
+                <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 font-medium pl-1">
+                  {pendingActionConfirm.consequences.map((c, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <Check size={14} className="text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{c}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Footer with Anti-Double-Click Loading State */}
+            <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={isExecutingConfirmedAction}
+                onClick={() => setPendingActionConfirm(null)}
+                className="px-5 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-black uppercase tracking-wider hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={isExecutingConfirmedAction}
+                onClick={executeConfirmedAction}
+                className={`flex-1 py-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors shadow-lg flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                  pendingActionConfirm.tone === 'rose'
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
+                    : pendingActionConfirm.tone === 'emerald'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
+                      : pendingActionConfirm.tone === 'amber'
+                        ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/20'
+                        : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20'
+                }`}
+              >
+                {isExecutingConfirmedAction ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Exécution en cours...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} />
+                    <span>{pendingActionConfirm.confirmLabel}</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

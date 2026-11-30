@@ -5,7 +5,7 @@ import {
   ChevronRight, ChevronLeft, Printer, Download, Mic, Trash2, Check,
   Heart, Thermometer, Calendar, MapPin, Scissors, Baby, Search, Hospital,
   Lock, Unlock, ShieldCheck, AlertTriangle, Plus, Clock, UserCheck, Sparkles, RefreshCw, Send, Syringe,
-  Eye
+  Eye, Loader2
 } from 'lucide-react';
 import { User, PaymentRequest, ConsultationAddendum } from '../../types';
 import { db, sanitizeData } from '../../src/firebase';
@@ -80,6 +80,7 @@ interface ConsultationActiveProps {
   user: User;
   onClose: () => void;
   onSave: (observation: any) => void;
+  isSaving?: boolean;
   onCloturer?: (observation: any) => void;
   onSendPrescription?: (observation: any) => void;
   onSendExams?: (observation: any) => void;
@@ -97,6 +98,7 @@ export default function ConsultationActive({
   user,
   onClose,
   onSave,
+  isSaving,
   onCloturer,
   onSendPrescription,
   onSendExams,
@@ -4060,10 +4062,15 @@ Orientation: ${orientation}
                 )}
                 <button 
                   onClick={handleSave}
-                  className="px-5 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 hover:bg-slate-50 shadow-sm"
+                  disabled={Boolean(isSaving)}
+                  className="px-5 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 hover:bg-slate-50 shadow-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                   type="button"
                 >
-                  <Save size={16} className="text-slate-500" /> Enregistrer Brouillon
+                  {isSaving ? (
+                    <><Loader2 size={16} className="animate-spin text-blue-600" /> Sauvegarde...</>
+                  ) : (
+                    <><Save size={16} className="text-slate-500" /> Enregistrer Brouillon</>
+                  )}
                 </button>
                 <button 
                   onClick={handleTriggerCloturer}
