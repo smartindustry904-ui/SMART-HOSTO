@@ -522,8 +522,12 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
 
     const pids = [rdv.patientId, rdv.dmeId].filter(Boolean);
     const matchingQueue = liveServiceQueues.find(q => {
+      const matchesByLink =
+        (rdv.queueDocId && q.id === rdv.queueDocId) ||
+        (rdv.id && q.appointmentId === rdv.id) ||
+        (rdv.visite_id && q.visite_id === rdv.visite_id);
       const matchesPt = pids.includes(q.patientId) || pids.includes(q.dmeId);
-      if (!matchesPt) return false;
+      if (!matchesByLink && !matchesPt) return false;
       const st = String(q.status || '').toLowerCase();
       return !['completed', 'done', 'discharged', 'reoriented', 'cancelled', 'cloture', 'consulted'].includes(st);
     });

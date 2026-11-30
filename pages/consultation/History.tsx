@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { History as HistoryIcon, Search, Eye, RefreshCw, FileText, Calendar, X, Printer, Pill, Beaker, Stethoscope, Syringe, CheckCircle2, Clock } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Search, Eye, Calendar, X, Pill, Beaker, Stethoscope, Syringe,
+  ChevronRight, FolderOpen, ChevronDown, ChevronUp, CreditCard, Activity
+} from 'lucide-react';
 import { db } from '../../src/firebase';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { useSettings } from '../../hooks/useSettings';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
-import { Avatar } from '../../components/common/Avatar';
-import { AvatarPlaceholder } from '../../components/common/AvatarPlaceholder';
 
 interface HistoryProps {
   patientId?: string;
+  onOpenPatientFile?: (patient: any) => void;
 }
 
 export interface TimelineItem {
@@ -31,24 +33,48 @@ export interface TimelineItem {
   itemsList?: any[];
   status?: string;
   executedBy?: string;
-  executionDate?: string;
-  executionTime?: string;
   executionNotes?: string;
-  instructions?: string;
-  priority?: string;
 }
 
-const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
+const HistoryComponent: React.FC<HistoryProps> = ({ patientId, onOpenPatientFile }) => {
   const { establishment } = useSettings();
   const activeTenantId = getActiveTenantId(null, establishment);
+
   const [timelineItems, setTimelineItems] = useState<TimelineItem[]>([]);
+  const [patients, setPatients] = useState<any[]>([]);
+  const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Compact single-line toolbar filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'CONSULTATION' | 'MEDICATION' | 'EXAM' | 'SOIN'>('ALL');
-  const [viewDetailRecord, setViewDetailRecord] = useState<TimelineItem | null>(null);
-  const [viewMode, setViewMode] = useState<'TIMELINE' | 'TABLE'>('TIMELINE');
+  const [dateRangePreset, setDateRangePreset] = useState<'ALL' | 'TODAY' | '7D' | '30D'>('ALL');
 
-  // Subscribe in real-time to consultations, prescriptions, lab requests, and nursing acts with tenant isolation
+  // Detail drawer state
+  const [detailPatientGroup, setDetailPatientGroup] = useState<any | null>(null);
+  const [expandedEventIds, setExpandedEventIds] = useState<Record<string, boolean>>({});
+
+  // Subscribe to patients & payment_requests for canonical ID resolution and total amount spent
+  useEffect(() => {
+    const unsubPatients = onSnapshot(collection(db, 'patients'), (snap) => {
+      setPatients(
+        snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => belongsToTenant(p, activeTenantId))
+      );
+    }, () => {});
+
+    const unsubPayments = onSnapshot(collection(db, 'payment_requests'), (snap) => {
+      setPaymentRequests(
+        snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(pr => belongsToTenant(pr, activeTenantId))
+      );
+    }, () => {});
+
+    return () => {
+      unsubPatients();
+      unsubPayments();
+    };
+  }, [activeTenantId]);
+
+  // Subscribe in real-time to consultations, prescriptions, lab requests, and nursing acts
   useEffect(() => {
     let consultationsList: TimelineItem[] = [];
     let prescriptionsList: TimelineItem[] = [];
@@ -57,7 +83,6 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
 
     const updateAllItems = () => {
       const merged = [...consultationsList, ...prescriptionsList, ...labList, ...nursingList];
-      // Deduplicate by ID and semantic content to prevent duplicate med/exam history cards
       const map = new Map<string, TimelineItem>();
       const seenSemanticKeys = new Set<string>();
 
@@ -68,27 +93,21 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
         const semanticKey = `${item.itemType}-${patientKey}-${dateKey}-${contentStr}`;
 
         if (!map.has(item.id)) {
-          if (contentStr.length > 5 && seenSemanticKeys.has(semanticKey)) {
-            return; // Skip redundant duplicate entry
-          }
-          if (contentStr.length > 5) {
-            seenSemanticKeys.add(semanticKey);
-          }
+          if (contentStr.length > 5 && seenSemanticKeys.has(semanticKey)) return;
+          if (contentStr.length > 5) seenSemanticKeys.add(semanticKey);
           map.set(item.id, item);
         }
       });
-      const sorted = Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
-      setTimelineItems(sorted);
+      setTimelineItems(Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp));
       setLoading(false);
     };
 
-    // 1. Consultations Listener
     const unsubConsultations = onSnapshot(collection(db, 'consultations'), (snapshot) => {
       consultationsList = snapshot.docs
         .filter(docSnap => belongsToTenant(docSnap.data(), activeTenantId))
         .map(docSnap => {
           const d = docSnap.data();
-          const dateStr = d.date || (d.createdAt ? d.createdAt.split('T')[0] : 'Récemment');
+          const dateStr = d.date || (d.createdAt ? String(d.createdAt).split('T')[0] : 'Récemment');
           const ts = d.createdAt ? new Date(d.createdAt).getTime() : Date.now();
           return {
             id: docSnap.id,
@@ -103,35 +122,26 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
             category: d.type === 'CPN / Maternité' ? 'CPN' : d.type === 'Consultation Gynécologique' ? 'GYNECO' : 'GENERAL',
             title: d.type || 'Consultation Médicale',
             doctor: d.doctor || d.doctorName || 'Dr. Référent',
-            diagnosis: d.diagnosis || 'Diagnostic non spécifié',
+            diagnosis: d.diagnosis || d.motif || 'Consultation clinique',
             treatment: d.treatment || d.prescription || '',
             exams: d.exams || '',
             observation: d.observation || d.notes || ''
           };
         });
       updateAllItems();
-    }, (err) => {
-      console.error("Error fetching consultations:", err);
-      updateAllItems();
-    });
+    }, () => updateAllItems());
 
-    // 2. Pending Prescriptions Listener
     const unsubPrescriptions = onSnapshot(collection(db, 'pending_prescriptions'), (snapshot) => {
       prescriptionsList = snapshot.docs
         .filter(docSnap => belongsToTenant(docSnap.data(), activeTenantId))
         .map(docSnap => {
           const d = docSnap.data();
-          const dateStr = d.createdAt ? d.createdAt.split('T')[0] : 'Récemment';
+          const dateStr = d.createdAt ? String(d.createdAt).split('T')[0] : 'Récemment';
           const ts = d.createdAt ? new Date(d.createdAt).getTime() : Date.now();
           const items = d.items || [];
-          const uniqueItemsMap = new Map<string, any>();
-          items.forEach((i: any) => {
-            const k = (i.name || '').trim().toLowerCase();
-            if (k && !uniqueItemsMap.has(k)) uniqueItemsMap.set(k, i);
-          });
-          const treatmentSummary = Array.from(uniqueItemsMap.values())
-            .map((i: any) => `${i.name} (${i.posology || ''})`).join(', ');
-
+          const treatmentSummary = items
+            .map((i: any) => `${i.name || i.medicationName || 'Médicament'}${i.posology ? ` (${i.posology})` : ''}`)
+            .join(', ');
           return {
             id: docSnap.id,
             patientId: d.patientId || '',
@@ -143,37 +153,26 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
             timestamp: isNaN(ts) ? Date.now() : ts,
             itemType: 'MEDICATION',
             category: 'PRESCRIPTION',
-            title: 'Prescription Médicamenteuse',
+            title: 'Ordonnance Pharmacie',
             doctor: d.doctorName || d.doctor || 'Dr. Référent',
             treatment: treatmentSummary,
             itemsList: items,
-            status: d.status === 'served' ? 'Livré' : 'En attente'
+            status: d.isDelivered || d.status === 'served' || d.status === 'DELIVERED' ? 'Délivré' : 'En attente'
           };
         });
       updateAllItems();
-    }, (err) => {
-      console.error("Error fetching prescriptions:", err);
-      updateAllItems();
-    });
+    }, () => updateAllItems());
 
-    // 3. Lab Requests Listener
     const unsubLab = onSnapshot(collection(db, 'lab_requests'), (snapshot) => {
       labList = snapshot.docs
         .filter(docSnap => belongsToTenant(docSnap.data(), activeTenantId))
         .map(docSnap => {
           const d = docSnap.data();
-          const dateStr = d.createdAt ? d.createdAt.split('T')[0] : 'Récemment';
+          const dateStr = d.date || (d.createdAt ? String(d.createdAt).split('T')[0] : 'Récemment');
           const ts = d.createdAt ? new Date(d.createdAt).getTime() : Date.now();
-          const examsArr = d.exams || [];
-          const uniqueExamsMap = new Map<string, string>();
-          examsArr.forEach((e: any) => {
-            const rawName = typeof e === 'string' ? e : e?.name || '';
-            const clean = rawName.trim();
-            const k = clean.toLowerCase();
-            if (k && !uniqueExamsMap.has(k)) uniqueExamsMap.set(k, clean);
-          });
-          const examSummary = Array.from(uniqueExamsMap.values()).join(', ') || 'Examen de laboratoire';
-
+          const examSummary = Array.isArray(d.exams)
+            ? d.exams.map((e: any) => (typeof e === 'string' ? e : e.name || e.examName)).filter(Boolean).join(', ')
+            : (d.examName || d.name || 'Examen Labo');
           return {
             id: docSnap.id,
             patientId: d.patientId || '',
@@ -185,29 +184,24 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
             timestamp: isNaN(ts) ? Date.now() : ts,
             itemType: 'EXAM',
             category: 'LAB',
-            title: 'Demande / Examen de Laboratoire',
-            doctor: d.doctorName || d.doctor || 'Dr. Référent',
+            title: 'Examen de Laboratoire',
+            doctor: d.doctorName || d.prescriberName || 'Dr. Référent',
             exams: examSummary,
             observation: d.clinicalInfo || d.notes || '',
+            itemsList: Array.isArray(d.results) ? d.results : undefined,
             status: d.status || 'En cours'
           };
         });
       updateAllItems();
-    }, (err) => {
-      console.error("Error fetching lab requests:", err);
-      updateAllItems();
-    });
+    }, () => updateAllItems());
 
-    // 4. Nursing Acts Listener (Soins Infirmiers)
     const unsubNursing = onSnapshot(collection(db, 'nursing_acts'), (snapshot) => {
       nursingList = snapshot.docs
         .filter(docSnap => belongsToTenant(docSnap.data(), activeTenantId))
         .map(docSnap => {
           const d = docSnap.data();
-          const dateStr = d.date || (d.createdAt ? (typeof d.createdAt === 'string' ? d.createdAt.split('T')[0] : 'Récemment') : 'Récemment');
-          const ts = d.createdAt ? (typeof d.createdAt === 'string' ? new Date(d.createdAt).getTime() : d.createdAt) : Date.now();
-          const isFait = d.status === 'FAIT';
-
+          const dateStr = d.date || (d.createdAt ? String(d.createdAt).split('T')[0] : 'Récemment');
+          const ts = d.createdAt ? new Date(d.createdAt).getTime() : Date.now();
           return {
             id: docSnap.id,
             patientId: d.patientId ? String(d.patientId) : '',
@@ -219,24 +213,16 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
             timestamp: isNaN(ts) ? Date.now() : ts,
             itemType: 'SOIN',
             category: 'SOINS',
-            title: d.actType || 'Soin Infirmier Prescrit',
-            doctor: d.prescribedBy || 'Médecin Prescripteur',
-            treatment: d.instructions || d.actType || '',
+            title: d.actName || d.actType || 'Soin Infirmier',
+            doctor: d.prescribedBy || 'Médecin',
+            treatment: d.instructions || d.actName || '',
             observation: d.executionNotes || d.instructions || '',
-            instructions: d.instructions || '',
             executedBy: d.executedBy || '',
-            executionDate: d.executionDate || '',
-            executionTime: d.executionTime || '',
-            executionNotes: d.executionNotes || '',
-            priority: d.priority || 'NORMAL',
-            status: isFait ? 'FAIT' : 'EN_ATTENTE'
+            status: d.status === 'FAIT' ? 'FAIT' : 'EN ATTENTE'
           };
         });
       updateAllItems();
-    }, (err) => {
-      console.error("Error fetching nursing acts:", err);
-      updateAllItems();
-    });
+    }, () => updateAllItems());
 
     return () => {
       unsubConsultations();
@@ -246,682 +232,495 @@ const HistoryComponent: React.FC<HistoryProps> = ({ patientId }) => {
     };
   }, [activeTenantId]);
 
-  // Filtering
-  const filteredItems = timelineItems.filter(item => {
-    // Patient filter
-    if (patientId && String(item.patientId) !== String(patientId)) {
-      return false;
-    }
+  const filteredItems = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
 
-    // Search query
-    if (searchQuery.trim() !== '') {
-      const q = searchQuery.toLowerCase();
-      const match = (item.patientName || '').toLowerCase().includes(q) ||
-                    (item.diagnosis || '').toLowerCase().includes(q) ||
-                    (item.treatment || '').toLowerCase().includes(q) ||
-                    (item.exams || '').toLowerCase().includes(q) ||
-                    (item.id || '').toLowerCase().includes(q);
-      if (!match) return false;
-    }
+    return timelineItems.filter(item => {
+      if (patientId) {
+        const cleanTarget = String(patientId).replace(/^(PAT|DME)-/i, 'CANON-');
+        const cleanItem = String(item.patientId || '').replace(/^(PAT|DME)-/i, 'CANON-');
+        if (cleanTarget !== cleanItem && String(item.patientId) !== String(patientId)) return false;
+      }
 
-    // Category Filter
-    if (selectedFilter !== 'ALL' && item.itemType !== selectedFilter) {
-      return false;
-    }
+      if (selectedFilter !== 'ALL' && item.itemType !== selectedFilter) return false;
 
-    return true;
-  });
+      if (dateRangePreset === 'TODAY' && item.date !== todayStr) return false;
+      if (dateRangePreset === '7D' && item.timestamp < now.getTime() - 7 * 86400000) return false;
+      if (dateRangePreset === '30D' && item.timestamp < now.getTime() - 30 * 86400000) return false;
 
-  const getItemBadge = (itemType: string) => {
+      if (searchQuery.trim() !== '') {
+        const q = searchQuery.toLowerCase().trim();
+        const hit =
+          (item.patientName || '').toLowerCase().includes(q) ||
+          (item.patientId || '').toLowerCase().includes(q) ||
+          (item.diagnosis || '').toLowerCase().includes(q) ||
+          (item.treatment || '').toLowerCase().includes(q) ||
+          (item.exams || '').toLowerCase().includes(q) ||
+          (item.doctor || '').toLowerCase().includes(q) ||
+          (item.title || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+
+      return true;
+    });
+  }, [timelineItems, patientId, selectedFilter, dateRangePreset, searchQuery]);
+
+  // Unified Patient-Grouped Consultation History (1 row per canonical patient)
+  const groupedPatients = useMemo(() => {
+    const ptLookup = new Map<string, any>();
+    patients.forEach((p: any) => {
+      if (p.id) ptLookup.set(String(p.id), p);
+      if (p.patientId) ptLookup.set(String(p.patientId), p);
+      if (p.dmeId) ptLookup.set(String(p.dmeId), p);
+    });
+
+    const groups = new Map<string, {
+      canonicalKey: string;
+      patientId: string;
+      dmeId: string;
+      patientName: string;
+      patientObj: any | null;
+      totalConsultations: number;
+      totalEvents: number;
+      lastConsultDate: string;
+      lastConsultTime: string;
+      lastTimestamp: number;
+      primaryDiagnosisPreview: string;
+      totalSpent: number;
+      frequencyLabel: string;
+      events: TimelineItem[];
+    }>();
+
+    filteredItems.forEach((ev) => {
+      const matchedPt = ptLookup.get(String(ev.patientId || '')) || null;
+      const primaryId = matchedPt?.patientId || matchedPt?.id || ev.patientId || ev.patientName;
+      const canonKey = /^(PAT|DME)-/i.test(String(primaryId))
+        ? String(primaryId).replace(/^(PAT|DME)-/i, 'CANON-')
+        : String(primaryId);
+
+      const resolvedName = matchedPt
+        ? `${matchedPt.lastName || ''} ${matchedPt.firstName || ''}`.trim() || ev.patientName
+        : ev.patientName;
+
+      const diagPreview = ev.diagnosis || ev.observation || ev.exams || ev.treatment || ev.title || '—';
+
+      const existing = groups.get(canonKey);
+      if (!existing) {
+        groups.set(canonKey, {
+          canonicalKey: canonKey,
+          patientId: primaryId,
+          dmeId: matchedPt?.dmeId || matchedPt?.id || primaryId,
+          patientName: resolvedName,
+          patientObj: matchedPt || {
+            id: primaryId,
+            patientId: primaryId,
+            lastName: resolvedName.split(' ')[0] || resolvedName,
+            firstName: resolvedName.split(' ').slice(1).join(' '),
+            age: ev.age || 30,
+            gender: ev.gender || 'M',
+          },
+          totalConsultations: ev.itemType === 'CONSULTATION' ? 1 : 0,
+          totalEvents: 1,
+          lastConsultDate: ev.date,
+          lastConsultTime: ev.time || '',
+          lastTimestamp: ev.timestamp,
+          primaryDiagnosisPreview: diagPreview,
+          totalSpent: 0,
+          frequencyLabel: '1 passage',
+          events: [ev],
+        });
+      } else {
+        existing.events.push(ev);
+        existing.totalEvents = existing.events.length;
+        if (ev.itemType === 'CONSULTATION') existing.totalConsultations += 1;
+        if (ev.timestamp > existing.lastTimestamp) {
+          existing.lastTimestamp = ev.timestamp;
+          existing.lastConsultDate = ev.date;
+          existing.lastConsultTime = ev.time || '';
+          if (ev.diagnosis || ev.observation) {
+            existing.primaryDiagnosisPreview = ev.diagnosis || ev.observation || existing.primaryDiagnosisPreview;
+          }
+        }
+      }
+    });
+
+    // Compute Global Patient Stats: Total Amount Spent across modules + Frequency
+    return Array.from(groups.values())
+      .map((g) => {
+        const aliasKeys = new Set([
+          g.canonicalKey,
+          String(g.patientId).replace(/^(PAT|DME)-/i, 'CANON-'),
+          String(g.dmeId).replace(/^(PAT|DME)-/i, 'CANON-'),
+        ]);
+        const spent = paymentRequests
+          .filter((pr: any) => {
+            const pKey = String(pr.patientId || '').replace(/^(PAT|DME)-/i, 'CANON-');
+            const dKey = String(pr.patientDme || '').replace(/^(PAT|DME)-/i, 'CANON-');
+            return aliasKeys.has(pKey) || aliasKeys.has(dKey);
+          })
+          .reduce((sum: number, pr: any) => {
+            const st = String(pr.status || '').toUpperCase();
+            if (st === 'PAID' || st === 'SOLDE' || st === 'SOLDÉ') {
+              return sum + Number(pr.amountPaid || pr.totalAmount || 0);
+            }
+            return sum + Number(pr.amountPaid || 0);
+          }, 0);
+
+        const consultDates = g.events
+          .filter(e => e.itemType === 'CONSULTATION')
+          .map(e => e.timestamp)
+          .sort((a, b) => a - b);
+        let freq = `${g.totalConsultations || g.totalEvents} visite(s)`;
+        if (consultDates.length >= 2) {
+          const spanDays = Math.max(1, Math.round((consultDates[consultDates.length - 1] - consultDates[0]) / 86400000));
+          const avgInterval = Math.max(1, Math.round(spanDays / (consultDates.length - 1)));
+          freq = `~1 / ${avgInterval} jour${avgInterval > 1 ? 's' : ''}`;
+        }
+
+        return {
+          ...g,
+          totalSpent: spent,
+          frequencyLabel: freq,
+        };
+      })
+      .sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+  }, [filteredItems, patients, paymentRequests]);
+
+  const badgeStyleForType = (itemType: TimelineItem['itemType']) => {
     switch (itemType) {
       case 'CONSULTATION':
-        return {
-          icon: <Stethoscope size={14} className="text-blue-600" />,
-          bg: 'bg-blue-50 text-blue-700 border-blue-200',
-          label: 'Consultation'
-        };
+        return { label: 'Consultation', cls: 'bg-blue-50 text-blue-700 border-blue-200', Icon: Stethoscope };
       case 'MEDICATION':
-        return {
-          icon: <Pill size={14} className="text-emerald-600" />,
-          bg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-          label: 'Médicaments'
-        };
+        return { label: 'Pharmacie', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', Icon: Pill };
       case 'EXAM':
-        return {
-          icon: <Beaker size={14} className="text-purple-600" />,
-          bg: 'bg-purple-50 text-purple-700 border-purple-200',
-          label: 'Laboratoire'
-        };
-      case 'SOIN':
-        return {
-          icon: <Syringe size={14} className="text-teal-600" />,
-          bg: 'bg-teal-50 text-teal-700 border-teal-200',
-          label: 'Soin Prescrit'
-        };
+        return { label: 'Laboratoire', cls: 'bg-purple-50 text-purple-700 border-purple-200', Icon: Beaker };
       default:
-        return {
-          icon: <FileText size={14} className="text-slate-600" />,
-          bg: 'bg-slate-50 text-slate-700 border-slate-200',
-          label: 'Document'
-        };
+        return { label: 'Soin Infirmier', cls: 'bg-teal-50 text-teal-700 border-teal-200', Icon: Syringe };
     }
   };
 
-  const handlePrint = (item: TimelineItem) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
-
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>${item.id} - HISTORIQUE CLINIQUE</title>
-          <style>
-            body { font-family: system-ui, -apple-system, sans-serif; padding: 40px; color: #0f172a; line-height: 1.6; }
-            .header { border-bottom: 3px solid #2563eb; padding-bottom: 12px; margin-bottom: 24px; display: flex; justify-content: space-between; }
-            .logo { font-size: 20px; font-weight: 900; color: #2563eb; }
-            .card { background: #f8fafc; border: 1px solid #e2e8f0; padding: 20px; border-radius: 12px; margin-bottom: 20px; }
-            .label { font-size: 11px; text-transform: uppercase; font-weight: 800; color: #64748b; }
-            .value { font-size: 14px; font-weight: 700; color: #0f172a; margin-top: 2px; }
-            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-            .footer { margin-top: 40px; border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 11px; color: #94a3b8; text-align: right; }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <div class="logo">${establishment?.name || 'SMARTHOSTO CLINICAL SYSTEM'}</div>
-            <div style="font-size: 12px; font-weight: bold;">RÉF: ${item.id}</div>
-          </div>
-
-          <h2 style="margin-top:0">${item.title}</h2>
-
-          <div class="card grid">
-            <div>
-              <div class="label">Patient</div>
-              <div class="value">${item.patientName} (${item.age} ans, ${item.gender})</div>
-            </div>
-            <div>
-              <div class="label">Date & Heure</div>
-              <div class="value">${item.date} à ${item.time || '10:00'}</div>
-            </div>
-            <div>
-              <div class="label">Praticien Responsable</div>
-              <div class="value">${item.doctor}</div>
-            </div>
-            <div>
-              <div class="label">Type d'Événement</div>
-              <div class="value">${item.itemType}</div>
-            </div>
-          </div>
-
-          ${item.diagnosis ? `
-            <div class="card">
-              <div class="label">Diagnostic retenu</div>
-              <div class="value">${item.diagnosis}</div>
-            </div>
-          ` : ''}
-
-          ${item.treatment ? `
-            <div class="card">
-              <div class="label">Prescription / Traitements</div>
-              <div class="value">${item.treatment}</div>
-            </div>
-          ` : ''}
-
-          ${item.exams ? `
-            <div class="card">
-              <div class="label">Examens Demandés / Résultats</div>
-              <div class="value">${item.exams}</div>
-            </div>
-          ` : ''}
-
-          ${item.observation ? `
-            <div class="card">
-              <div class="label">Notes Clinical / Observations</div>
-              <div class="value" style="white-space: pre-wrap;">${item.observation}</div>
-            </div>
-          ` : ''}
-
-          <div class="footer">
-            Document clinique certifié par ${establishment?.name || 'SMARTHOSTO'} • Généré le ${new Date().toLocaleDateString('fr-FR')}
-          </div>
-          <script>window.print();</script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
-
-  return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      {/* Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-[32px] border border-slate-200 shadow-sm">
-        <div>
-          <h2 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3">
-            <HistoryIcon className="text-blue-600" size={24} />
-            Historique Médical Chronologique
-          </h2>
-          <p className="text-xs font-semibold text-slate-500 mt-0.5 italic">
-            Fil de santé unifié: consultations, ordonnances et examens de laboratoire
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Category Tabs */}
-          <div className="flex bg-slate-100 p-1.5 rounded-2xl">
-            {[
-              { id: 'ALL', label: 'Tout' },
-              { id: 'CONSULTATION', label: 'Consultations' },
-              { id: 'MEDICATION', label: 'Médicaments' },
-              { id: 'EXAM', label: 'Examens' },
-              { id: 'SOIN', label: 'Soins Prescrits' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setSelectedFilter(tab.id as any)}
-                className={`px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                  selectedFilter === tab.id
-                    ? 'bg-slate-900 text-white shadow'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Search Box */}
-          <div className="relative">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+  // Single-patient embedded tab mode (inside Dossier Patient)
+  if (patientId) {
+    return (
+      <div className="space-y-2.5 animate-in fade-in duration-200">
+        <div className="px-3 py-2 bg-white rounded-2xl border border-slate-200 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
             <input
               type="text"
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Rechercher diagnostic, traitement, exam..."
-              className="pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 w-64"
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filtrer l'historique du patient..."
+              className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-blue-500 focus:bg-white"
             />
           </div>
+          <select
+            value={selectedFilter}
+            onChange={(e) => setSelectedFilter(e.target.value as any)}
+            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none"
+          >
+            <option value="ALL">Tous les types ({filteredItems.length})</option>
+            <option value="CONSULTATION">Consultations</option>
+            <option value="MEDICATION">Ordonnances</option>
+            <option value="EXAM">Laboratoire</option>
+            <option value="SOIN">Soins Infirmiers</option>
+          </select>
+        </div>
 
-          {/* View Mode Toggle */}
-          <div className="flex bg-slate-100 p-1 rounded-xl">
+        <div className="space-y-2">
+          {loading ? (
+            <div className="p-10 text-center text-xs font-bold text-slate-400">Chargement...</div>
+          ) : filteredItems.length === 0 ? (
+            <div className="p-10 text-center text-xs font-bold text-slate-400 bg-white rounded-2xl border border-slate-200">
+              Aucun antécédent enregistré pour ce patient.
+            </div>
+          ) : (
+            filteredItems.map((ev) => {
+              const b = badgeStyleForType(ev.itemType);
+              const isExp = Boolean(expandedEventIds[ev.id]);
+              return (
+                <div key={ev.id} className="p-3.5 bg-white rounded-2xl border border-slate-200 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${b.cls}`}>
+                      <b.Icon size={11} /> {b.label}
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-slate-500">{ev.date} {ev.time ? `• ${ev.time}` : ''}</span>
+                  </div>
+                  <p className="text-xs font-extrabold text-slate-900">{ev.diagnosis || ev.title}</p>
+                  {(ev.observation || ev.treatment || ev.exams) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedEventIds(prev => ({ ...prev, [ev.id]: !prev[ev.id] }))}
+                      className="text-[11px] font-bold text-blue-600 flex items-center gap-1 cursor-pointer"
+                    >
+                      {isExp ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      {isExp ? 'Masquer les détails' : 'Voir notes / prescriptions / examens'}
+                    </button>
+                  )}
+                  {isExp && (
+                    <div className="pt-2 border-t border-slate-100 space-y-1 text-xs text-slate-700">
+                      {ev.observation && <p><strong className="text-slate-900">Notes :</strong> {ev.observation}</p>}
+                      {ev.treatment && <p><strong className="text-slate-900">Traitement :</strong> {ev.treatment}</p>}
+                      {ev.exams && <p><strong className="text-slate-900">Examens :</strong> {ev.exams}</p>}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Global Table-First Patient-Grouped Consultation History
+  return (
+    <div className="space-y-2.5 animate-in fade-in duration-200">
+      {/* Compact Single-Line Filter Toolbar */}
+      <div className="px-3 py-2 bg-white rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Rechercher patient, DME, diagnostic, médecin..."
+            className="w-full pl-9 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 focus:bg-white"
+          />
+          {searchQuery && (
             <button
-              onClick={() => setViewMode('TIMELINE')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
-                viewMode === 'TIMELINE' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-              }`}
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
-              Timeline
+              <X size={13} />
             </button>
-            <button
-              onClick={() => setViewMode('TABLE')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
-                viewMode === 'TABLE' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-              }`}
-            >
-              Tableau
-            </button>
-          </div>
+          )}
+        </div>
+
+        <select
+          value={selectedFilter}
+          onChange={(e) => setSelectedFilter(e.target.value as any)}
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer"
+        >
+          <option value="ALL">Tous les actes</option>
+          <option value="CONSULTATION">Consultations</option>
+          <option value="MEDICATION">Ordonnances</option>
+          <option value="EXAM">Examens Labo</option>
+          <option value="SOIN">Soins Infirmiers</option>
+        </select>
+
+        <select
+          value={dateRangePreset}
+          onChange={(e) => setDateRangePreset(e.target.value as any)}
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer"
+        >
+          <option value="ALL">Toutes périodes</option>
+          <option value="TODAY">Aujourd&apos;hui</option>
+          <option value="7D">7 jours</option>
+          <option value="30D">30 jours</option>
+        </select>
+
+        <span className="px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-black">
+          {groupedPatients.length} patient(s)
+        </span>
+      </div>
+
+      {/* Dominant Patient-Grouped Table */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden min-h-[72vh] flex flex-col">
+        <div className="overflow-x-auto flex-1">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                <th className="py-3 px-4">Patient</th>
+                <th className="py-3 px-3">DME / ID</th>
+                <th className="py-3 px-3 text-center">Consultations</th>
+                <th className="py-3 px-3">Dernière Consultation</th>
+                <th className="py-3 px-3">Diagnostic Principal / Aperçu</th>
+                <th className="py-3 px-4 text-right">Détail</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="py-16 text-center text-slate-400 font-bold">
+                    Chargement de l&apos;historique des consultations...
+                  </td>
+                </tr>
+              ) : groupedPatients.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-20 text-center text-slate-400 font-bold">
+                    Aucun patient trouvé pour ces critères.
+                  </td>
+                </tr>
+              ) : (
+                groupedPatients.map((g) => (
+                  <tr
+                    key={g.canonicalKey}
+                    onClick={() => setDetailPatientGroup(g)}
+                    className="hover:bg-blue-50/40 transition-colors cursor-pointer"
+                  >
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 font-black text-xs flex items-center justify-center shrink-0">
+                          {(g.patientName[0] || 'P').toUpperCase()}
+                        </div>
+                        <span className="font-extrabold text-slate-900">{g.patientName}</span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 font-mono text-[11px] font-bold text-slate-500">
+                      {g.patientId}
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-black text-[11px]">
+                        {g.totalConsultations || g.totalEvents}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 font-mono text-[11px] font-bold text-slate-700 whitespace-nowrap">
+                      {g.lastConsultDate} {g.lastConsultTime ? `• ${g.lastConsultTime}` : ''}
+                    </td>
+                    <td className="py-3 px-3 max-w-xs">
+                      <p className="text-xs font-semibold text-slate-700 truncate" title={g.primaryDiagnosisPreview}>
+                        {g.primaryDiagnosisPreview}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-black text-blue-600">
+                        <Eye size={13} /> Voir <ChevronRight size={13} />
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Main Content Area */}
-      {loading ? (
-        <div className="bg-white rounded-[32px] border border-slate-200 p-12 text-center">
-          <RefreshCw size={24} className="animate-spin text-blue-600 mx-auto mb-3" />
-          <p className="text-sm font-black text-slate-600 uppercase tracking-wider">Chargement du dossier médical...</p>
-        </div>
-      ) : filteredItems.length === 0 ? (
-        <div className="bg-white rounded-[32px] border border-slate-200 p-12 text-center text-slate-400 font-medium">
-          Aucun événement médical ne correspond aux critères de recherche.
-        </div>
-      ) : viewMode === 'TIMELINE' ? (
-        /* Chronological Timeline Cards View */
-        <div className="relative pl-6 md:pl-10 space-y-6 before:absolute before:left-3 md:before:left-5 before:top-4 before:bottom-4 before:w-0.5 before:bg-slate-200">
-          {filteredItems.map((item) => {
-            const badge = getItemBadge(item.itemType);
-            return (
-              <div key={item.id} className="relative group">
-                {/* Timeline Node Point */}
-                <div className="absolute -left-6 md:-left-10 top-5 w-6 h-6 rounded-full bg-white border-2 border-slate-300 group-hover:border-blue-600 flex items-center justify-center transition-all z-10 shadow-sm">
-                  <div className="w-2 h-2 rounded-full bg-slate-400 group-hover:bg-blue-600 transition-all"></div>
+      {/* Click-to-Detail Patient Drawer */}
+      {detailPatientGroup && (
+        <div className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-2xl h-full shadow-2xl border-l border-slate-200 flex flex-col animate-in slide-in-from-right duration-200">
+            {/* Drawer Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-black text-slate-900 truncate">{detailPatientGroup.patientName}</h3>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-mono text-[10px] font-black">
+                    {detailPatientGroup.patientId}
+                  </span>
                 </div>
-
-                {/* Event Card */}
-                <div className="bg-white rounded-[28px] border border-slate-200 p-6 hover:border-blue-500 transition-all shadow-sm hover:shadow-xl hover:shadow-blue-600/5 max-w-full overflow-hidden">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border flex items-center gap-1.5 shrink-0 ${badge.bg}`}>
-                        {badge.icon} {badge.label}
-                      </span>
-                      <h3 className="text-lg font-black text-slate-900 truncate tracking-tight">{item.title}</h3>
-                      <span className="text-[10px] font-black font-mono text-slate-400 uppercase bg-slate-50 px-2 py-0.5 rounded border border-slate-100 shrink-0">
-                        {item.id}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-4 text-xs font-bold text-slate-500 shrink-0">
-                      {item.itemType === 'SOIN' && (
-                        <div className="flex items-center gap-2">
-                          {item.priority && (
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
-                              item.priority === 'CRITIQUE' ? 'bg-rose-100 text-rose-700 border border-rose-200' :
-                              item.priority === 'URGENT' ? 'bg-amber-100 text-amber-700 border border-amber-200' :
-                              'bg-slate-100 text-slate-700 border border-slate-200'
-                            }`}>
-                              {item.priority}
-                            </span>
-                          )}
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border flex items-center gap-1.5 ${
-                            item.status === 'FAIT'
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                              : 'bg-amber-100 text-amber-800 border-amber-300'
-                          }`}>
-                            {item.status === 'FAIT' ? (
-                              <>
-                                <CheckCircle2 size={12} className="text-emerald-600" />
-                                <span>Exécuté / Fait</span>
-                              </>
-                            ) : (
-                              <>
-                                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                                <span>En attente</span>
-                              </>
-                            )}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1.5">
-                        <Calendar size={14} className="text-slate-400" />
-                        <span>{item.date}</span>
-                        {item.time && <span className="text-slate-400">à {item.time}</span>}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-blue-600 font-extrabold bg-blue-50 px-2.5 py-1 rounded-lg">
-                        <Avatar user={{ name: item.doctor }} size={18} />
-                        <span>{item.doctor}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Body Content */}
-                  <div className="pt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-medium text-slate-700">
-                    {/* Patient detail if global view */}
-                    {!patientId && (
-                      <div className="md:col-span-3 bg-slate-50 p-3 rounded-2xl border border-slate-100 flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <AvatarPlaceholder size={36} iconSize={18} alt={item.patientName} />
-                          <div>
-                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">Patient Concerné</span>
-                            <span className="font-black text-slate-900 text-sm">{item.patientName}</span>
-                            <span className="text-slate-500 text-xs font-bold ml-2">({item.age} ans • {item.gender})</span>
-                          </div>
-                        </div>
-                        {item.status && (
-                          <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md ${
-                            item.status === 'FAIT' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {item.status === 'FAIT' ? 'Exécuté / Fait' : item.status === 'EN_ATTENTE' ? 'En attente' : item.status}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Specific layout for Prescribed Nursing Care */}
-                    {item.itemType === 'SOIN' ? (
-                      <div className="md:col-span-3 space-y-2.5">
-                        {item.instructions && (
-                          <div className="bg-slate-50/90 p-3.5 rounded-2xl border border-slate-200/80">
-                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-0.5">Consignes du médecin</span>
-                            <p className="text-xs font-bold text-slate-800">{item.instructions}</p>
-                          </div>
-                        )}
-
-                        {item.status === 'FAIT' ? (
-                          <div 
-                            title={`Exécuté par ${item.executedBy || 'Infirmier(ère)'} le ${item.executionDate || item.date} à ${item.executionTime || item.time}`}
-                            className="bg-emerald-50/90 p-4 rounded-2xl border border-emerald-200 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs hover:bg-emerald-100/70 transition-colors"
-                          >
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-                                <span className="text-xs font-black text-emerald-950">
-                                  Exécuté par <span className="underline decoration-emerald-400 font-bold">{item.executedBy || 'Infirmier(ère) de garde'}</span> à {item.executionTime || item.time}
-                                </span>
-                              </div>
-                              {item.executionNotes && (
-                                <p className="text-xs text-emerald-800 mt-1.5 italic pl-6 font-medium">
-                                  Note clinique infirmière : « {item.executionNotes} »
-                                </p>
-                              )}
-                            </div>
-                            <span className="text-[10px] font-mono text-emerald-700 bg-white/80 px-2.5 py-1 rounded-md border border-emerald-200 shrink-0 font-bold self-start sm:self-center">
-                              {item.executionDate || item.date}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="bg-amber-50/80 p-3.5 rounded-2xl border border-amber-200/80 text-amber-900 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Clock size={16} className="text-amber-600" />
-                              <span className="text-xs font-bold">
-                                En attente de réalisation par l'équipe des Soins Infirmiers
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md">
-                              File d'attente active
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <>
-                        {/* Diagnostic */}
-                        {item.diagnosis && (
-                          <div className="bg-slate-50/80 p-3.5 rounded-2xl border border-slate-100 min-w-0">
-                            <span className="text-[9px] font-black text-blue-600 uppercase tracking-widest block mb-1">Diagnostic</span>
-                            <p className="font-extrabold text-slate-900 break-words leading-relaxed">{item.diagnosis}</p>
-                          </div>
-                        )}
-
-                        {/* Treatment */}
-                        {item.treatment && (
-                          <div className="bg-slate-50/80 p-3.5 rounded-2xl border border-slate-100 min-w-0 md:col-span-2">
-                            <span className="text-[9px] font-black text-emerald-600 uppercase tracking-widest block mb-1">Traitements / Traitement prescrit</span>
-                            <p className="font-bold text-slate-800 break-words leading-relaxed">{item.treatment}</p>
-                          </div>
-                        )}
-
-                        {/* Exams */}
-                        {item.exams && (
-                          <div className="bg-slate-50/80 p-3.5 rounded-2xl border border-slate-100 min-w-0 md:col-span-3">
-                            <span className="text-[9px] font-black text-purple-600 uppercase tracking-widest block mb-1">Examens demandés / Résultat</span>
-                            <p className="font-bold text-slate-800 break-words leading-relaxed">{item.exams}</p>
-                          </div>
-                        )}
-
-                        {/* Observation snippet */}
-                        {item.observation && (
-                          <div className="bg-amber-50/50 p-3.5 rounded-2xl border border-amber-100/60 min-w-0 md:col-span-3">
-                            <span className="text-[9px] font-black text-amber-700 uppercase tracking-widest block mb-1">Observation Clinique</span>
-                            <p className="text-slate-700 italic break-words line-clamp-2">{item.observation}</p>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {/* Actions Footer */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex justify-end gap-2">
-                    <button
-                      onClick={() => setViewDetailRecord(item)}
-                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Eye size={14} /> Voir Détails
-                    </button>
-                    <button
-                      onClick={() => handlePrint(item)}
-                      className="px-4 py-2 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-600 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Printer size={14} /> Imprimer Fiche
-                    </button>
-                  </div>
-                </div>
+                <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                  Dernière consultation : {detailPatientGroup.lastConsultDate}
+                </p>
               </div>
-            );
-          })}
-        </div>
-      ) : (
-        /* Synchronized Table View */
-        <div className="bg-white rounded-[32px] border border-slate-200 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100">
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Date & Heure</th>
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Type</th>
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Patient</th>
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Diagnostic / Titre</th>
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Praticien</th>
-                  <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredItems.map(item => {
-                  const badge = getItemBadge(item.itemType);
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-6 py-4 font-bold text-slate-900 whitespace-nowrap">
-                        {item.date} <span className="text-slate-400 text-[10px] block">{item.time || '10:00'}</span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border inline-flex items-center gap-1 ${badge.bg}`}>
-                          {badge.icon} {badge.label}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 font-black text-slate-900">
-                        {item.patientName}
-                        <span className="text-slate-400 font-normal block text-[10px]">{item.id}</span>
-                      </td>
-                      <td className="px-6 py-4 font-extrabold text-slate-800 max-w-xs">
-                        {item.itemType === 'SOIN' ? (
-                          <div>
-                            <div className="flex items-center gap-2 mb-1">
-                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider inline-flex items-center gap-1 ${
-                                item.status === 'FAIT' 
-                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' 
-                                  : 'bg-amber-100 text-amber-800 border border-amber-300'
-                              }`}>
-                                {item.status === 'FAIT' ? (
-                                  <>
-                                    <CheckCircle2 size={10} className="text-emerald-600" />
-                                    <span>Exécuté / Fait</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                    <span>En attente</span>
-                                  </>
-                                )}
-                              </span>
-                              {item.priority && (
-                                <span className="text-[9px] font-black uppercase text-slate-400 font-mono">[{item.priority}]</span>
-                              )}
-                            </div>
-                            <p className="truncate text-slate-900 font-bold">{item.title}</p>
-                            {item.status === 'FAIT' ? (
-                              <p className="text-[10px] text-emerald-700 font-medium truncate mt-0.5" title={`Exécuté par ${item.executedBy} à ${item.executionTime}`}>
-                                Exécuté par {item.executedBy || 'Infirmier'} à {item.executionTime || item.time}
-                                {item.executionNotes ? ` • « ${item.executionNotes} »` : ''}
-                              </p>
-                            ) : (
-                              <p className="text-[10px] text-amber-600 font-medium truncate mt-0.5">
-                                En attente au poste des soins infirmiers
-                              </p>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="truncate block">
-                            {item.diagnosis || item.treatment || item.exams || item.title}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 font-bold text-blue-600 whitespace-nowrap">
-                        {item.doctor}
-                      </td>
-                      <td className="px-6 py-4 text-right whitespace-nowrap">
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            onClick={() => setViewDetailRecord(item)}
-                            className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
-                            title="Voir la fiche"
-                          >
-                            <FileText size={14} />
-                          </button>
-                          <button
-                            onClick={() => handlePrint(item)}
-                            className="p-2 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-600 rounded-lg"
-                            title="Imprimer"
-                          >
-                            <Printer size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* DETAIL RECORD MODAL */}
-      {viewDetailRecord && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-300">
-          <div className="bg-white rounded-[40px] border border-slate-200 w-full max-w-2xl p-8 shadow-2xl relative max-h-[85vh] overflow-y-auto">
-            <button 
-              onClick={() => setViewDetailRecord(null)} 
-              className="absolute top-6 right-6 p-2.5 bg-slate-100 text-slate-500 rounded-2xl hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer"
-            >
-              <X size={18} />
-            </button>
-
-            <div className="flex justify-between items-start mb-6 border-b pb-4 pr-12">
-              <div>
-                <span className="text-[9px] font-black tracking-widest text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg uppercase border border-blue-100 font-mono">
-                  {viewDetailRecord.id}
-                </span>
-                <h3 className="text-2xl font-black text-slate-900 mt-2">{viewDetailRecord.title}</h3>
-                <p className="text-xs text-slate-500 font-bold">{viewDetailRecord.patientName} • {viewDetailRecord.age} ans ({viewDetailRecord.gender})</p>
+              <div className="flex items-center gap-2 shrink-0">
+                {onOpenPatientFile && detailPatientGroup.patientObj && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ptObj = detailPatientGroup.patientObj;
+                      setDetailPatientGroup(null);
+                      onOpenPatientFile(ptObj);
+                    }}
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-black uppercase tracking-wider shadow-sm cursor-pointer flex items-center gap-1.5"
+                  >
+                    <FolderOpen size={13} />
+                    <span>📂 Ouvrir le Dossier Patient</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailPatientGroup(null)}
+                  className="p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button
-                onClick={() => handlePrint(viewDetailRecord)}
-                className="bg-indigo-600 text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider hover:bg-indigo-700 transition-colors flex items-center gap-2 shadow-lg shadow-indigo-600/20 cursor-pointer shrink-0"
-              >
-                <Printer size={14} /> Imprimer
-              </button>
             </div>
 
-            <div className="space-y-4 text-xs font-medium text-slate-700">
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100 font-bold">
-                <div>
-                  <span className="text-slate-400 uppercase text-[9px] block font-black">Date & Heure</span>
-                  <span className="text-slate-900">{viewDetailRecord.date} à {viewDetailRecord.time || '10:00'}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 uppercase text-[9px] block font-black">Médecin Praticien</span>
-                  <div className="flex items-center gap-2 mt-1">
-                    <Avatar user={{ name: viewDetailRecord.doctor }} size={20} />
-                    <span className="text-blue-600 font-extrabold">{viewDetailRecord.doctor}</span>
-                  </div>
-                </div>
+            {/* Global Patient Stats Strip */}
+            <div className="grid grid-cols-3 gap-2.5 p-4 border-b border-slate-100 bg-white">
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100">
+                <p className="text-[10px] font-black uppercase text-blue-600 flex items-center gap-1">
+                  <Calendar size={11} /> Total Visites
+                </p>
+                <p className="text-lg font-black text-slate-900 mt-0.5">{detailPatientGroup.totalEvents}</p>
               </div>
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                <p className="text-[10px] font-black uppercase text-emerald-700 flex items-center gap-1">
+                  <CreditCard size={11} /> Total Dépensé
+                </p>
+                <p className="text-lg font-black text-emerald-900 font-mono mt-0.5">
+                  {detailPatientGroup.totalSpent.toLocaleString()} F
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-100">
+                <p className="text-[10px] font-black uppercase text-indigo-700 flex items-center gap-1">
+                  <Activity size={11} /> Fréquence
+                </p>
+                <p className="text-sm font-black text-indigo-900 mt-1">{detailPatientGroup.frequencyLabel}</p>
+              </div>
+            </div>
 
-              {viewDetailRecord.itemType === 'SOIN' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                    <div>
-                      <span className="text-slate-400 uppercase text-[9px] block font-black">Statut de Réalisation Infirmière</span>
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1 mt-1 rounded-full text-xs font-black uppercase tracking-wider ${
-                        viewDetailRecord.status === 'FAIT'
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                          : 'bg-amber-100 text-amber-800 border border-amber-300'
-                      }`}>
-                        {viewDetailRecord.status === 'FAIT' ? (
-                          <>
-                            <CheckCircle2 size={14} className="text-emerald-600" />
-                            Exécuté / Fait
-                          </>
-                        ) : (
-                          <>
-                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                            En attente
-                          </>
-                        )}
+            {/* Chronological Summary with Expandable Notes, Prescriptions & Lab Results */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 custom-scrollbar">
+              {detailPatientGroup.events.map((ev: TimelineItem) => {
+                const b = badgeStyleForType(ev.itemType);
+                const isExp = Boolean(expandedEventIds[ev.id]);
+                const hasDetails = Boolean(ev.observation || ev.treatment || ev.exams || (ev.itemsList && ev.itemsList.length > 0));
+                return (
+                  <div key={ev.id} className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-1.5 shadow-2xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${b.cls}`}>
+                        <b.Icon size={11} /> {b.label}
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-slate-500">
+                        {ev.date} {ev.time ? `• ${ev.time}` : ''}
                       </span>
                     </div>
-                    {viewDetailRecord.priority && (
-                      <div className="text-right">
-                        <span className="text-slate-400 uppercase text-[9px] block font-black">Niveau de Priorité</span>
-                        <span className={`px-2.5 py-1 rounded text-xs font-black uppercase mt-1 inline-block ${
-                          viewDetailRecord.priority === 'CRITIQUE' ? 'bg-rose-100 text-rose-700 border border-rose-200' :
-                          viewDetailRecord.priority === 'URGENT' ? 'bg-amber-100 text-amber-700 border border-amber-200' :
-                          'bg-slate-100 text-slate-700 border border-slate-200'
-                        }`}>
-                          {viewDetailRecord.priority}
-                        </span>
+                    <p className="text-xs font-extrabold text-slate-900">{ev.diagnosis || ev.title}</p>
+                    <p className="text-[10px] font-bold text-slate-400">Praticien : {ev.doctor}</p>
+
+                    {hasDetails && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedEventIds(prev => ({ ...prev, [ev.id]: !prev[ev.id] }))}
+                        className="text-[11px] font-black text-blue-600 hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+                      >
+                        {isExp ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        {isExp ? 'Masquer les détails' : 'Afficher notes, ordonnance & résultats'}
+                      </button>
+                    )}
+
+                    {isExp && (
+                      <div className="mt-2 pt-2 border-t border-slate-100 space-y-1.5 text-xs text-slate-700 bg-slate-50/70 p-2.5 rounded-xl">
+                        {ev.observation && (
+                          <p><strong className="text-slate-900">Observation / Notes :</strong> {ev.observation}</p>
+                        )}
+                        {ev.treatment && (
+                          <p><strong className="text-emerald-800">Ordonnance / Traitement :</strong> {ev.treatment}</p>
+                        )}
+                        {ev.exams && (
+                          <p><strong className="text-purple-800">Examens Labo :</strong> {ev.exams}</p>
+                        )}
+                        {ev.itemsList && ev.itemsList.length > 0 && ev.itemType === 'EXAM' && (
+                          <div className="space-y-1 pt-1">
+                            <p className="text-[10px] font-black uppercase text-purple-700">Résultats publiés :</p>
+                            {ev.itemsList.map((r: any, i: number) => (
+                              <div key={i} className="flex justify-between text-[11px] bg-white px-2 py-1 rounded border border-slate-200">
+                                <span className="font-bold">{r.parameter || r.name || 'Paramètre'}</span>
+                                <span className="font-mono font-black text-slate-900">{r.value ?? r.result ?? '-'} {r.unit || ''}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-
-                  {viewDetailRecord.instructions && (
-                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <span className="text-slate-500 uppercase text-[9px] block font-black mb-1">Consignes du Médecin Prescripteur</span>
-                      <p className="font-bold text-slate-800 text-sm">{viewDetailRecord.instructions}</p>
-                    </div>
-                  )}
-
-                  {viewDetailRecord.status === 'FAIT' ? (
-                    <div className="bg-emerald-50/90 p-5 rounded-2xl border border-emerald-200 space-y-2">
-                      <span className="text-emerald-700 uppercase text-[9px] block font-black tracking-widest">
-                        Rapport d'Exécution du Soin Infirmier
-                      </span>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-emerald-950 font-bold gap-2">
-                        <span>✓ Exécuté par : <strong className="underline decoration-emerald-400">{viewDetailRecord.executedBy || 'Infirmier(ère)'}</strong></span>
-                        <span className="font-mono text-emerald-800 bg-white/70 px-2 py-0.5 rounded border border-emerald-200 self-start sm:self-auto">
-                          {viewDetailRecord.executionDate || viewDetailRecord.date} à {viewDetailRecord.executionTime || viewDetailRecord.time}
-                        </span>
-                      </div>
-                      {viewDetailRecord.executionNotes && (
-                        <div className="mt-2 pt-2 border-t border-emerald-200/60 text-xs text-emerald-900 font-medium">
-                          <strong>Note clinique : </strong>
-                          <span className="italic">« {viewDetailRecord.executionNotes} »</span>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-amber-900 text-xs font-medium flex items-center gap-2">
-                      <Clock size={16} className="text-amber-600 shrink-0" />
-                      <span>Ce soin est actuellement en attente d'administration par l'équipe infirmière.</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {viewDetailRecord.diagnosis && (
-                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                  <span className="text-blue-600 uppercase text-[9px] block font-black mb-1">Diagnostic Retenu</span>
-                  <p className="font-extrabold text-slate-900 text-sm leading-relaxed">{viewDetailRecord.diagnosis}</p>
-                </div>
-              )}
-
-              {viewDetailRecord.treatment && (
-                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                  <span className="text-emerald-600 uppercase text-[9px] block font-black mb-1">Traitements & Prescriptions</span>
-                  <p className="font-bold text-slate-800 leading-relaxed">{viewDetailRecord.treatment}</p>
-                  {viewDetailRecord.itemsList && viewDetailRecord.itemsList.length > 0 && (
-                    <ul className="mt-2 divide-y divide-slate-200 border-t pt-2">
-                      {viewDetailRecord.itemsList.map((it, idx) => (
-                        <li key={idx} className="py-1 flex justify-between font-bold text-slate-800">
-                          <span>• {it.name}</span>
-                          <span className="text-slate-500 font-normal italic">{it.posology}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {viewDetailRecord.exams && (
-                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                  <span className="text-purple-600 uppercase text-[9px] block font-black mb-1">Examens de Laboratoire / Bilan</span>
-                  <p className="font-bold text-slate-800 leading-relaxed">{viewDetailRecord.exams}</p>
-                </div>
-              )}
-
-              {viewDetailRecord.observation && (
-                <div className="bg-amber-50 p-4 rounded-2xl border border-amber-100 text-slate-800">
-                  <span className="text-amber-700 uppercase text-[9px] block font-black mb-1">Observation & Transcriptions Cliniques</span>
-                  <p className="whitespace-pre-wrap leading-relaxed italic">{viewDetailRecord.observation}</p>
-                </div>
-              )}
+                );
+              })}
             </div>
           </div>
         </div>

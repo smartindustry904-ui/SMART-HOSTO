@@ -1830,14 +1830,29 @@ const Reception: React.FC<ReceptionProps> = ({
         setDoc(doc(db, 'appointments', rdv.id), sanitizeData({
           status: 'CHECKED_IN',
           visite_id: activeVisiteId,
+          queueDocId: queueDocRef.id,
+          service: queueEntry.service,
+          serviceId: queueEntry.serviceId,
+          doctor: rdv.doctor || '',
+          doctorId: rdv.doctorId || '',
           checkedInAt: new Date().toISOString(),
           checkedInBy: user?.name || user?.username || 'Agent Accueil',
           isFreeFollowUp: validity.isFreeFollowUp,
           paymentRequestId: createdReq?.id || ''
         }), { merge: true }),
+        setDoc(doc(collection(db, 'notifications')), sanitizeData(stampTenantData({
+          message: `✅ Patient RDV arrivé : ${fullName} (Check-in Accueil -> ${queueEntry.service})`,
+          module: 'Reception',
+          targetModules: ['Consultation', 'Doctor', 'SoinsInfirmiers'],
+          rdvId: rdv.id,
+          visite_id: activeVisiteId,
+          patientId: pid,
+          createdAt: new Date().toISOString(),
+        }, user, establishment))),
         logAudit('Check-in Rendez-vous (Accueil)', {
           rdvId: rdv.id,
           patientId: pid,
+          visiteId: activeVisiteId,
           isFreeFollowUp: validity.isFreeFollowUp,
           bypassCashier
         })

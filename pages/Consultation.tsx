@@ -3155,7 +3155,27 @@ const Consultation: React.FC<ConsultationProps> = ({
             )
           )}
 
-          {activeMenu === 'HISTORY' && <HistoryTab />}
+          {activeMenu === 'HISTORY' && (
+            <HistoryTab
+              onOpenPatientFile={(p: any) => {
+                const targetPatientId = p.id || p.patientId || p.docId;
+                setActivePatient({
+                  ...p,
+                  id: targetPatientId,
+                  patientId: p.patientId || targetPatientId,
+                  docId: p.docId || targetPatientId,
+                  dmeId: p.dmeId || targetPatientId,
+                  vitals: p.vitals || {},
+                  antecedents: p.antecedents || [],
+                  allergies: p.allergies || [],
+                  motif: p.motif || 'Consultation Dossier Patient',
+                  time: p.time || new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                });
+                setConsultationTab('GENERAL');
+                setActiveMenu('CONSULTATION');
+              }}
+            />
+          )}
           {activeMenu === 'APPOINTMENTS' && (
             <Appointments 
               user={user} 
