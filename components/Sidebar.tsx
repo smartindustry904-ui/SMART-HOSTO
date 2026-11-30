@@ -179,9 +179,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   const consultationMenu = [
     { id: 'dashboard', label: 'Tableau de Bord', icon: LayoutDashboard },
     { id: 'WAITING_ROOM', label: 'Salle d\'attente', icon: Users },
-    { id: 'PATIENT_DIRECTORY', label: 'Annuaire Patients', icon: Search },
     { id: 'CONSULTATION', label: 'Consultation', icon: Stethoscope },
-    { id: 'HISTORY', label: 'Historique', icon: History },
+    { id: 'HISTORY', label: 'Archives & Historique', icon: History },
     { id: 'APPOINTMENTS', label: 'Rendez-vous', icon: Calendar },
   ];
   

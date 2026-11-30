@@ -1644,30 +1644,25 @@ Orientation: ${orientation}
   }
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-50 flex items-center justify-center p-2 sm:p-3 md:p-4 overflow-hidden animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl md:rounded-3xl shadow-2xl w-[96vw] h-[96vh] max-w-[98vw] max-h-[98vh] flex flex-col overflow-hidden border border-slate-200/80">
-        {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/90 backdrop-blur shrink-0">
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
-                <Activity className="text-blue-600" /> Consultation Médicale
+    <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-3 overflow-hidden animate-in fade-in duration-150">
+      <div className="bg-white rounded-2xl shadow-2xl w-[98vw] h-[96vh] max-w-[1600px] flex flex-col overflow-hidden border border-slate-200/90">
+        {/* Compact Single-Row Header */}
+        <div className="px-4 py-2.5 border-b border-slate-200/80 flex justify-between items-center bg-slate-50/80 shrink-0 gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+                <Activity size={18} className="text-blue-600" /> Consultation Médicale
               </h2>
               {isReadOnly ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-100/80 text-amber-900 text-[10px] font-black uppercase tracking-wider rounded-lg border border-amber-300 shadow-xs">
-                  <Lock size={12} className="text-amber-700" /> Dossier Clôturé & Invariable
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100/80 text-amber-900 text-[10px] font-black uppercase tracking-wider rounded-md border border-amber-300">
+                  <Lock size={11} className="text-amber-700" /> Dossier Clôturé & Scellé
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-wider rounded-lg border border-emerald-200">
-                  <span className={`w-2 h-2 rounded-full ${isAutoSaving ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`}></span>
-                  {isAutoSaving ? 'Sauvegarde brouillon...' : lastAutoSavedAt ? `Brouillon auto-sauvegardé (${lastAutoSavedAt})` : 'Brouillon actif'}
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-wider rounded-md border border-emerald-200">
+                  <span className={`w-1.5 h-1.5 rounded-full ${isAutoSaving ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`}></span>
+                  {isAutoSaving ? 'Sauvegarde...' : lastAutoSavedAt ? `Auto-sauvegardé (${lastAutoSavedAt})` : 'Brouillon actif'}
                 </span>
               )}
-            </div>
-            <div className="flex items-center gap-2 flex-wrap mt-0.5">
-              <p className="text-sm text-slate-500 font-medium">
-                Patient: <span className="font-bold text-slate-800">{patient?.lastName} {patient?.firstName}</span> ({patient?.age || 35} ans) • Mode: <span className="uppercase text-blue-600 font-bold">{mode.replace('_', ' ')}</span>
-              </p>
               <PaymentStatusBadge
                 size="sm"
                 status={resolvePaymentBadgeStatus({
@@ -1678,57 +1673,30 @@ Orientation: ${orientation}
                 })}
               />
             </div>
+            <p className="text-xs text-slate-500 font-medium mt-0.5 truncate">
+              Patient: <span className="font-bold text-slate-800">{patient?.lastName} {patient?.firstName}</span> ({patient?.age || 35} ans) • Mode: <span className="uppercase text-blue-600 font-bold">{mode.replace('_', ' ')}</span>
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            {isReadOnly && (
-              <button 
-                type="button"
-                onClick={() => setShowAddendumModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer"
-              >
-                <Plus size={14} /> + Addendum
-              </button>
-            )}
-            <button onClick={handleClose} className="p-2 hover:bg-slate-200 rounded-xl transition-colors text-slate-500" title="Fermer la consultation">
-              <X size={20} />
-            </button>
-          </div>
+          <button onClick={handleClose} className="p-2 hover:bg-slate-200/80 rounded-xl transition-colors text-slate-500 cursor-pointer shrink-0" title="Fermer la consultation">
+            <X size={18} />
+          </button>
         </div>
 
-        {/* Medico-Legal Immutability Lock Banner */}
+        {/* Slim Medico-Legal Lock Notice (Read-Only) */}
         {isReadOnly && (
-          <div className="bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/5 border-b border-amber-300/40 px-6 py-2.5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-800 font-bold shrink-0 border border-amber-400/30">
-                <Lock size={15} />
-              </div>
-              <div>
-                <h4 className="text-xs font-black text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                  Protection Médico-Légale Active (Verrouillage Post-Clôture)
-                  <span className="text-[10px] text-amber-700 lowercase font-medium bg-amber-200/60 px-2 py-0.5 rounded-full font-mono font-bold">dossier scellé</span>
-                </h4>
-                <p className="text-[11px] text-amber-800/90 font-medium">
-                  Les observations, antécédents, diagnostics et ordonnances sont en lecture seule. Pour consigner tout fait nouveau, veuillez rédiger un Addendum horodaté.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('addenda');
-                setShowAddendumModal(true);
-              }}
-              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-[11px] font-black uppercase tracking-wider shadow-xs transition-all flex items-center gap-1.5 shrink-0"
-            >
-              <Plus size={13} /> Rédiger un Addendum
-            </button>
+          <div className="bg-amber-50/90 border-b border-amber-200/80 px-4 py-1.5 flex items-center gap-2 text-[11px] text-amber-900 font-medium shrink-0">
+            <Lock size={13} className="text-amber-700 shrink-0" />
+            <span className="truncate">
+              <strong className="font-black uppercase tracking-wide text-amber-950 mr-1.5">Lecture seule :</strong>
+              Observations, diagnostics et ordonnances scellés. Utilisez « Ajouter un Addendum » en bas pour consigner un fait nouveau.
+            </span>
           </div>
         )}
 
-        {/* Main Content */}
+        {/* Main Content — Stepper (~18%) + Primary Clinical Workspace (~82%) */}
         <div className="flex flex-1 overflow-hidden min-h-0">
-          {/* Sidebar Stepper - Strictly Read-Only / Non-clickable Navigation Lock */}
-          <div className="w-52 md:w-60 bg-slate-50 border-r border-slate-200/80 p-3 shrink-0 flex flex-col justify-between overflow-y-auto custom-scrollbar select-none">
+          {/* Slim Sidebar Stepper */}
+          <div className="w-44 md:w-52 bg-slate-50/80 border-r border-slate-200/80 p-2.5 shrink-0 flex flex-col justify-between overflow-y-auto custom-scrollbar select-none">
             <div>
               <div className="px-2 py-1.5 mb-2.5 border-b border-slate-200/60 flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600">

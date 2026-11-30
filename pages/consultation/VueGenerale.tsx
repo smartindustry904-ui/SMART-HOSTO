@@ -202,61 +202,8 @@ const VueGenerale: React.FC<VueGeneraleProps> = ({ patient, onAction }) => {
   };
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-500">
-      {/* Quick Actions */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 animate-in fade-in duration-500">
-        <button 
-          onClick={() => onAction('MEDICAL')}
-          className="flex flex-col items-center justify-center p-3 bg-blue-50 text-blue-700 border border-blue-200 rounded-2xl hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all shadow-xs hover:shadow-md hover:shadow-blue-600/10 group cursor-pointer"
-        >
-          <Stethoscope size={18} className="mb-1.5 text-blue-600 group-hover:text-white group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Consultation</span>
-        </button>
-        <button 
-          onClick={() => onAction('SOINS')}
-          className="flex flex-col items-center justify-center p-3 bg-teal-50 text-teal-700 border border-teal-200 rounded-2xl hover:bg-teal-600 hover:text-white hover:border-teal-600 transition-all shadow-xs hover:shadow-md hover:shadow-teal-600/10 group cursor-pointer"
-        >
-          <Syringe size={18} className="mb-1.5 text-teal-600 group-hover:text-white group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Prescrire Soin</span>
-        </button>
-        <button 
-          onClick={() => onAction('PRESCRIPTION')}
-          className="flex flex-col items-center justify-center p-3 bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300 transition-all shadow-xs group cursor-pointer"
-        >
-          <Pill size={18} className="mb-1.5 text-slate-500 group-hover:text-slate-800 group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Ordonnance</span>
-        </button>
-        <button 
-          onClick={() => onAction('EXAMS')}
-          className="flex flex-col items-center justify-center p-3 bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300 transition-all shadow-xs group cursor-pointer"
-        >
-          <Beaker size={18} className="mb-1.5 text-slate-500 group-hover:text-slate-800 group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Résultats Lab</span>
-        </button>
-        <button 
-          onClick={() => onAction('HISTORY')}
-          className="flex flex-col items-center justify-center p-3 bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300 transition-all shadow-xs group cursor-pointer"
-        >
-          <History size={18} className="mb-1.5 text-slate-500 group-hover:text-slate-800 group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Historique</span>
-        </button>
-        <button 
-          onClick={() => onAction('HOSPITALIZE')}
-          className="flex flex-col items-center justify-center p-3 bg-amber-50 text-amber-700 border border-amber-200 rounded-2xl hover:bg-amber-500 hover:text-white hover:border-amber-500 transition-all shadow-xs hover:shadow-md hover:shadow-amber-500/10 group cursor-pointer"
-        >
-          <Hospital size={18} className="mb-1.5 text-amber-600 group-hover:text-white group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Hospitaliser</span>
-        </button>
-        <button 
-          onClick={() => onAction('APPOINTMENT')}
-          className="flex flex-col items-center justify-center p-3 bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300 transition-all shadow-xs group cursor-pointer"
-        >
-          <Calendar size={18} className="mb-1.5 text-slate-500 group-hover:text-slate-800 group-hover:scale-110 transition-all" />
-          <span className="text-[9px] font-black uppercase tracking-wider text-center">Planifier RDV</span>
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Vitals Section */}
         <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex justify-between items-center mb-4">

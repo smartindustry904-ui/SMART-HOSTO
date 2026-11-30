@@ -13,7 +13,6 @@ interface DoctorSidebarProps {
 const DoctorSidebar: React.FC<DoctorSidebarProps> = ({ activeMenu, setActiveMenu, waitingCount, doctorName }) => {
   const menuItems = [
     { id: 'WAITING_ROOM', label: 'Salle d\'attente', icon: Users, color: 'emerald', badge: waitingCount },
-    { id: 'PATIENT_DIRECTORY', label: 'Annuaire Patients', icon: FolderOpen, color: 'indigo' },
     { id: 'CONSULTATION', label: 'Consultation', icon: ClipboardList, color: 'blue' },
     { id: 'HISTORY', label: 'Archives & Historique', icon: History, color: 'purple' },
     { id: 'APPOINTMENTS', label: 'Rendez-vous', icon: Calendar, color: 'orange' },

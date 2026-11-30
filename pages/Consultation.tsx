@@ -2750,7 +2750,6 @@ const Consultation: React.FC<ConsultationProps> = ({
               {[
                 { id: 'dashboard', label: 'Dashboard' },
                 { id: 'WAITING_ROOM', label: `Attente (${consultationWaitingQueue.length})` },
-                { id: 'PATIENT_DIRECTORY', label: 'Annuaire Patients' },
                 { id: 'APPOINTMENTS', label: `RDV (${appointments.filter(a => a.date === new Date().toISOString().split('T')[0] && (a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || a.status === 'COMPLETED' || Boolean(a.checkedInAt))).length})` },
                 { id: 'HISTORY', label: 'Archives & Historique' }
               ].map(tab => (
@@ -2808,110 +2807,78 @@ const Consultation: React.FC<ConsultationProps> = ({
             />
           )}
 
-          {activeMenu === 'PATIENT_DIRECTORY' && (
-            <PatientDirectory 
-              user={user}
-              onSelectPatient={(p) => {
-                const targetPatientId = p.id || p.patientId || p.docId;
-                setActivePatient({
-                  ...p,
-                  id: targetPatientId,
-                  patientId: p.patientId || targetPatientId,
-                  docId: p.docId || targetPatientId,
-                  dmeId: p.dmeId || targetPatientId,
-                  vitals: p.vitals || {},
-                  antecedents: p.antecedents || [],
-                  allergies: p.allergies || [],
-                  motif: p.motif || 'Consultation Dossier Patient',
-                  time: p.time || new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                });
-                setConsultationTab('GENERAL');
-                setActiveMenu('CONSULTATION');
-              }}
-            />
-          )}
-
           {activeMenu === 'CONSULTATION' && (
             activePatient ? (
-              <div className="w-full flex flex-col h-full space-y-4 animate-in fade-in duration-150">
-                {/* Compact Horizontal Patient Micro-Header Banner */}
+              <div className="w-full flex flex-col h-full space-y-2.5 animate-in fade-in duration-150">
+                {/* Compact Single-Row Patient Context Bar */}
                 {contextData && (
-                  <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
-                    <div className="flex items-center gap-3 min-w-0 flex-wrap">
-                      <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black text-sm shrink-0">
+                  <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/80 dark:border-slate-800 px-3.5 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                      <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-black text-xs shrink-0">
                         {(contextData.lastName?.[0] || 'P').toUpperCase()}
                       </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm sm:text-base font-black text-slate-900 truncate">
-                            {contextData.lastName} {contextData.firstName}
-                          </h3>
-                          <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                            {contextData.id}
+                      <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                          {contextData.lastName} {contextData.firstName}
+                        </h3>
+                        <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200/80 dark:border-slate-700">
+                          {contextData.id}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                          {contextData.age} ans • {contextData.gender === 'F' ? '♀' : '♂'}
+                        </span>
+                        <span className="text-[10px] font-black text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-200/80 dark:border-rose-500/30">
+                          GS: {(activePatient as any).bloodGroup || (activePatient as any).groupeSanguin || 'N/R'}
+                        </span>
+                        <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 border border-blue-200/80 dark:border-blue-500/30 px-2 py-0.5 rounded">
+                          {activePatient.motif_consultation || activePatient.motifLabel || activePatient.motif || 'Consultation Générale'}
+                        </span>
+                        {contextData.allergies && contextData.allergies.length > 0 && contextData.allergies[0] !== 'Aucune allergie connue' && (
+                          <span className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-500/30 px-1.5 py-0.5 rounded text-[10px] font-black">
+                            <AlertTriangle size={10} /> {contextData.allergies.join(', ')}
                           </span>
-                          <span className="text-[10px] font-black text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                            {contextData.age} ans • {contextData.gender === 'F' ? 'Féminin ♀' : 'Masculin ♂'}
+                        )}
+                        {contextData.hospStatus && contextData.hospStatus !== 'Patient Externe (Aucun lit)' && (
+                          <span className="text-[10px] font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/30 px-1.5 py-0.5 rounded flex items-center gap-1">
+                            <MapPin size={10} /> {contextData.hospStatus}
                           </span>
-                          <span className="text-[10px] font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                            GS: {(activePatient as any).bloodGroup || (activePatient as any).groupeSanguin || 'N/R'}
+                        )}
+                        {!checkPatientIsPaid(activePatient) && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[10px] font-black text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 border border-amber-200/90 dark:border-amber-500/30 px-2 py-0.5 rounded"
+                            title="Ticket d'admission non encore encaissé à la Caisse — la consultation reste autorisée."
+                          >
+                            <AlertTriangle size={10} /> Facture en attente Caisse
                           </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                          <span className="text-[10px] font-black uppercase text-rose-500 flex items-center gap-1">
-                            <AlertTriangle size={11} /> Allergies :
+                        )}
+                        {activePatient.status === 'ready_for_discharge' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/30 px-2 py-0.5 rounded">
+                            <Check size={10} className="stroke-[3]" /> Clôturée
                           </span>
-                          {contextData.allergies && contextData.allergies.length > 0 && contextData.allergies[0] !== 'Aucune allergie connue' ? (
-                            contextData.allergies.map((all, i) => (
-                              <span key={i} className="bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded text-[10px] font-black">
-                                {all}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-[10px] font-semibold text-slate-400">Aucune allergie signalée</span>
-                          )}
-                          {contextData.hospStatus && contextData.hospStatus !== 'Patient Externe (Aucun lit)' && (
-                            <span className="ml-2 text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                              <MapPin size={10} /> {contextData.hospStatus}
-                            </span>
-                          )}
-                          <span className="ml-1 text-[10px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md flex items-center gap-1.5">
-                            <span>Motif : {activePatient.motif_consultation || activePatient.motifLabel || activePatient.motif || 'Consultation Générale'}</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedConsultActId(activePatient.acte_id || consultationActs[0]?.id || '');
-                                setShowConsultationTypeModal('EDIT');
-                              }}
-                              className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase tracking-wider text-blue-800 bg-white hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                              title="Modifier le type de consultation (synchronisé Caisse)"
-                            >
-                              <Edit3 size={10} /> Modifier le type
-                            </button>
-                          </span>
-                        </div>
+                        )}
                       </div>
                     </div>
 
                     {/* Compact Vitals Strip */}
-                    <div className="flex items-center gap-2 sm:gap-3 bg-slate-50 border border-slate-200/80 px-3 py-2 rounded-xl text-[11px] font-bold text-slate-700 flex-wrap">
-                      <span title="Température"><Thermometer size={12} className="inline text-rose-500 mr-0.5" /> {contextData.vitals.temp}°C</span>
-                      <span className="text-slate-300">|</span>
-                      <span title="Tension Artérielle"><Activity size={12} className="inline text-blue-500 mr-0.5" /> {contextData.vitals.bp}</span>
-                      <span className="text-slate-300">|</span>
-                      <span title="Fréquence Cardiaque"><Heart size={12} className="inline text-emerald-500 mr-0.5" /> {contextData.vitals.pulse} bpm</span>
-                      <span className="text-slate-300">|</span>
+                    <div className="flex items-center gap-2 bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex-wrap">
+                      <span title="Température"><Thermometer size={11} className="inline text-rose-500 mr-0.5" />{contextData.vitals.temp}°C</span>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <span title="Tension Artérielle"><Activity size={11} className="inline text-blue-500 mr-0.5" />{contextData.vitals.bp}</span>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <span title="Fréquence Cardiaque"><Heart size={11} className="inline text-emerald-500 mr-0.5" />{contextData.vitals.pulse}</span>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
                       <span title="Saturation O2">SpO2 {contextData.vitals.spo2}%</span>
-                      <span className="text-slate-300">|</span>
-                      <span className="text-blue-600 font-black">IMC {contextData.vitals.bmi}</span>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <span className="text-blue-600 dark:text-blue-400 font-black">IMC {contextData.vitals.bmi}</span>
                     </div>
                   </div>
                 )}
 
                 {/* Full-Width Clinical Workspace */}
-                <div className="w-full flex flex-col h-full space-y-5">
-                  {/* Hub Tabs Navigation */}
-                  <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4 bg-white p-3 rounded-[24px] border border-slate-200 shadow-sm shrink-0">
-                    <div className="flex items-center gap-1 bg-slate-50 p-1.5 rounded-[20px] border border-slate-200/60 overflow-x-auto custom-scrollbar">
+                <div className="w-full flex flex-col flex-1 min-h-0 space-y-3">
+                  {/* Unified Dossier Patient Tab Bar + Single Consolidated Actions Dropdown */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900/90 px-2.5 py-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs shrink-0">
+                    <div className="flex items-center gap-1 overflow-x-auto custom-scrollbar">
                       {[
                         { id: 'GENERAL', label: 'Vue générale', icon: LayoutDashboard },
                         { id: 'MEDICAL', label: 'Consultation', icon: ClipboardList },
@@ -2923,112 +2890,58 @@ const Consultation: React.FC<ConsultationProps> = ({
                         <button
                           key={tab.id}
                           onClick={() => setConsultationTab(tab.id as ConsultationTab)}
-                          className={`flex items-center gap-2 px-3 py-2 rounded-[16px] text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
                             consultationTab === tab.id 
-                              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/10' 
-                              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                              ? 'bg-blue-600 text-white shadow-xs' 
+                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100'
                           }`}
                         >
-                          <tab.icon size={14} />
+                          <tab.icon size={13} />
                           {tab.label}
                         </button>
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setConsultationTab('SOINS')}
-                        className={`flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[16px] text-[9px] font-black uppercase tracking-wider transition-all border cursor-pointer whitespace-nowrap ${
-                          consultationTab === 'SOINS'
-                            ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
-                            : 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100'
-                        }`}
-                      >
-                        <Syringe size={13} />
-                        <span>Prescrire un Soin</span>
-                      </button>
-
-                      <button 
-                        onClick={handleEndSession}
-                        disabled={isEndingSession}
-                        className="flex items-center justify-center gap-2 px-4 py-2 bg-rose-50 text-rose-600 rounded-[16px] text-[9px] font-black uppercase tracking-wider hover:bg-rose-100 transition-all border border-rose-150 cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {isEndingSession ? (
-                          <><Loader2 size={14} className="animate-spin" /> Traitement...</>
-                        ) : (
-                          <><LogOut size={14} /> Terminer session</>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {!checkPatientIsPaid(activePatient) && (
-                    <div className="bg-amber-50 border-2 border-amber-300 rounded-[24px] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-in fade-in slide-in-from-top-2 duration-300">
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                          <AlertTriangle size={20} />
-                        </div>
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-wider text-amber-950">
-                            Ticket d'admission Non Encaissé à la Caisse
-                          </p>
-                          <p className="text-xs text-amber-900/90 font-medium">
-                            Ce patient n'a pas encore réglé ses frais d'admission à la Caisse. La consultation médicale est autorisée et se déroule normalement.
-                          </p>
-                        </div>
-                      </div>
-                      <span className="px-3 py-1.5 bg-amber-200 text-amber-900 font-black text-[10px] uppercase tracking-widest rounded-xl border border-amber-300 shrink-0">
-                        Facture en attente Caisse
-                      </span>
-                    </div>
-                  )}
-
-                  {activePatient.status === 'ready_for_discharge' && (
-                    <div className="bg-amber-50/90 border border-amber-200/80 rounded-2xl px-4 py-2 flex items-center justify-between gap-3 shadow-xs animate-in fade-in slide-in-from-top duration-300">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-6 h-6 bg-amber-500 text-white rounded-lg flex items-center justify-center shrink-0 shadow-xs">
-                          <Check size={14} className="stroke-[3]" />
-                        </div>
-                        <p className="text-xs font-black text-slate-800 tracking-tight truncate">
-                          ✓ Consultation Clôturée <span className="font-medium text-slate-500 hidden sm:inline">— Dossier enregistré & actes transmis</span>
-                        </p>
-                      </div>
-
-                      <div className="relative shrink-0" ref={actionsMenuRef}>
-                        <button 
+                    <div className="flex items-center gap-2 shrink-0">
+                      {/* Single Consolidated Secondary Actions Dropdown */}
+                      <div className="relative" ref={actionsMenuRef}>
+                        <button
                           type="button"
                           onClick={() => setShowActionsDropdown(!showActionsDropdown)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-black uppercase tracking-wider border border-slate-200 shadow-xs transition-all cursor-pointer"
-                          title="Actions post-consultation"
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-black uppercase tracking-wider border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                          title="Actions dossier & orientation patient"
                         >
                           <span>Actions</span>
-                          <MoreVertical size={14} className="text-slate-500" />
+                          <MoreVertical size={13} className="text-slate-500" />
                         </button>
 
                         {showActionsDropdown && (
-                          <div className="absolute right-0 top-full mt-1.5 w-60 bg-white rounded-2xl border border-slate-200 shadow-xl py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                            <div className="px-3 py-1 border-b border-slate-100 text-[9px] font-black text-slate-400 uppercase tracking-widest">
-                              Orientation Patient
+                          <div className="absolute right-0 top-full mt-1.5 w-64 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+                            <div className="px-3 py-1 border-b border-slate-100 dark:border-slate-800 text-[9px] font-black text-slate-400 uppercase tracking-widest">
+                              Dossier & Orientation
                             </div>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
-                                handleDischargeDirectly(activePatient);
+                                setSelectedConsultActId(activePatient.acte_id || consultationActs[0]?.id || '');
+                                setShowConsultationTypeModal('EDIT');
                               }}
-                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2 transition-colors cursor-pointer"
+                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
                             >
-                              <div className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
-                                <Check size={12} />
+                              <div className="w-5 h-5 rounded-md bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+                                <Edit3 size={12} />
                               </div>
-                              Sortie Directe (Domicile)
+                              Modifier le type de consultation
                             </button>
                             <button 
+                              type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
                                 handleHospitalize();
                               }}
                               className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
-                                isCurrentlyHospitalized ? 'text-rose-600 bg-rose-50/70 hover:bg-rose-100' : 'text-slate-700 hover:bg-blue-50 hover:text-blue-700'
+                                isCurrentlyHospitalized ? 'text-rose-600 bg-rose-50/70 hover:bg-rose-100' : 'text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700'
                               }`}
                             >
                               <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${isCurrentlyHospitalized ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-600'}`}>
@@ -3039,11 +2952,12 @@ const Consultation: React.FC<ConsultationProps> = ({
                                 : 'Hospitaliser (Transfert)'}
                             </button>
                             <button
+                              type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
                                 handleReorientPatient(activePatient, 'Urgences');
                               }}
-                              className="w-full px-3 py-2 text-left text-xs font-bold text-rose-700 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                              className="w-full px-3 py-2 text-left text-xs font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center gap-2 transition-colors cursor-pointer"
                             >
                               <div className="w-5 h-5 rounded-md bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
                                 <AlertTriangle size={12} />
@@ -3051,12 +2965,13 @@ const Consultation: React.FC<ConsultationProps> = ({
                               Transférer aux Urgences
                             </button>
                             <button 
+                              type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
                                 setPlanningPatient(activePatient);
                                 setActiveMenu('APPOINTMENTS');
                               }}
-                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-amber-50 hover:text-amber-700 flex items-center gap-2 transition-colors cursor-pointer"
+                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-amber-700 flex items-center gap-2 transition-colors cursor-pointer"
                             >
                               <div className="w-5 h-5 rounded-md bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
                                 <Calendar size={12} />
@@ -3064,22 +2979,49 @@ const Consultation: React.FC<ConsultationProps> = ({
                               Programmer Rendez-vous
                             </button>
                             <button 
+                              type="button"
                               onClick={() => {
                                 setShowActionsDropdown(false);
                                 setShowReorientModal(true);
                               }}
-                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2 transition-colors cursor-pointer"
+                              className="w-full px-3 py-2 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
                             >
                               <div className="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
                                 <ChevronRight size={12} />
                               </div>
                               Réorienter vers Service
                             </button>
+                            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                            <button 
+                              type="button"
+                              onClick={() => {
+                                setShowActionsDropdown(false);
+                                handleDischargeDirectly(activePatient);
+                              }}
+                              className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 flex items-center gap-2 transition-colors cursor-pointer"
+                            >
+                              <div className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                                <Check size={12} />
+                              </div>
+                              Sortie Directe (Domicile)
+                            </button>
                           </div>
                         )}
                       </div>
+
+                      <button 
+                        onClick={handleEndSession}
+                        disabled={isEndingSession}
+                        className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors border border-rose-200/80 dark:border-rose-500/30 cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {isEndingSession ? (
+                          <><Loader2 size={13} className="animate-spin" /> Traitement...</>
+                        ) : (
+                          <><LogOut size={13} /> Terminer</>
+                        )}
+                      </button>
                     </div>
-                  )}
+                  </div>
 
                   {/* Tab Content */}
                   <div className="flex-1">
@@ -3128,7 +3070,7 @@ const Consultation: React.FC<ConsultationProps> = ({
                     )}
 
                     {consultationTab === 'HISTORY' && (
-                      <div className="bg-white rounded-[40px] border border-slate-200 p-10 shadow-sm animate-in fade-in">
+                      <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-xs animate-in fade-in">
                         <HistoryTab patientId={activePatient.id} />
                       </div>
                     )}
@@ -3137,17 +3079,17 @@ const Consultation: React.FC<ConsultationProps> = ({
 
               </div>
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-center py-20 bg-white rounded-[50px] border-4 border-dashed border-slate-100">
-                <div className="w-24 h-24 bg-blue-50 rounded-[32px] flex items-center justify-center text-blue-600 mb-8 animate-bounce">
-                  <ClipboardList size={48} />
+              <div className="h-full flex flex-col items-center justify-center text-center py-20 bg-white dark:bg-slate-900/90 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800">
+                <div className="w-20 h-20 bg-blue-50 dark:bg-blue-500/10 rounded-2xl flex items-center justify-center text-blue-600 dark:text-blue-400 mb-6">
+                  <ClipboardList size={40} />
                 </div>
-                <h2 className="text-3xl font-black text-slate-900 mb-4">Aucun patient actif</h2>
-                <p className="text-slate-500 max-w-md font-medium italic">
+                <h2 className="text-2xl font-black text-slate-900 dark:text-white mb-2">Aucun patient actif</h2>
+                <p className="text-slate-500 dark:text-slate-400 max-w-md text-sm font-medium">
                   Veuillez sélectionner un patient dans la salle d'attente pour commencer une nouvelle consultation.
                 </p>
                 <button 
                   onClick={() => setActiveMenu('WAITING_ROOM')}
-                  className="mt-10 bg-slate-900 text-white px-8 py-4 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-blue-600 transition-all shadow-xl shadow-slate-900/10 cursor-pointer"
+                  className="mt-6 bg-blue-600 text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"
                 >
                   Aller à la salle d'attente
                 </button>
@@ -3155,7 +3097,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             )
           )}
 
-          {activeMenu === 'HISTORY' && (
+          {(activeMenu === 'HISTORY' || activeMenu === 'PATIENT_DIRECTORY') && (
             <HistoryTab
               onOpenPatientFile={(p: any) => {
                 const targetPatientId = p.id || p.patientId || p.docId;
