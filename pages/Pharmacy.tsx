@@ -419,6 +419,9 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       deliveredAt: new Date().toISOString(),
       deliveredBy: user?.name || 'Pharmacien',
       deliveredById: user?.id || '',
+      user_id: user?.id || '',
+      pharmacist_id: user?.id || '',
+      pharmacist_name: user?.name || 'Pharmacien',
       pharmacySessionId: activeSession.id,
       prescriberName: financialOptions?.prescriberName || presc?.doctorName || presc?.doctor || undefined,
       prescriberLicense: financialOptions?.prescriberLicense || undefined,
@@ -444,6 +447,11 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         paymentMethod: effectiveMethod,
         sourceModule: 'Pharmacie',
         sessionId: activeSession.id,
+        user_id: user?.id || 'PHARM-01',
+        pharmacist_id: user?.id || 'PHARM-01',
+        pharmacist_name: user?.name || 'Pharmacien',
+        cashier_id: user?.id || 'PHARM-01',
+        cashier_name: user?.name || 'Pharmacien',
         cashierId: user?.id || 'PHARM-01',
         cashierName: user?.name || 'Pharmacien',
         status: 'VALIDATED',
@@ -1419,6 +1427,12 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                 <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Client / Patient</p>
                 <p className="text-sm font-black text-slate-900">{selectedReceipt.patientName || 'VENTE COMPTANT DIRECT'}</p>
                 {selectedReceipt.patientId && <p className="text-[10px] font-bold text-slate-500">DME: {selectedReceipt.patientId}</p>}
+                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px] font-bold text-slate-600 flex items-center justify-between">
+                  <span>Pharmacien(e) :</span>
+                  <span className="font-black text-slate-900">
+                    {(selectedReceipt as any).pharmacist_name || (selectedReceipt as any).deliveredBy || (selectedReceipt as any).createdBy || user?.name || 'Pharmacien'}
+                  </span>
+                </div>
                 {((selectedReceipt as any).prescriberName || (selectedReceipt as any).prescriberLicense) && (
                   <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px] font-bold text-rose-700">
                     {(selectedReceipt as any).prescriberName && (

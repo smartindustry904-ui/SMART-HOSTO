@@ -809,6 +809,18 @@ const Cashier: React.FC<CashierProps> = ({
       return;
     }
 
+    // Strict Financial Integrity Guard: prohibit ghost / unlinked payments without verified billing lines
+    const aggCheck: PaymentRequest[] | undefined = (selectedRequest as any).aggregatedRequests;
+    const verifiedRequestsToSettle = (aggCheck && aggCheck.length > 0) ? aggCheck : [selectedRequest];
+    const hasValidPatient = Boolean(selectedRequest.patientId && String(selectedRequest.patientId).trim() !== '');
+    const hasVerifiedBillingLines = verifiedRequestsToSettle.every(
+      r => Boolean(r.id) && (Number(r.totalAmount) > 0 || (Array.isArray(r.items) && r.items.length > 0))
+    );
+    if (!hasValidPatient || !hasVerifiedBillingLines) {
+      showNotification("Audit Caisse : encaissement refusé — aucune ligne de facturation clinique vérifiée liée à ce dossier patient.", "error");
+      return;
+    }
+
     setIsProcessing(true);
 
     try {
@@ -824,6 +836,7 @@ const Cashier: React.FC<CashierProps> = ({
       const newTransaction: any = {
         id: transactionId,
         paymentRequestId: selectedRequest.id,
+        visite_id: selectedRequest.visite_id || verifiedRequestsToSettle.find(r => r.visite_id)?.visite_id || '',
         patientId: selectedRequest.patientId,
         patientName: formatPatientFullName(selectedPatientObj, selectedRequest.patientName),
         date: new Date().toISOString(),
@@ -837,6 +850,9 @@ const Cashier: React.FC<CashierProps> = ({
         monnaieRendue: monnaieRendueValue,
         detteCreee: resteAPayer,
         paymentMethod: paymentMethod,
+        user_id: user.id,
+        cashier_id: user.id,
+        cashier_name: user.name,
         cashierId: user.id,
         cashierName: user.name,
         sessionId: activeSession.id,
@@ -865,6 +881,9 @@ const Cashier: React.FC<CashierProps> = ({
             amountPaid: subNewPaid,
             remainingAmount: subNewRem,
             status: subStatus,
+            user_id: user.id,
+            cashier_id: user.id,
+            cashier_name: user.name,
             updatedAt: new Date().toISOString()
           }));
         }
@@ -873,6 +892,9 @@ const Cashier: React.FC<CashierProps> = ({
         batch.update(prRef, sanitizeData({
           amountPaid: newPaid,
           status: newStatus,
+          user_id: user.id,
+          cashier_id: user.id,
+          cashier_name: user.name,
           updatedAt: new Date().toISOString()
         }));
       }
@@ -1225,8 +1247,10 @@ const Cashier: React.FC<CashierProps> = ({
       patientId: tx.patientId || tx.patientNumber || tx.patientDossierNumber,
       dmeId: tx.patientDossierNumber || tx.patientId,
       patientPhone: tx.patientPhone,
-      operatorName: tx.cashierName || tx.caissierName || user?.name || 'Caissier Principal',
-      operatorRole: 'Caisse Centrale',
+      operatorName: tx.pharmacist_name || tx.cashier_name || tx.cashierName || tx.caissierName || user?.name || 'Caissier Principal',
+      operatorId: tx.pharmacist_id || tx.cashier_id || tx.cashierId || tx.user_id || user?.id,
+      operatorRole: /pharmac/i.test(tx.sourceModule || '') ? 'Pharmacie Officine' : 'Caisse Centrale',
+      staffRoleLabel: /pharmac/i.test(tx.sourceModule || '') ? 'Pharmacien(e)' : 'Caissier(e)',
       paymentMethod: tx.paymentMethod || 'ESPÈCES',
       items,
       subtotal: tx.totalGeneral || total,

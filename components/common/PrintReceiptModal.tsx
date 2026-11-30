@@ -57,10 +57,15 @@ const buildReceiptPdfDoc = (
   doc.setFont('helvetica', 'normal');
   doc.text(`${receipt.patientName} ${receipt.patientId ? `(ID: ${receipt.patientId})` : ''}`, 42, 55);
 
+  const pdfStaffLabel = receipt.staffRoleLabel || (
+    receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '')
+      ? 'Pharmacien(e)'
+      : 'Caissier(e)'
+  );
   doc.setFont('helvetica', 'bold');
-  doc.text('Caissier / Opérateur :', 20, 62);
+  doc.text(`${pdfStaffLabel} :`, 20, 62);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${receipt.operatorName || 'La Caisse'} ${receipt.operatorRole ? `(${receipt.operatorRole})` : ''}`, 58, 62);
+  doc.text(`${receipt.operatorName || 'Non renseigné'}${receipt.operatorRole ? ` (${receipt.operatorRole})` : ''}`, 52, 62);
 
   if (receipt.paymentMethod) {
     doc.setFont('helvetica', 'bold');
@@ -146,7 +151,9 @@ export interface PrintableReceiptData {
   patientPhone?: string;
   patientAddress?: string;
   operatorName?: string;
+  operatorId?: string;
   operatorRole?: string;
+  staffRoleLabel?: 'Caissier(e)' | 'Pharmacien(e)' | string;
   paymentMethod?: string;
   department?: string;
   doctorName?: string;
@@ -471,8 +478,10 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                 )}
                 {receipt.operatorName && (
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Opérateur :</span>
-                    <span className="font-bold">{receipt.operatorName}</span>
+                    <span className="text-slate-500">
+                      {receipt.staffRoleLabel || (receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '') ? 'Pharmacien(e)' : 'Caissier(e)')} :
+                    </span>
+                    <span className="font-black text-slate-900">{receipt.operatorName}</span>
                   </div>
                 )}
               </div>
@@ -643,8 +652,10 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                       <span className="font-bold text-slate-900 uppercase">{receipt.paymentMethod || 'ESPÈCES'}</span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[10px] font-bold">Opérateur / Caisse :</span>
-                      <span className="font-medium text-slate-900">{receipt.operatorName || 'Caissier Principal'}</span>
+                      <span className="text-slate-400 block text-[10px] font-bold">
+                        {receipt.staffRoleLabel || (receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '') ? 'Pharmacien(e)' : 'Caissier(e)')} :
+                      </span>
+                      <span className="font-black text-slate-900">{receipt.operatorName || 'Non renseigné'}</span>
                     </div>
                     <div>
                       <span className="text-slate-400 block text-[10px] font-bold">Statut de quittance :</span>

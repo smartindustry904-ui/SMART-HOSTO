@@ -104,67 +104,181 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
 
   const selectedPatientObj = useMemo(() => {
     if (!selectedPatientId) return null;
-    return patientsList.find(p => p.id === selectedPatientId || (p as any).patientId === selectedPatientId || (p as any).ipd === selectedPatientId) || null;
+    return patientsList.find(p =>
+      p.id === selectedPatientId ||
+      (p as any).patientId === selectedPatientId ||
+      (p as any).dmeId === selectedPatientId ||
+      (p as any).ipd === selectedPatientId
+    ) || null;
   }, [patientsList, selectedPatientId]);
+
+  // All ID aliases belonging to the selected canonical patient (prevents split-ID missing invoices)
+  const selectedPatientAliases = useMemo(() => {
+    const set = new Set<string>();
+    if (selectedPatientId) set.add(String(selectedPatientId));
+    if (selectedPatientObj) {
+      [selectedPatientObj.id, (selectedPatientObj as any).patientId, (selectedPatientObj as any).dmeId, (selectedPatientObj as any).ipd]
+        .filter(Boolean)
+        .forEach(id => set.add(String(id)));
+    }
+    return set;
+  }, [selectedPatientId, selectedPatientObj]);
 
   const isCreditBlocked = selectedPatientObj ? (selectedPatientObj.creditBlocked === true || selectedPatientObj.allowCredit === false) : false;
 
-  const patientAvoirs = useMemo(() => avoirs.filter(a => a.patientId === selectedPatientId && a.status === 'AVAILABLE'), [avoirs, selectedPatientId]);
-  const patientDettes = useMemo(() => dettes.filter(d => d.patientId === selectedPatientId && (d.status === 'PENDING' || d.status === 'PARTIAL')), [dettes, selectedPatientId]);
+  const patientAvoirs = useMemo(
+    () => avoirs.filter(a => selectedPatientAliases.has(String(a.patientId)) && a.status === 'AVAILABLE'),
+    [avoirs, selectedPatientAliases]
+  );
+  const patientDettes = useMemo(
+    () => dettes.filter(d => selectedPatientAliases.has(String(d.patientId)) && (d.status === 'PENDING' || d.status === 'PARTIAL')),
+    [dettes, selectedPatientAliases]
+  );
   
   const totalAvoirDispo = patientAvoirs.reduce((sum, a) => sum + a.montant, 0);
   const totalDetteEnCours = patientDettes.reduce((sum, d) => sum + d.montantRestant, 0);
 
-  // Calculs - incorporate real patients with formatted names and credit status
+  // STRICT DEDUPLICATION + INNER JOIN: Group strictly by canonical patient_id and ONLY include patients
+  // who possess at least one active billable line item (EN_ATTENTE_CAISSE / PENDING / PARTIAL), pending debt, or recent billing history.
   const uniquePatients = useMemo(() => {
-    const patientsMap = new Map();
-    // 1. Primary directory from patients collection
+    // 1. Build alias -> Patient lookup from patients collection
+    const aliasToPatient = new Map<string, Patient>();
     patientsList.forEach(p => {
-      const formatted = formatPatientFullName(p);
-      const isBlocked = p.creditBlocked === true || p.allowCredit === false;
-      if (p.id) {
-        patientsMap.set(p.id, { id: p.id, name: formatted, isBlocked, phone: p.phone, ipd: (p as any).ipd });
-      }
-      if ((p as any).patientId && (p as any).patientId !== p.id) {
-        patientsMap.set((p as any).patientId, { id: (p as any).patientId, name: formatted, isBlocked, phone: p.phone, ipd: (p as any).ipd });
-      }
+      [p.id, (p as any).patientId, (p as any).dmeId, (p as any).ipd]
+        .filter(Boolean)
+        .forEach(id => aliasToPatient.set(String(id), p));
     });
 
-    // 2. Incorporate payment requests
+    const resolveCanonical = (rawId?: string, fallbackName?: string) => {
+      const idStr = String(rawId || '').trim();
+      const pt = idStr ? aliasToPatient.get(idStr) : undefined;
+      if (pt) {
+        const primaryId = String((pt as any).patientId || pt.id);
+        const key = primaryId.replace(/^(PAT|DME)-/i, 'CANON-');
+        const aliases = Array.from(new Set([pt.id, (pt as any).patientId, (pt as any).dmeId, (pt as any).ipd, idStr].filter(Boolean).map(String)));
+        return {
+          key,
+          primaryId,
+          name: formatPatientFullName(pt, fallbackName),
+          isBlocked: pt.creditBlocked === true || pt.allowCredit === false,
+          phone: pt.phone,
+          ipd: (pt as any).ipd,
+          aliases,
+        };
+      }
+      const key = /^(PAT|DME)-/i.test(idStr) ? idStr.replace(/^(PAT|DME)-/i, 'CANON-') : idStr;
+      return {
+        key,
+        primaryId: idStr,
+        name: fallbackName || idStr,
+        isBlocked: false,
+        phone: undefined,
+        ipd: undefined,
+        aliases: idStr ? [idStr] : [],
+      };
+    };
+
+    const grouped = new Map<string, {
+      canonicalKey: string;
+      id: string;
+      allIds: string[];
+      name: string;
+      isBlocked: boolean;
+      phone?: string;
+      ipd?: string;
+      pendingCount: number;
+      pendingTotal: number;
+      hasRecentHistory: boolean;
+    }>();
+
+    const ensureEntry = (rawId?: string, fallbackName?: string) => {
+      if (!rawId) return null;
+      const info = resolveCanonical(rawId, fallbackName);
+      if (!info.key) return null;
+      let entry = grouped.get(info.key);
+      if (!entry) {
+        entry = {
+          canonicalKey: info.key,
+          id: info.primaryId,
+          allIds: info.aliases,
+          name: info.name,
+          isBlocked: info.isBlocked,
+          phone: info.phone,
+          ipd: info.ipd,
+          pendingCount: 0,
+          pendingTotal: 0,
+          hasRecentHistory: false,
+        };
+        grouped.set(info.key, entry);
+      } else {
+        entry.allIds = Array.from(new Set([...entry.allIds, ...info.aliases]));
+      }
+      return entry;
+    };
+
+    // INNER JOIN source 1: Active billable payment_requests (EN_ATTENTE_CAISSE / PENDING / PARTIAL)
     paymentRequests.forEach(pr => {
-      if (pr.patientId) {
-        if (!patientsMap.has(pr.patientId)) {
-          patientsMap.set(pr.patientId, { id: pr.patientId, name: pr.patientName || pr.patientId, isBlocked: false });
-        }
+      if (!pr.patientId || isPharmacyOrMedication(pr)) return;
+      const statusUpper = (pr.status || '').toUpperCase();
+      const paymentStatusUpper = ((pr as any).payment_status || '').toUpperCase();
+      const isPaidOrClosed =
+        statusUpper === 'PAID' || statusUpper === 'SOLDE' || statusUpper === 'PAYE' ||
+        statusUpper === 'COMPLETED' || statusUpper === 'CANCELLED' || statusUpper === 'DELIVERED' ||
+        statusUpper === 'PAID_PENDING_PICKUP' ||
+        paymentStatusUpper === 'PAID' || paymentStatusUpper === 'SOLDE' || paymentStatusUpper === 'PAYE' ||
+        (pr as any).isPaid === true || (pr as any).paid === true ||
+        (pr.amountPaid && pr.amountPaid >= pr.totalAmount) ||
+        ((pr as any).resteAPayer !== undefined && Number((pr as any).resteAPayer) <= 0);
+
+      const hasBillableLines = Array.isArray(pr.items) ? pr.items.length > 0 : Number(pr.totalAmount || 0) > 0;
+      if (!hasBillableLines) return;
+
+      const entry = ensureEntry(pr.patientId, pr.patientName);
+      if (!entry) return;
+      if (!isPaidOrClosed) {
+        const rem = Math.max(0, Number((pr as any).remainingAmount ?? ((pr.totalAmount || 0) - (pr.amountPaid || 0))));
+        entry.pendingCount += 1;
+        entry.pendingTotal += rem;
+      } else {
+        entry.hasRecentHistory = true;
       }
     });
 
-    // 3. Transactions
-    transactions.forEach(tx => {
-      if (tx.patientId && !patientsMap.has(tx.patientId)) {
-        patientsMap.set(tx.patientId, { id: tx.patientId, name: tx.patientName || tx.patientId, isBlocked: false });
-      }
-    });
-
-    // 4. Avoirs & Dettes
-    avoirs.forEach(av => {
-      if (av.patientId && !patientsMap.has(av.patientId)) {
-        patientsMap.set(av.patientId, { id: av.patientId, name: av.patientId, isBlocked: false });
-      }
-    });
+    // INNER JOIN source 2: Active pending debts
     dettes.forEach(dt => {
-      if (dt.patientId && !patientsMap.has(dt.patientId)) {
-        patientsMap.set(dt.patientId, { id: dt.patientId, name: dt.patientName || dt.patientId, isBlocked: false });
+      if (!dt.patientId || (dt.status !== 'PENDING' && dt.status !== 'PARTIAL')) return;
+      const entry = ensureEntry(dt.patientId, dt.patientName);
+      if (entry) {
+        entry.pendingCount += 1;
+        entry.pendingTotal += Number(dt.montantRestant || 0);
       }
     });
 
-    return Array.from(patientsMap.values());
-  }, [patientsList, paymentRequests, transactions, avoirs, dettes]);
+    // INNER JOIN source 3: Recent billing transactions (last 30 days)
+    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    transactions.forEach(tx => {
+      if (!tx.patientId) return;
+      const ts = tx.date ? new Date(tx.date).getTime() : 0;
+      if (ts >= thirtyDaysAgo) {
+        const entry = ensureEntry(tx.patientId, tx.patientName);
+        if (entry) entry.hasRecentHistory = true;
+      }
+    });
+
+    // Strictly return ONLY patients with at least 1 active billable item or recent billing history (zero empty ghost rows!)
+    return Array.from(grouped.values())
+      .filter(p => p.pendingCount > 0 || p.hasRecentHistory)
+      .sort((a, b) => b.pendingTotal - a.pendingTotal || a.name.localeCompare(b.name));
+  }, [patientsList, paymentRequests, transactions, dettes]);
 
   const filteredPatients = useMemo(() => {
     if (!patientSearchQuery) return [];
     const lowerQ = patientSearchQuery.toLowerCase();
-    return uniquePatients.filter(p => p.name.toLowerCase().includes(lowerQ) || p.id.toLowerCase().includes(lowerQ));
+    return uniquePatients.filter(p =>
+      p.name.toLowerCase().includes(lowerQ) ||
+      p.id.toLowerCase().includes(lowerQ) ||
+      p.allIds.some(alias => alias.toLowerCase().includes(lowerQ))
+    );
   }, [patientSearchQuery, uniquePatients]);
 
   // Calculs précis - strict zero-sum for already paid items
@@ -212,16 +326,16 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
     return true;
   }, [activeSession, lignes, remis, netAPayer, parametres, totalDetteEnCours, resteAPayer, user.role, includeExistingDebt, surplus, surplusAction, isCreditBlocked]);
 
-  // Chargement des demandes pour le patient sélectionné avec Déduplication Profonde et Strict Filtering des Items Déjà Payés
+  // Chargement des demandes pour le patient sélectionné (tous alias ID fusionnés) avec Strict Filtering des Items Déjà Payés
   useEffect(() => {
     if (!selectedPatientId) {
-      setLignes(prev => prev.filter(l => l.source === 'Achat Direct'));
+      setLignes([]);
       return;
     }
     
-    // STRICT FILTER: Strictly exclude any request that is PAID / SOLDE / COMPLETED / CANCELLED / DELIVERED
+    // STRICT FILTER: Match all canonical ID aliases and exclude any request that is PAID / SOLDE / COMPLETED / CANCELLED / DELIVERED
     const patientRequests = paymentRequests.filter(pr => {
-      if (pr.patientId !== selectedPatientId) return false;
+      if (!selectedPatientAliases.has(String(pr.patientId || ''))) return false;
       if (isPharmacyOrMedication(pr)) return false;
       const statusUpper = (pr.status || '').toUpperCase();
       const paymentStatusUpper = ((pr as any).payment_status || '').toUpperCase();
@@ -296,40 +410,8 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
       });
     });
     
-    setLignes(prev => {
-      // Preserve manually added direct items
-      const directItems = prev.filter(l => l.source === 'Achat Direct');
-      const pendingItems = Array.from(pendingMap.values());
-      // ONLY pending and direct unpaid items enter active Lignes de facturation
-      return [...directItems, ...pendingItems];
-    });
-  }, [selectedPatientId, paymentRequests]);
-
-  const handleAddDirectItem = () => {
-    if (!newItemLibelle || !newItemPrix || !newItemQte) return;
-    
-    const prix = parseFloat(newItemPrix);
-    const qte = parseInt(newItemQte);
-    
-    const nowIso = new Date().toISOString();
-    const newLigne: LigneFacturation = {
-      id: `DIRECT-${Date.now()}`,
-      libelle: newItemLibelle,
-      source: 'Achat Direct',
-      quantite: qte,
-      prixUnitaire: prix,
-      montantTotal: prix * qte,
-      isPaid: false,
-      originalPrice: prix * qte,
-      date: nowIso,
-      createdAt: nowIso
-    };
-    
-    setLignes([...lignes, newLigne]);
-    setNewItemLibelle('');
-    setNewItemPrix('');
-    setNewItemQte('1');
-  };
+    setLignes(Array.from(pendingMap.values()));
+  }, [selectedPatientId, selectedPatientAliases, paymentRequests]);
 
   const handleRemoveLigne = (id: string) => {
     // Only allow removing unpaid lines
@@ -343,15 +425,26 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
       alert("⚠️ Caisse Fermée ! Veuillez ouvrir une session de caisse avant de valider un encaissement.");
       return;
     }
+
+    // Strict Financial Integrity Guard: every settled line must come from a verified clinical payment_request (or verified debt)
+    const unpaidLignesCheck = lignes.filter(l => !l.isPaid);
+    const verifiedPrIds = [...new Set(unpaidLignesCheck.flatMap(l => l.paymentRequestIds || [l.paymentRequestId]).filter(Boolean))] as string[];
+    const hasVerifiedDebtSettlement = includeExistingDebt && patientDettes.length > 0;
+    if (verifiedPrIds.length === 0 && !hasVerifiedDebtSettlement) {
+      alert("🔒 Audit Caisse : encaissement refusé — aucune ligne de facturation clinique vérifiée liée à une visite active.");
+      return;
+    }
     setIsProcessing(true);
     try {
 
     const transactionId = parametres.technique.formatTransaction.replace('YYYYMMDD', new Date().toISOString().split('T')[0].replace(/-/g, '')).replace('XXXX', Math.floor(Math.random() * 10000).toString().padStart(4, '0'));
 
     const resolvedPatientName = formatPatientFullName(selectedPatientObj, patientSearchQuery || selectedPatientId);
+    const linkedVisiteId = paymentRequests.find(p => verifiedPrIds.includes(p.id) && p.visite_id)?.visite_id || '';
 
     const nouvelleTransaction: any = {
       id: transactionId,
+      visite_id: linkedVisiteId,
       patientId: selectedPatientId,
       patientName: resolvedPatientName,
       date: new Date().toISOString(),
@@ -367,6 +460,9 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
       monnaieRendue: monnaieRendue,
       detteCreee: resteAPayer,
       modePaiement,
+      user_id: user?.id || 'agent',
+      cashier_id: user?.id || 'agent',
+      cashier_name: user?.name || 'Caissier Principal',
       caissierId: user?.id || 'agent',
       caissierName: user?.name || 'Caissier Principal',
       cashierId: user?.id || 'agent',
@@ -453,6 +549,9 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
         batch.update(prRef, {
           status: 'PAID',
           amountPaid: prData.totalAmount,
+          user_id: user?.id || 'agent',
+          cashier_id: user?.id || 'agent',
+          cashier_name: user?.name || 'Caissier Principal',
           updatedAt: new Date().toISOString()
         });
       }
@@ -545,8 +644,10 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
       patientName: tx.patientName,
       patientId: tx.patientId,
       dmeId: tx.patientId,
-      operatorName: tx.caissierName || (tx as any).cashierName || user?.name || 'Caissier Principal',
+      operatorName: (tx as any).cashier_name || tx.caissierName || (tx as any).cashierName || user?.name || 'Caissier Principal',
+      operatorId: (tx as any).cashier_id || tx.caissierId || (tx as any).user_id || user?.id,
       operatorRole: 'Caisse Centrale',
+      staffRoleLabel: 'Caissier(e)',
       paymentMethod: tx.modePaiement || 'ESPÈCES',
       items,
       subtotal: tx.sousTotal,
@@ -607,16 +708,29 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
                     <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-200 max-h-60 overflow-y-auto z-50">
                       {filteredPatients.map(p => (
                         <div 
-                          key={p.id}
-                          className="px-4 py-3 hover:bg-slate-50 cursor-pointer border-b border-slate-100 last:border-0 flex justify-between items-center"
+                          key={p.canonicalKey}
+                          className="px-4 py-3 hover:bg-slate-50 cursor-pointer border-b border-slate-100 last:border-0 flex justify-between items-center gap-3"
                           onClick={() => {
                             setSelectedPatientId(p.id);
                             setPatientSearchQuery(p.name);
                             setShowPatientResults(false);
                           }}
                         >
-                          <span className="font-bold text-slate-900">{p.name}</span>
-                          <span className="text-xs font-mono text-slate-400">{p.id}</span>
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-900 block truncate">{p.name}</span>
+                            <span className="text-[11px] font-mono text-slate-400">{p.id}</span>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            {p.pendingCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black">
+                                {p.pendingCount} facture{p.pendingCount > 1 ? 's' : ''} • {p.pendingTotal.toLocaleString()} F
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold">
+                                Soldé (récent)
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -755,37 +869,12 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
               )}
             </div>
 
-            {/* Ajout direct */}
-            <div className="p-4 border-t border-slate-100 bg-slate-50">
-              <div className="flex gap-2">
-                <input 
-                  type="text" 
-                  placeholder="Libellé (Achat direct)" 
-                  value={newItemLibelle}
-                  onChange={e => setNewItemLibelle(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-sm"
-                />
-                <input 
-                  type="number" 
-                  placeholder="Prix U." 
-                  value={newItemPrix}
-                  onChange={e => setNewItemPrix(e.target.value)}
-                  className="w-24 px-3 py-2 rounded-lg border border-slate-200 text-sm"
-                />
-                <input 
-                  type="number" 
-                  placeholder="Qte" 
-                  value={newItemQte}
-                  onChange={e => setNewItemQte(e.target.value)}
-                  className="w-16 px-3 py-2 rounded-lg border border-slate-200 text-sm"
-                />
-                <button 
-                  onClick={handleAddDirectItem}
-                  className="px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors flex items-center gap-2 text-sm font-bold"
-                >
-                  <Plus size={16} /> Ajouter
-                </button>
-              </div>
+            {/* Strict Financial Integrity Lock Notice (Prohibits manual/unlinked cash injections) */}
+            <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/90 flex items-center gap-2 text-xs font-semibold text-slate-500">
+              <Lock size={14} className="text-emerald-600 shrink-0" />
+              <span>
+                Intégrité financière active : toute ligne encaissée est strictement liée à une prescription clinique validée (Accueil, Consultation, Labo, Soins ou Hospitalisation).
+              </span>
             </div>
           </div>
         </div>

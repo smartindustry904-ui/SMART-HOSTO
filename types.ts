@@ -428,16 +428,27 @@ export interface PaymentRequest {
   prescriberName?: string;
   prescriberLicense?: string;
   requiresPrescription?: boolean;
+  user_id?: string;
+  cashier_id?: string;
+  cashier_name?: string;
+  pharmacist_id?: string;
+  pharmacist_name?: string;
 }
 
 export interface CashierTransaction {
   id: string;
   paymentRequestId: string;
+  visite_id?: string;
   amount: number;
   paymentMethod: 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK';
   date: string;
+  user_id?: string;
+  cashier_id?: string;
+  cashier_name?: string;
   cashierId: string;
   cashierName: string;
+  pharmacist_id?: string;
+  pharmacist_name?: string;
   sessionId?: string;
   notes?: string;
 }
@@ -530,6 +541,11 @@ export interface TransactionFacturation {
   modePaiement: 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK' | 'OTHER';
   caissierId: string;
   caissierName: string;
+  user_id?: string;
+  cashier_id?: string;
+  cashier_name?: string;
+  pharmacist_id?: string;
+  pharmacist_name?: string;
   status: 'VALIDATED' | 'CANCELLED';
 }
 
