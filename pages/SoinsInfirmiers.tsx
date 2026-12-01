@@ -57,7 +57,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
   const [occupiedBeds, setOccupiedBeds] = useState<any[]>([]);
   const [collapsedBedGroups, setCollapsedBedGroups] = useState<Record<string, boolean>>({});
   const [hospSearchQuery, setHospSearchQuery] = useState('');
-  const [hospSlaFilter, setHospSlaFilter] = useState<'ALL' | 'OVERDUE' | 'IMMINENT'>('ALL');
+  const [unifiedOriginFilter, setUnifiedOriginFilter] = useState<'ALL' | 'HOSPITALISATION' | 'URGENCES' | 'CONSULTATION_ACCUEIL'>('ALL');
+  const [hospSlaFilter, setHospSlaFilter] = useState<'ALL' | 'OVERDUE' | 'IMMINENT' | 'UPCOMING' | 'DONE'>('ALL');
   const [hospTimeFilter, setHospTimeFilter] = useState('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -242,13 +243,56 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       .sort((a, b) => getActScheduledMs(a) - getActScheduledMs(b));
   }, [nursingActs, occupiedBeds]);
 
-  // Group Hospitalisation acts by Patient / Bed for "Patients par Lit" Accordion Cards
+  // Unified Patient-Grouped Care Aggregator across ALL Modules (Hospitalisation, Urgences, Consultation, Accueil)
+  const resolveActOrigin = (act: any, matchedBed: any): {
+    code: 'HOSPITALISATION' | 'URGENCES' | 'CONSULTATION' | 'ACCUEIL';
+    badge: string;
+    shortTag: string;
+    badgeStyle: string;
+  } => {
+    const src = String(act.source || act.origin || act.sourceModule || '').toUpperCase();
+    if (matchedBed || src.includes('HOSP') || act.hospitalisation_id || act.inpatientRecordId || act.bedId) {
+      const roomLabel = matchedBed?.roomName || act.roomName || 'Chambre';
+      const bedLabel = matchedBed?.name || act.bedName || 'Lit';
+      return {
+        code: 'HOSPITALISATION',
+        badge: `🛏️ Hospitalisation — ${roomLabel} / ${bedLabel}`,
+        shortTag: '🛏️ Hosp',
+        badgeStyle: 'bg-purple-100 text-purple-800 border-purple-200',
+      };
+    }
+    if (src.includes('URG')) {
+      return {
+        code: 'URGENCES',
+        badge: '🚨 Urgences',
+        shortTag: '🚨 Urg',
+        badgeStyle: 'bg-rose-100 text-rose-800 border-rose-200',
+      };
+    }
+    if (src.includes('ACCUEIL') || src.includes('RECEPT')) {
+      return {
+        code: 'ACCUEIL',
+        badge: '🏥 Accueil',
+        shortTag: '🏥 Accueil',
+        badgeStyle: 'bg-teal-100 text-teal-800 border-teal-200',
+      };
+    }
+    return {
+      code: 'CONSULTATION',
+      badge: '🩺 Consultation',
+      shortTag: '🩺 Consult',
+      badgeStyle: 'bg-blue-100 text-blue-800 border-blue-200',
+    };
+  };
+
   const groupedHospitalisationPatients = useMemo(() => {
     const groups = new Map<
       string,
       {
         groupKey: string;
         locationLabel: string;
+        originBadgeStyle: string;
+        origins: Set<'HOSPITALISATION' | 'URGENCES' | 'CONSULTATION' | 'ACCUEIL'>;
         patientName: string;
         patientId: string;
         patientDme: string;
@@ -256,28 +300,30 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         completedTodayTasks: any[];
         overdueCount: number;
         imminentCount: number;
+        upcomingCount: number;
       }
     >();
 
     const todayStr = new Date().toISOString().split('T')[0];
 
-    hospitalisationActs.forEach((act) => {
+    nursingActs.forEach((act) => {
       const matchedBed = occupiedBeds.find(
         (b: any) =>
           (act.bedId && b.id === act.bedId) ||
           (act.patientId && b.patientId === act.patientId)
       );
-      const roomLabel = matchedBed?.roomName || act.roomName || 'Chambre';
-      const bedLabel = matchedBed?.name || act.bedName || 'Lit';
-      const locationLabel = act.locationBadge || `${roomLabel} - ${bedLabel}`;
-      const patientName = matchedBed?.patientName || act.patientName || 'Patient Hospitalisé';
+      const originInfo = resolveActOrigin(act, matchedBed);
+      const patientName = matchedBed?.patientName || act.patientName || 'Patient';
       const patientDme = matchedBed?.patientDossier || act.patientDme || act.dmeId || act.patientId || '';
-      const groupKey = matchedBed?.id || act.bedId || act.patientId || locationLabel;
+      const rawPid = String(matchedBed?.patientId || act.patientId || act.patientDme || act.visite_id || act.patientName || act.id);
+      const groupKey = rawPid.replace(/^(PAT|DME)-/i, 'CANON-');
 
       if (!groups.has(groupKey)) {
         groups.set(groupKey, {
           groupKey,
-          locationLabel,
+          locationLabel: originInfo.badge,
+          originBadgeStyle: originInfo.badgeStyle,
+          origins: new Set([originInfo.code]),
           patientName,
           patientId: matchedBed?.patientId || act.patientId || '',
           patientDme,
@@ -285,36 +331,46 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
           completedTodayTasks: [],
           overdueCount: 0,
           imminentCount: 0,
+          upcomingCount: 0,
         });
       }
 
       const grp = groups.get(groupKey)!;
-      const isDone = act.status === 'FAIT' || act.status === 'REALISE';
+      grp.origins.add(originInfo.code);
+      if (originInfo.code === 'HOSPITALISATION') {
+        grp.locationLabel = originInfo.badge;
+        grp.originBadgeStyle = originInfo.badgeStyle;
+      }
+
+      const enrichedAct = { ...act, _originInfo: originInfo };
+      const st = String(act.status || '').toUpperCase();
+      const isDone = st === 'FAIT' || st === 'REALISE' || st === 'RÉALISÉ';
       if (isDone) {
         const execDay = String(act.completedAt || act.executedAt || act.updatedAt || '').split('T')[0];
         if (!execDay || execDay === todayStr) {
-          grp.completedTodayTasks.push(act);
+          grp.completedTodayTasks.push(enrichedAct);
         }
-      } else {
-        grp.pendingTasks.push(act);
+      } else if (st !== 'ANNULE' && st !== 'CANCELLED') {
+        grp.pendingTasks.push(enrichedAct);
         const schedMs = getActScheduledMs(act);
         const diffMin = schedMs !== Number.MAX_SAFE_INTEGER ? (schedMs - nowMs) / 60000 : 999;
         if (diffMin <= 0) grp.overdueCount += 1;
         else if (diffMin <= 30) grp.imminentCount += 1;
+        else grp.upcomingCount += 1;
       }
     });
 
-    // Sort groups: rooms with overdue tasks first, then imminent, then by earliest pending task
     return Array.from(groups.values())
       .filter((g) => g.pendingTasks.length > 0 || g.completedTodayTasks.length > 0)
       .sort((a, b) => {
         if (b.overdueCount !== a.overdueCount) return b.overdueCount - a.overdueCount;
         if (b.imminentCount !== a.imminentCount) return b.imminentCount - a.imminentCount;
+        if (b.pendingTasks.length !== a.pendingTasks.length) return b.pendingTasks.length - a.pendingTasks.length;
         const aNext = a.pendingTasks[0] ? getActScheduledMs(a.pendingTasks[0]) : Number.MAX_SAFE_INTEGER;
         const bNext = b.pendingTasks[0] ? getActScheduledMs(b.pendingTasks[0]) : Number.MAX_SAFE_INTEGER;
         return aNext - bNext;
       });
-  }, [hospitalisationActs, occupiedBeds, nowMs]);
+  }, [nursingActs, occupiedBeds, nowMs]);
 
   const filteredHospitalisationPatients = useMemo(() => {
     const term = hospSearchQuery.trim().toLowerCase();
@@ -328,8 +384,15 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
           g.locationLabel.toLowerCase().includes(term);
         if (!matchesTerm) return false;
       }
+      if (unifiedOriginFilter === 'HOSPITALISATION' && !g.origins.has('HOSPITALISATION')) return false;
+      if (unifiedOriginFilter === 'URGENCES' && !g.origins.has('URGENCES')) return false;
+      if (unifiedOriginFilter === 'CONSULTATION_ACCUEIL' && !g.origins.has('CONSULTATION') && !g.origins.has('ACCUEIL')) return false;
+
       if (hospSlaFilter === 'OVERDUE' && g.overdueCount === 0) return false;
       if (hospSlaFilter === 'IMMINENT' && g.imminentCount === 0) return false;
+      if (hospSlaFilter === 'UPCOMING' && g.upcomingCount === 0) return false;
+      if (hospSlaFilter === 'DONE' && g.completedTodayTasks.length === 0) return false;
+
       if (timeFilter) {
         const hasMatchingTime = g.pendingTasks.some((act) => {
           const st = String(act.scheduledTime || '').trim();
@@ -339,7 +402,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       }
       return true;
     });
-  }, [groupedHospitalisationPatients, hospSearchQuery, hospSlaFilter, hospTimeFilter]);
+  }, [groupedHospitalisationPatients, hospSearchQuery, unifiedOriginFilter, hospSlaFilter, hospTimeFilter]);
 
   const pendingHospActsCount = useMemo(() => {
     return hospitalisationActs.filter(a => a.status !== 'FAIT' && a.status !== 'REALISE').length;
@@ -897,9 +960,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         breadcrumbs={[
           { label: 'Soins Infirmiers', onClick: () => setActiveTab('triage') },
           { 
-            label: activeTab === 'soins' ? 'Actes & Soins Prescrits' :
-                   activeTab === 'historique' ? 'Historique' :
-                   (activeTab === 'soins_hosp' || activeTab === 'hospitalisation') ? 'Soins Hospitalisation' : 'Triage & Constantes',
+            label: (activeTab === 'soins' || activeTab === 'soins_hosp' || activeTab === 'hospitalisation') ? 'Soins & Actes Infirmiers' :
+                   activeTab === 'historique' ? 'Historique' : 'Triage & Constantes',
             active: true
           }
         ]}
@@ -925,7 +987,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             <button
               onClick={() => setActiveTab('soins')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'soins'
+                activeTab === 'soins' || activeTab === 'soins_hosp' || activeTab === 'hospitalisation'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : theme === 'dark'
                   ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
@@ -939,19 +1001,6 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                   {urgPendingCount} URG
                 </span>
               )}
-            </button>
-            <button
-              onClick={() => setActiveTab('soins_hosp')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'soins_hosp'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : theme === 'dark'
-                  ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Clock size={14} />
-              <span>Soins Hospitalisation ({pendingHospActsCount})</span>
             </button>
             <button
               onClick={() => setActiveTab('historique')}
@@ -1492,7 +1541,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       )}
 
       {/* TAB 2 : SOINS & ACTES PRESCRITS - FILE D'EXÉCUTION EN RÉCEPTION STRICTE */}
-      {activeTab === 'soins' && (
+      {/* Legacy fragmented view superseded by Unified Patient-Grouped Soins & Actes Workspace below */}
+      {false && activeTab === 'soins' && (
         <div className="space-y-6 animate-in fade-in duration-300">
           {/* Header Banner & KPIs */}
           <div className="bg-white dark:bg-slate-900 p-6 md:p-8 rounded-[32px] border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -2210,106 +2260,95 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         </div>
       )}
 
-      {/* SOINS HOSPITALISATION — GROUPED BY PATIENT / BED ("PATIENTS PAR LIT") */}
-      {(activeTab === 'soins_hosp' || activeTab === 'hospitalisation') && (
+      {/* UNIFIED SOINS & ACTES INFIRMIERS — GROUPED BY PATIENT ACROSS ALL MODULES */}
+      {(activeTab === 'soins' || activeTab === 'soins_hosp' || activeTab === 'hospitalisation') && (
         <div className="bg-white rounded-[28px] border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4 animate-in fade-in duration-200">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <BedDouble size={18} className="text-indigo-600" />
-                <span>Soins Hospitalisation — Patients par Lit</span>
+                <Syringe size={18} className="text-indigo-600" />
+                <span>Soins & Actes Infirmiers — Vue Unifiée par Patient</span>
               </h2>
               <p className="text-[11px] text-slate-500 font-medium">
-                Patients en lit OCCUPÉ uniquement • Alertes SLA : <span className="text-rose-600 font-bold">En retard</span> • <span className="text-amber-600 font-bold">Imminent (≤30m)</span> • <span className="text-slate-600 font-bold">À venir</span>
+                Hospitalisation, Urgences, Consultation & Accueil • Alertes SLA : <span className="text-rose-600 font-bold">En retard</span> • <span className="text-amber-600 font-bold">Imminent (≤30m)</span> • <span className="text-slate-600 font-bold">À venir</span>
               </p>
             </div>
             <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-black shrink-0">
-              {pendingHospActsCount} soin(s) à exécuter • {groupedHospitalisationPatients.length} patient(s)
+              {pendingActsCount} soin(s) à exécuter • {groupedHospitalisationPatients.length} patient(s)
             </span>
           </div>
 
-          {/* Search & SLA Quick Filters Control Bar */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-slate-50/80 p-3 rounded-2xl border border-slate-200/80">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          {/* Compact Single-Line Filter Bar: Search + Dynamic Origin Pills + SLA/Status Pills */}
+          <div className="flex flex-wrap items-center gap-2 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200/80">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={hospSearchQuery}
                 onChange={(e) => setHospSearchQuery(e.target.value)}
-                placeholder="Rechercher Patient, N° DME, Chambre ou Lit (ex: Lit 12, Paul)..."
-                className="w-full pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
+                placeholder="Rechercher Patient, DME, Chambre ou Lit..."
+                className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
               />
               {hospSearchQuery && (
                 <button
                   type="button"
                   onClick={() => setHospSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
-                  <X size={13} />
+                  <X size={12} />
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setHospSlaFilter('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
-                  hospSlaFilter === 'ALL'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                Voir Tout ({groupedHospitalisationPatients.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setHospSlaFilter('OVERDUE')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
-                  hospSlaFilter === 'OVERDUE'
-                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                    : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
-                }`}
-              >
-                🔴 En retard ({groupedHospitalisationPatients.filter(g => g.overdueCount > 0).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setHospSlaFilter('IMMINENT')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
-                  hospSlaFilter === 'IMMINENT'
-                    ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
-                    : 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50'
-                }`}
-              >
-                🟡 Imminent ({groupedHospitalisationPatients.filter(g => g.imminentCount > 0).length})
-              </button>
+            {/* Dynamic Origin Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2">
+              {[
+                { id: 'ALL' as const, label: 'Tous', count: groupedHospitalisationPatients.length },
+                { id: 'HOSPITALISATION' as const, label: '🛏️ Hospitalisation', count: groupedHospitalisationPatients.filter(g => g.origins.has('HOSPITALISATION')).length },
+                { id: 'URGENCES' as const, label: '🚨 Urgences', count: groupedHospitalisationPatients.filter(g => g.origins.has('URGENCES')).length },
+                { id: 'CONSULTATION_ACCUEIL' as const, label: '🩺 Consult / Accueil', count: groupedHospitalisationPatients.filter(g => g.origins.has('CONSULTATION') || g.origins.has('ACCUEIL')).length },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setUnifiedOriginFilter(pill.id)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-colors cursor-pointer whitespace-nowrap ${
+                    unifiedOriginFilter === pill.id
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {pill.label} ({pill.count})
+                </button>
+              ))}
+            </div>
 
-              <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1">
-                <Clock size={12} className="text-slate-400" />
-                <input
-                  type="time"
-                  value={hospTimeFilter}
-                  onChange={(e) => setHospTimeFilter(e.target.value)}
-                  title="Filtrer par heure prévue"
-                  className="text-[11px] font-bold text-slate-700 outline-none bg-transparent"
-                />
-                {hospTimeFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setHospTimeFilter('')}
-                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
+            {/* SLA / Status Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2">
+              {[
+                { id: 'ALL' as const, label: 'Tout', activeCls: 'bg-slate-900 text-white border-slate-900', idleCls: 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100' },
+                { id: 'OVERDUE' as const, label: `🔴 Retard (${groupedHospitalisationPatients.filter(g => g.overdueCount > 0).length})`, activeCls: 'bg-rose-600 text-white border-rose-600', idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50' },
+                { id: 'IMMINENT' as const, label: `🟡 Imminent (${groupedHospitalisationPatients.filter(g => g.imminentCount > 0).length})`, activeCls: 'bg-amber-500 text-white border-amber-500', idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50' },
+                { id: 'UPCOMING' as const, label: 'À venir', activeCls: 'bg-blue-600 text-white border-blue-600', idleCls: 'bg-white text-blue-700 border-blue-200 hover:bg-blue-50' },
+                { id: 'DONE' as const, label: '✓ Fait', activeCls: 'bg-emerald-600 text-white border-emerald-600', idleCls: 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setHospSlaFilter(s.id)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-colors cursor-pointer whitespace-nowrap ${
+                    hospSlaFilter === s.id ? s.activeCls : s.idleCls
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
           </div>
 
           {filteredHospitalisationPatients.length === 0 ? (
             <div className="py-10 text-center text-slate-400 text-xs font-bold">
-              Aucun patient en lit occupé ne correspond aux filtres sélectionnés.
+              Aucun patient ne correspond aux filtres sélectionnés.
             </div>
           ) : (
             <div className="space-y-3">
@@ -2359,7 +2398,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                             title="Soin(s) imminent(s)"
                           />
                         )}
-                        <span className="px-2.5 py-0.5 bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-[11px] font-black uppercase tracking-wide shrink-0">
+                        <span className={`px-2.5 py-0.5 border rounded-lg text-[11px] font-black uppercase tracking-wide shrink-0 ${group.originBadgeStyle || 'bg-purple-100 text-purple-800 border-purple-200'}`}>
                           {group.locationLabel}
                         </span>
                         <span className="text-sm font-black text-slate-900 truncate">
@@ -2448,6 +2487,11 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                       <span className="text-xs font-bold text-slate-900 truncate">
                                         {act.actName || act.actType || act.type}
                                       </span>
+                                      {act._originInfo?.shortTag && (
+                                        <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border shrink-0 ${act._originInfo.badgeStyle}`}>
+                                          {act._originInfo.shortTag}
+                                        </span>
+                                      )}
                                       <span className="text-[10px] font-bold text-slate-400 shrink-0">
                                         📅 {schedTime}{schedDate ? ` (${schedDate})` : ''}
                                       </span>
@@ -2470,6 +2514,15 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                           ⏱️ Horaire ajusté (retard précédent)
                                         </span>
                                       )}
+                                      {(act.isPaid || String(act.paymentStatus || '').toUpperCase() === 'PAID') ? (
+                                        <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                          🟢 Payé
+                                        </span>
+                                      ) : Number(act.price ?? act.unitPrice ?? 0) > 0 ? (
+                                        <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                                          🔴 Caisse
+                                        </span>
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -2477,7 +2530,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                     type="button"
                                     disabled={isExecutingAct}
                                     onClick={() => openValidationModal(act)}
-                                    className={`px-3 py-1.5 disabled:opacity-50 text-white rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 transition-colors ${
+                                    className={`px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 transition-colors ${
                                       slaState === 'OVERDUE'
                                         ? 'bg-rose-600 hover:bg-rose-700'
                                         : slaState === 'IMMINENT'
@@ -2485,8 +2538,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                         : 'bg-emerald-600 hover:bg-emerald-700'
                                     }`}
                                   >
-                                    <Check size={13} />
-                                    <span>Exécuter</span>
+                                    {isExecutingAct ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                                    <span>{isExecutingAct ? 'En cours...' : 'Exécuter'}</span>
                                   </button>
                                 </div>
                               );

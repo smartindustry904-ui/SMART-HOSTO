@@ -13,6 +13,7 @@ import { VoiceNoteRecorder } from './VoiceNoteRecorder';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 import { PrescriptionSoinsTab } from '../consultation/PrescriptionSoinsTab';
 import { EmergencyPrescriptionsPanel } from './EmergencyPrescriptionsPanel';
+import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components/common/ClinicalFeedbackPanels';
 import { UniversalHospitalisationModal } from '../../components/common/UniversalHospitalisationModal';
 
 interface PriseEnChargeTabProps {
@@ -40,7 +41,7 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
   currentUser,
   theme = 'light'
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'resume' | 'parametres' | 'soins' | 'labo' | 'ordonnance' | 'suivi' | 'sortie'>('resume');
+  const [activeSubTab, setActiveSubTab] = useState<'resume' | 'parametres' | 'soins' | 'labo' | 'resultats_labo' | 'ordonnance' | 'suivi' | 'sortie'>('resume');
   const [showHospitalisationModal, setShowHospitalisationModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -430,8 +431,9 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
         {[
           { id: 'resume', label: 'Résumé', count: null },
           { id: 'parametres', label: 'Paramètres', count: encounter.vitals?.length || 0 },
-          { id: 'soins', label: 'Prescrire un Soin', count: encounter.cares?.length || 0 },
+          { id: 'soins', label: 'Soins & Exécution', count: encounter.cares?.length || 0 },
           { id: 'labo', label: 'Prescrire Examens Labo', count: null },
+          { id: 'resultats_labo', label: 'Résultats Labo', count: null },
           { id: 'ordonnance', label: 'Prescrire Médicaments', count: null },
           { id: 'suivi', label: 'Suivi Médical', count: encounter.followUps?.length || 0 },
           { id: 'sortie', label: 'Sortie', count: null }
@@ -463,6 +465,21 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
       {/* TAB 1: RÉSUMÉ */}
       {activeSubTab === 'labo' && (
         <EmergencyPrescriptionsPanel mode="LABO" encounter={encounter} currentUser={currentUser} />
+      )}
+
+      {activeSubTab === 'resultats_labo' && (
+        <div className="space-y-5 animate-in fade-in duration-200">
+          <LiveLabResultsPanel
+            patientIds={[encounter.patientId, encounter.patientDme, encounter.id].filter(Boolean) as string[]}
+            visiteId={(encounter as any).visite_id}
+            user={currentUser}
+          />
+          <ExecutedSoinsSummaryPanel
+            patientIds={[encounter.patientId, encounter.patientDme, encounter.id].filter(Boolean) as string[]}
+            visiteId={(encounter as any).visite_id}
+            user={currentUser}
+          />
+        </div>
       )}
 
       {activeSubTab === 'ordonnance' && (

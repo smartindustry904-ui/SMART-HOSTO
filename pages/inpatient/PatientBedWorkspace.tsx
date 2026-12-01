@@ -17,6 +17,7 @@ import {
   InpatientCare, InpatientObservation, User as UserType 
 } from '../../types';
 import { VoiceNoteRecorder } from '../emergency/VoiceNoteRecorder';
+import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components/common/ClinicalFeedbackPanels';
 import { InpatientTrackingDashboard } from '../../components/inpatient/InpatientTrackingDashboard';
 
 interface PatientBedWorkspaceProps {
@@ -36,7 +37,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   onOpenDischargeModal,
   theme = 'light'
 }) => {
-  const [activeSection, setActiveSection] = useState<'suivi' | 'vitals' | 'cares' | 'observations' | 'prescribe' | 'history'>('suivi');
+  const [activeSection, setActiveSection] = useState<'suivi' | 'vitals' | 'cares' | 'observations' | 'prescribe' | 'lab_results' | 'history'>('suivi');
   const [inpatientRecord, setInpatientRecord] = useState<InpatientRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -649,6 +650,18 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveSection('lab_results')}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+            activeSection === 'lab_results'
+              ? 'bg-purple-600 text-white shadow-md shadow-purple-500/20'
+              : 'bg-white text-purple-700 hover:bg-purple-50 border border-purple-200'
+          }`}
+        >
+          <Beaker size={16} />
+          <span>Résultats Labo & Soins</span>
+        </button>
+
+        <button
           onClick={() => setActiveSection('history')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
             activeSection === 'history'
@@ -663,30 +676,53 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
 
       {/* SECTION 0: FICHE DE SUIVI UNIFIÉE (TIMELINE CROSS-MODULE) */}
       {activeSection === 'suivi' && (
-        <InpatientTrackingDashboard
-          stay={{
-            id: inpatientRecord?.id || bed.admissionId || bed.id,
-            hospitalisation_id: inpatientRecord?.id || bed.admissionId || '',
-            visite_id: (inpatientRecord as any)?.visite_id || (bed as any).visite_id || '',
-            patientId: bed.patientId || inpatientRecord?.patientId || '',
-            patientName: bed.patientName || inpatientRecord?.patientName || 'Patient Hospitalisé',
-            roomName: room?.name || (bed as any).roomName || 'Chambre',
-            bedName: bed.name,
-            admissionDate: inpatientRecord?.admissionDate || bed.admissionDate,
-            doctorName: inpatientRecord?.doctorName || (bed as any).doctorName || 'Médecin traitant',
-            reason: inpatientRecord?.admissionReason || (bed as any).reason || '',
-            status: inpatientRecord?.status || 'ADMITTED',
-            vitals: inpatientRecord?.vitals || [],
-            cares: inpatientRecord?.cares || [],
-            observations: inpatientRecord?.observations || [],
-          }}
-          currentUser={currentUser}
-          onAddVitalClick={() => { setActiveSection('vitals'); setShowVitalForm(true); }}
-          onAddCareClick={() => { setActiveSection('cares'); setShowCareForm(true); }}
-          onAddNoteClick={() => setActiveSection('observations')}
-          onPrescribeLabClick={() => setActiveSection('prescribe')}
-          onPrescribeMedClick={() => setActiveSection('prescribe')}
-        />
+        <div className="space-y-5">
+          <InpatientTrackingDashboard
+            stay={{
+              id: inpatientRecord?.id || bed.admissionId || bed.id,
+              hospitalisation_id: inpatientRecord?.id || bed.admissionId || '',
+              visite_id: (inpatientRecord as any)?.visite_id || (bed as any).visite_id || '',
+              patientId: bed.patientId || inpatientRecord?.patientId || '',
+              patientName: bed.patientName || inpatientRecord?.patientName || 'Patient Hospitalisé',
+              roomName: room?.name || (bed as any).roomName || 'Chambre',
+              bedName: bed.name,
+              admissionDate: inpatientRecord?.admissionDate || bed.admissionDate,
+              doctorName: inpatientRecord?.doctorName || (bed as any).doctorName || 'Médecin traitant',
+              reason: inpatientRecord?.admissionReason || (bed as any).reason || '',
+              status: inpatientRecord?.status || 'ADMITTED',
+              vitals: inpatientRecord?.vitals || [],
+              cares: inpatientRecord?.cares || [],
+              observations: inpatientRecord?.observations || [],
+            }}
+            currentUser={currentUser}
+            onAddVitalClick={() => { setActiveSection('vitals'); setShowVitalForm(true); }}
+            onAddCareClick={() => { setActiveSection('cares'); setShowCareForm(true); }}
+            onAddNoteClick={() => setActiveSection('observations')}
+            onPrescribeLabClick={() => setActiveSection('prescribe')}
+            onPrescribeMedClick={() => setActiveSection('prescribe')}
+          />
+          <ExecutedSoinsSummaryPanel
+            patientIds={[bed.patientId, bed.patientDossier, inpatientRecord?.patientId].filter(Boolean) as string[]}
+            visiteId={(inpatientRecord as any)?.visite_id || (bed as any).visite_id}
+            user={currentUser}
+          />
+        </div>
+      )}
+
+      {/* LIVE LAB RESULTS & EXECUTED SOINS FEEDBACK SECTION */}
+      {activeSection === 'lab_results' && (
+        <div className="space-y-5 animate-in fade-in duration-200">
+          <LiveLabResultsPanel
+            patientIds={[bed.patientId, bed.patientDossier, inpatientRecord?.patientId].filter(Boolean) as string[]}
+            visiteId={(inpatientRecord as any)?.visite_id || (bed as any).visite_id}
+            user={currentUser}
+          />
+          <ExecutedSoinsSummaryPanel
+            patientIds={[bed.patientId, bed.patientDossier, inpatientRecord?.patientId].filter(Boolean) as string[]}
+            visiteId={(inpatientRecord as any)?.visite_id || (bed as any).visite_id}
+            user={currentUser}
+          />
+        </div>
       )}
 
       {/* SECTION 1: PARAMÈTRES / CONSTANTES */}
