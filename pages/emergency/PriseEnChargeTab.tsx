@@ -10,6 +10,7 @@ import {
   EmergencyCare, EmergencyFollowUp, EmergencyDischarge, User as UserType 
 } from '../../types';
 import { VoiceNoteRecorder } from './VoiceNoteRecorder';
+import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 import { PrescriptionSoinsTab } from '../consultation/PrescriptionSoinsTab';
 import { EmergencyPrescriptionsPanel } from './EmergencyPrescriptionsPanel';
 import { UniversalHospitalisationModal } from '../../components/common/UniversalHospitalisationModal';
@@ -888,7 +889,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Examen Clinique & Observations</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-bold text-slate-600">Examen Clinique & Observations</label>
+                <VoiceDictationButton
+                  currentValue={followUpForm.clinicalExam}
+                  onTranscript={(txt) => setFollowUpForm(prev => ({ ...prev, clinicalExam: txt }))}
+                  fieldLabel="Examen Clinique Urgences"
+                />
+              </div>
               <textarea
                 rows={3}
                 placeholder="Examen physique, auscultation, état de conscience, réactivité..."
@@ -1152,9 +1160,16 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
             )}
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Conclusion Médicale de Fin de Prise en Charge <span className="text-rose-600">*</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-bold text-slate-600">
+                  Conclusion Médicale de Fin de Prise en Charge <span className="text-rose-600">*</span>
+                </label>
+                <VoiceDictationButton
+                  currentValue={dischargeForm.conclusion}
+                  onTranscript={(txt) => setDischargeForm(prev => ({ ...prev, conclusion: txt }))}
+                  fieldLabel="Conclusion médicale de sortie"
+                />
+              </div>
               <textarea
                 rows={3}
                 placeholder="Diagnostic final de sortie, bilan de l'épisode d'urgence, motif de clôture..."
@@ -1167,7 +1182,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">Consignes Données au Patient</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-600">Consignes Données au Patient</label>
+                  <VoiceDictationButton
+                    currentValue={dischargeForm.instructions}
+                    onTranscript={(txt) => setDischargeForm(prev => ({ ...prev, instructions: txt }))}
+                    fieldLabel="Consignes patient"
+                  />
+                </div>
                 <textarea
                   rows={2}
                   placeholder="Signes d'alerte, repos, surveillance particulière..."
@@ -1178,7 +1200,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">Traitement de Sortie Éventuel</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-600">Traitement de Sortie Éventuel</label>
+                  <VoiceDictationButton
+                    currentValue={dischargeForm.treatment}
+                    onTranscript={(txt) => setDischargeForm(prev => ({ ...prev, treatment: txt }))}
+                    fieldLabel="Traitement de sortie"
+                  />
+                </div>
                 <textarea
                   rows={2}
                   placeholder="Ordonnance de sortie, posologie, durée..."

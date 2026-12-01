@@ -4122,7 +4122,14 @@ Orientation: ${orientation}
               </div>
 
               <div>
-                <label className="text-xs font-black text-slate-700 uppercase tracking-wider block mb-1.5">Observations / Complément Médical</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-black text-slate-700 uppercase tracking-wider block">Observations / Complément Médical</label>
+                  <VoiceDictationButton
+                    currentValue={addendumContent}
+                    onTranscript={(txt) => setAddendumContent(txt)}
+                    fieldLabel="Addendum médical"
+                  />
+                </div>
                 <textarea
                   rows={5}
                   value={addendumContent}

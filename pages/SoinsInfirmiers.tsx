@@ -13,6 +13,7 @@ import { MicroHeader } from '../components/common/MicroHeader';
 import { useSettings } from '../hooks/useSettings';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { UniversalHospitalisationModal } from '../components/common/UniversalHospitalisationModal';
+import { VoiceDictationButton } from '../components/VoiceDictationButton';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { PaymentStatusBadge } from '../src/components/PaymentStatusBadge';
 import { resolvePaymentBadgeStatus } from '../src/utils/visitCycle';
@@ -1390,9 +1391,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
 
                   {/* Clinical Notes */}
                   <div>
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-2">
-                      Observations & Antécédents relevés au Triage
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                        Observations & Antécédents relevés au Triage
+                      </label>
+                      <VoiceDictationButton
+                        currentValue={vitals.clinicalNotes}
+                        onTranscript={(txt) => setVitals(prev => ({ ...prev, clinicalNotes: txt }))}
+                        fieldLabel="Observations Triage"
+                      />
+                    </div>
                     <textarea
                       rows={3}
                       value={vitals.clinicalNotes}
@@ -2030,10 +2038,17 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                 {/* Action form or completion record */}
                 {selectedActForExecution.status !== 'FAIT' ? (
                   <div className="space-y-4 pt-2">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                      Observations et Rapport d'Exécution Infirmier
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                        Observations et Rapport d'Exécution Infirmier
+                      </h4>
+                      <VoiceDictationButton
+                        currentValue={executionNotes}
+                        onTranscript={(txt) => setExecutionNotes(txt)}
+                        fieldLabel="Rapport d'exécution infirmier"
+                      />
+                    </div>
 
                     <div>
                       <textarea
@@ -2614,9 +2629,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Notes cliniques / Observations
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Notes cliniques / Observations
+                  </label>
+                  <VoiceDictationButton
+                    currentValue={validationNotes}
+                    onTranscript={(txt) => setValidationNotes(txt)}
+                    fieldLabel="Notes cliniques soin"
+                  />
+                </div>
                 <textarea
                   rows={3}
                   value={validationNotes}
@@ -2688,9 +2710,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Motif de l'anticipation <span className="text-rose-500">*</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Motif de l'anticipation <span className="text-rose-500">*</span>
+                </label>
+                <VoiceDictationButton
+                  currentValue={earlyExecReason}
+                  onTranscript={(txt) => setEarlyExecReason(txt)}
+                  fieldLabel="Motif d'anticipation"
+                />
+              </div>
               <textarea
                 rows={3}
                 value={earlyExecReason}
