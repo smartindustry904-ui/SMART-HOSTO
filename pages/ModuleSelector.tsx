@@ -251,16 +251,14 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
         {/* Scrollable Grid */}
         <div className="flex-1 overflow-y-auto p-6 sm:p-10 custom-scrollbar">
           <div className="max-w-[1560px] mx-auto">
-            {/* Header info */}
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-8 px-1">
-              <div>
-                <h2 className={`text-lg sm:text-xl font-black uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                  Départements & Services Actifs ({filteredModules.length})
-                </h2>
-                <p className={`text-sm font-semibold mt-1 ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-600'}`}>
-                  Sélectionnez votre espace de travail clinique ou administratif
-                </p>
-              </div>
+            {/* Compact Institutional Section Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5 px-1">
+              <h2 className={`text-sm sm:text-base font-black uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                Services & Modules Actifs ({filteredModules.length})
+              </h2>
+              <span className={`text-xs font-semibold ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-500'}`}>
+                {new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+              </span>
             </div>
 
             {/* Loading State */}

@@ -49,6 +49,7 @@ import { CpnTab } from './maternity/CpnTab';
 import { DeliveryRoomTab } from './maternity/DeliveryRoomTab';
 import { ObstetricalHistoryTab } from './maternity/ObstetricalHistoryTab';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { LiveLabResultsPanel } from '../components/common/ClinicalFeedbackPanels';
 import { isBedLibre } from '../src/utils/hospitalisation';
 import Appointments from './consultation/Appointments';
 
@@ -97,6 +98,7 @@ const Maternity: React.FC<MaternityProps> = ({
   // Prescriptions & Exams Modals
   const [showDigitalPrescription, setShowDigitalPrescription] = useState(false);
   const [showLabExamForm, setShowLabExamForm] = useState(false);
+  const [showLabResultsModal, setShowLabResultsModal] = useState(false);
 
   // Map legacy sub-menus ('labor', 'delivery', 'postpartum') to 'delivery_room'
   const normalizedActiveTab: MaternitySubMenu | 'dashboard' = useMemo(() => {
@@ -417,6 +419,14 @@ const Maternity: React.FC<MaternityProps> = ({
                   title="Prescrire un bilan ou examen labo"
                 >
                   <Beaker size={14} />
+                </button>
+                <button
+                  onClick={() => setShowLabResultsModal(true)}
+                  className="px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200 rounded-xl hover:bg-purple-100 transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
+                  title="Consulter les résultats d'examens de laboratoire"
+                >
+                  <Beaker size={13} />
+                  <span>Résultats Labo</span>
                 </button>
                 <button 
                   onClick={() => setShowDigitalPrescription(true)}
@@ -802,6 +812,37 @@ const Maternity: React.FC<MaternityProps> = ({
               >
                 {isMaternityHospitalizing ? 'Affectation...' : 'Confirmer Hospitalisation'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Consultation Détaillée des Résultats Labo Maternité */}
+      {showLabResultsModal && selectedPatient && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-3xl max-h-[88vh] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Examens Laboratoire — Maternité</h3>
+                <p className="text-xs font-bold text-slate-500">
+                  Patiente : {selectedPatient.lastName} {selectedPatient.firstName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLabResultsModal(false)}
+                className="p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto custom-scrollbar">
+              <LiveLabResultsPanel
+                patientIds={[selectedPatient.id, selectedPatient.patientId, (selectedPatient as any).dmeId].filter(Boolean) as string[]}
+                visiteId={(selectedPatient as any).visite_id}
+                user={user}
+                compact
+              />
             </div>
           </div>
         </div>

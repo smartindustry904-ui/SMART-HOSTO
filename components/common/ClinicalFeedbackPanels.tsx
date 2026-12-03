@@ -7,12 +7,15 @@ import {
   Syringe,
   UserCheck,
   FileText,
-  Sparkles,
+  Eye,
+  Printer,
+  X,
 } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
 import { isStatusTermine, isStatusPrelevementFait } from '../../src/utils/labStatus';
+import { printElementDirectly } from '../../src/utils/print';
 
 interface ClinicalFeedbackProps {
   patientIds: string[];
@@ -50,8 +53,214 @@ const isValueAbnormal = (param: any): boolean => {
   return false;
 };
 
+const resolveAnomalyBadge = (param: any): { label: string; isAbnormal: boolean; cls: string } => {
+  const flag = String(param?.flag || param?.interpretation || param?.status || '').toUpperCase();
+  if (flag === 'HIGH' || flag === 'ÉLEVÉ' || flag === 'ELEVE' || flag === 'H') {
+    return { label: 'Élevé', isAbnormal: true, cls: 'bg-rose-100 text-rose-700 border-rose-300' };
+  }
+  if (flag === 'LOW' || flag === 'BAS' || flag === 'L') {
+    return { label: 'Bas', isAbnormal: true, cls: 'bg-amber-100 text-amber-800 border-amber-300' };
+  }
+  if (flag === 'POSITIF' || flag === 'POSITIVE') {
+    return { label: 'Positif', isAbnormal: true, cls: 'bg-rose-100 text-rose-700 border-rose-300' };
+  }
+  if (flag === 'NEGATIF' || flag === 'NÉGATIF' || flag === 'NEGATIVE') {
+    return { label: 'Négatif', isAbnormal: false, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+  }
+  const valNum = parseFloat(String(param?.valeur ?? param?.value ?? '').replace(',', '.'));
+  if (!isNaN(valNum) && param?.min !== undefined && param?.max !== undefined) {
+    const minN = Number(param.min);
+    const maxN = Number(param.max);
+    if (!isNaN(minN) && valNum < minN) {
+      return { label: 'Bas', isAbnormal: true, cls: 'bg-amber-100 text-amber-800 border-amber-300' };
+    }
+    if (!isNaN(maxN) && valNum > maxN) {
+      return { label: 'Élevé', isAbnormal: true, cls: 'bg-rose-100 text-rose-700 border-rose-300' };
+    }
+  }
+  if (isValueAbnormal(param)) {
+    return { label: 'Anormal', isAbnormal: true, cls: 'bg-rose-100 text-rose-700 border-rose-300' };
+  }
+  return { label: 'Normal', isAbnormal: false, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+};
+
+export interface LabResultDetailModalProps {
+  result: any;
+  linkedRequest?: any;
+  onClose: () => void;
+}
+
+export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
+  result,
+  linkedRequest,
+  onClose,
+}) => {
+  if (!result) return null;
+
+  const examTitle = result.examen || result.examName || result.nomExamen || 'Examen Biologique';
+  const paramsList: any[] = Array.isArray(result.parametres)
+    ? result.parametres
+    : (Array.isArray(result.parameters) ? result.parameters : (Array.isArray(result.results) ? result.results : []));
+
+  const prescribedAt = linkedRequest?.createdAt || result.datePrescription || result.createdAt;
+  const sampledAt = linkedRequest?.sampledAt || linkedRequest?.prelevementAt || result.datePrelevement || result.sampledAt;
+  const validatedAt = result.dateValidation || result.validatedAt || result.updatedAt || result.createdAt;
+  const prescriberName = linkedRequest?.doctorName || linkedRequest?.doctor || result.prescriberName || result.medecinPrescripteur || result.doctorName || 'Non renseigné';
+  const techName = result.validatedBy || result.technicianName || result.practitionerName || 'Laborantin';
+  const conclusion = result.interpretation || result.conclusion || result.commentaire || '';
+
+  const fmtDateTime = (val?: string) => {
+    if (!val) return '—';
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? String(val) : d.toLocaleString('fr-FR');
+  };
+
+  return (
+    <div className="fixed inset-0 z-[140] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+      <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-3xl max-h-[92vh] shadow-2xl flex flex-col overflow-hidden">
+        {/* Top Modal Controls */}
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0">
+              <Beaker size={18} />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-base font-black text-slate-900 truncate">Compte-Rendu d'Examen Laboratoire</h3>
+              <p className="text-[11px] font-bold text-slate-500 truncate">{examTitle}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => printElementDirectly('lab-result-print-sheet', `Resultat_${examTitle}`)}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-blue-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Printer size={14} />
+              <span>Imprimer le résultat</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer"
+              title="Fermer"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Printable Report Body */}
+        <div id="lab-result-print-sheet" className="p-6 overflow-y-auto custom-scrollbar space-y-5 flex-1 bg-white">
+          {/* En-tête & Traçabilité */}
+          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-purple-600">Examen Validé</p>
+                <h4 className="text-lg font-black text-slate-900">{examTitle}</h4>
+              </div>
+              <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                ✓ Statut : TERMINÉ
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Patient</span>
+                <span className="font-bold text-slate-900">{result.patientName || linkedRequest?.patientName || 'Patient'}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Médecin Prescripteur</span>
+                <span className="font-bold text-slate-900">{prescriberName}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Validé par (Laborantin)</span>
+                <span className="font-black text-purple-800">{techName}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Date / Heure Prescription</span>
+                <span className="font-mono font-semibold text-slate-700">{fmtDateTime(prescribedAt)}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Heure de Prélèvement</span>
+                <span className="font-mono font-semibold text-slate-700">{fmtDateTime(sampledAt)}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-slate-400 block">Heure de Validation</span>
+                <span className="font-mono font-bold text-emerald-700">{fmtDateTime(validatedAt)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Tableau des Paramètres */}
+          <div className="border border-slate-200 rounded-2xl overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider">
+                <tr>
+                  <th className="px-4 py-2.5">Paramètre mesuré</th>
+                  <th className="px-4 py-2.5 text-right">Résultat / Valeur</th>
+                  <th className="px-4 py-2.5">Unité</th>
+                  <th className="px-4 py-2.5">Valeurs de référence</th>
+                  <th className="px-4 py-2.5 text-center">Anomalie</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {paramsList.length > 0 ? (
+                  paramsList.map((p: any, idx: number) => {
+                    const badge = resolveAnomalyBadge(p);
+                    const label = p.nom || p.name || p.parameter || `Paramètre ${idx + 1}`;
+                    const val = p.valeur ?? p.value ?? '—';
+                    const unit = p.unite || p.unit || '—';
+                    const refRange = p.valeursNormales || p.referenceRange || (p.min !== undefined && p.max !== undefined ? `${p.min} – ${p.max}` : '—');
+                    return (
+                      <tr key={idx} className={badge.isAbnormal ? 'bg-rose-50/70' : idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                        <td className="px-4 py-2.5 font-bold text-slate-900">{label}</td>
+                        <td className={`px-4 py-2.5 text-right font-mono font-black ${badge.isAbnormal ? 'text-rose-700 text-sm' : 'text-slate-900'}`}>
+                          {val}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-500 font-medium">{unit}</td>
+                        <td className="px-4 py-2.5 font-mono text-slate-600">{refRange}</td>
+                        <td className="px-4 py-2.5 text-center">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td className="px-4 py-3 font-bold text-slate-900">{examTitle}</td>
+                    <td className="px-4 py-3 text-right font-mono font-black text-slate-900">
+                      {result.valeur || result.resultat || 'Validé'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-500">{result.unite || '—'}</td>
+                    <td className="px-4 py-3 font-mono text-slate-600">{result.valeursNormales || '—'}</td>
+                    <td className="px-4 py-3 text-center">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border bg-emerald-50 text-emerald-700 border-emerald-200">
+                        Validé
+                      </span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Conclusion Biologique */}
+          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5">
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Conclusion Biologique / Interprétation</p>
+            <p className="text-xs font-semibold text-slate-800 leading-relaxed">
+              {conclusion || 'Aucune remarque technique complémentaire saisie par le laboratoire.'}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 /**
- * Real-Time Auto-Synced Lab Results Panel for Urgences & Hospitalisation.
+ * Real-Time Auto-Synced Lab Results Panel for Urgences, Hospitalisation & Maternité.
  * Subscribes live to `lab_requests` and `lab_results` via Firestore `onSnapshot`.
  */
 export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
@@ -64,6 +273,7 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
   const cleanIds = useMemo(() => new Set((patientIds || []).filter(Boolean).map(String)), [patientIds]);
   const [requests, setRequests] = useState<any[]>([]);
   const [results, setResults] = useState<any[]>([]);
+  const [selectedDetailResult, setSelectedDetailResult] = useState<any | null>(null);
 
   useEffect(() => {
     if (cleanIds.size === 0 && !visiteId) return;
@@ -169,7 +379,7 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
                     : 'bg-slate-50/70 border-slate-200'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-black text-slate-900">{examTitle}</h4>
@@ -186,6 +396,14 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
                       Validé par <span className="text-slate-800">{techName}</span> • {validatedAtStr}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDetailResult(res)}
+                    className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors shrink-0"
+                  >
+                    <Eye size={13} />
+                    <span>Voir le détail</span>
+                  </button>
                 </div>
 
                 {paramsList.length > 0 ? (
@@ -239,6 +457,14 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
           Aucun examen de laboratoire prescrit ou validé pour cette visite.
         </div>
       ) : null}
+
+      {selectedDetailResult && (
+        <LabResultDetailModal
+          result={selectedDetailResult}
+          linkedRequest={requests.find(rq => rq.id === (selectedDetailResult.demandeId || selectedDetailResult.requestId))}
+          onClose={() => setSelectedDetailResult(null)}
+        />
+      )}
     </div>
   );
 };
