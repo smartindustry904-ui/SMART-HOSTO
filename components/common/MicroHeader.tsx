@@ -114,16 +114,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
           {breadcrumbs && breadcrumbs.length > 1 ? (
             <Breadcrumbs items={breadcrumbs} className="!py-0 !px-0 text-xs font-bold" />
           ) : (
-            <div className="flex items-baseline gap-2 min-w-0">
-              <h1 className="text-sm sm:text-[15px] font-extrabold tracking-tight truncate text-slate-900 dark:text-white leading-none">
-                {title || (breadcrumbs && breadcrumbs[0]?.label) || ''}
-              </h1>
-              {subtitle && (
-                <span className="hidden lg:inline-block text-[11px] text-slate-500 dark:text-zinc-400 font-medium truncate">
-                  • {subtitle}
-                </span>
-              )}
-            </div>
+            <h1 className="text-sm font-extrabold tracking-tight truncate text-slate-900 dark:text-white leading-none">
+              {title || (breadcrumbs && breadcrumbs[0]?.label) || ''}
+            </h1>
           )}
         </div>
       </div>

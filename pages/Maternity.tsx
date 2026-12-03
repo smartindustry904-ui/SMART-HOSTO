@@ -169,9 +169,10 @@ const Maternity: React.FC<MaternityProps> = ({
     return (beds || []).filter(b => b.category === 'materniter' || b.category === 'all');
   }, [beds]);
 
-  // Filter waiting queue for maternity patients: STRICTLY CPN & Accouchement (Gynecology is routed to Consultation)
+  // Filter waiting queue for maternity patients: STRICTLY current tenant + CPN & Accouchement (Gynecology is routed to Consultation)
   const maternityQueue = useMemo(() => {
     return (waitingQueue || []).filter(p => {
+      if (!belongsToTenant(p, activeTenantId)) return false;
       const motifLbl = (p.motifLabel || '').toLowerCase();
       const spec = (p.speciality || '').toLowerCase();
       const svc = (p.service || '').toLowerCase();
@@ -204,7 +205,7 @@ const Maternity: React.FC<MaternityProps> = ({
 
       return isMaternity && p.status !== 'in_consultation';
     });
-  }, [waitingQueue]);
+  }, [waitingQueue, activeTenantId]);
 
   // Distinct Harmonized Dashboard Metrics (Consolidated Non-Redundant KPIs)
   const activePregnanciesCount = useMemo(() => {
@@ -494,84 +495,9 @@ const Maternity: React.FC<MaternityProps> = ({
                 }
               ]}
             >
-              {/* Quick Navigation Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-                <div 
-                  onClick={() => setActiveTab('waiting_room')}
-                  className="p-5 rounded-3xl bg-white border border-slate-200 hover:border-pink-300 hover:shadow-md transition-all cursor-pointer group"
-                >
-                  <div className="w-10 h-10 rounded-2xl bg-pink-100 text-pink-600 flex items-center justify-center font-bold mb-3">
-                    <Users size={20} />
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm group-hover:text-pink-600 transition-colors">
-                    1. Salle d'Attente
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Appel vocal des patientes, orientation vers CPN ou admission accouchement.
-                  </p>
-                  <div className="mt-4 flex items-center text-xs font-bold text-pink-600 gap-1">
-                    Accéder <ArrowRight size={13} />
-                  </div>
-                </div>
-
-                <div 
-                  onClick={() => setActiveTab('cpn')}
-                  className="p-5 rounded-3xl bg-white border border-slate-200 hover:border-pink-300 hover:shadow-md transition-all cursor-pointer group"
-                >
-                  <div className="w-10 h-10 rounded-2xl bg-purple-100 text-purple-600 flex items-center justify-center font-bold mb-3">
-                    <Stethoscope size={20} />
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm group-hover:text-purple-600 transition-colors">
-                    2. Espace CPN
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Dossiers de grossesse, consultations CPN 1 à 8, bilans et ordonnances.
-                  </p>
-                  <div className="mt-4 flex items-center text-xs font-bold text-purple-600 gap-1">
-                    Accéder <ArrowRight size={13} />
-                  </div>
-                </div>
-
-                <div 
-                  onClick={() => setActiveTab('delivery_room')}
-                  className="p-5 rounded-3xl bg-white border border-slate-200 hover:border-pink-300 hover:shadow-md transition-all cursor-pointer group"
-                >
-                  <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold mb-3">
-                    <Baby size={20} />
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors">
-                    3. Salle d'Accouchement
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Suivi du travail, enregistrement accouchement et création dossier nouveau-né.
-                  </p>
-                  <div className="mt-4 flex items-center text-xs font-bold text-emerald-600 gap-1">
-                    Accéder <ArrowRight size={13} />
-                  </div>
-                </div>
-
-                <div 
-                  onClick={() => setActiveTab('history')}
-                  className="p-5 rounded-3xl bg-white border border-slate-200 hover:border-pink-300 hover:shadow-md transition-all cursor-pointer group"
-                >
-                  <div className="w-10 h-10 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center font-bold mb-3">
-                    <History size={20} />
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">
-                    4. Historique Obstétrical
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Carnet obstétrical par patiente, CPN antérieures, naissances et impressions.
-                  </p>
-                  <div className="mt-4 flex items-center text-xs font-bold text-blue-600 gap-1">
-                    Accéder <ArrowRight size={13} />
-                  </div>
-                </div>
-              </div>
-
               {/* Real Active Admissions Table */}
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden mt-6">
-                <div className="p-6 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
                   <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                     <Activity size={16} className="text-pink-600" />
                     Parturientes Actives en Maternité

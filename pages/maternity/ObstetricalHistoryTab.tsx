@@ -30,6 +30,7 @@ import {
   orderBy 
 } from 'firebase/firestore';
 import { db } from '../../src/firebase';
+import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
 import { 
   PregnancyDossier, 
   CPNVisit, 
@@ -68,19 +69,36 @@ export const ObstetricalHistoryTab: React.FC<ObstetricalHistoryTabProps> = ({
     data: any;
   } | null>(null);
 
-  // Load all collections
+  // Load all collections (strictly scoped to current hospital tenant)
+  const activeTenantId = getActiveTenantId(user);
   useEffect(() => {
     const unsubPreg = onSnapshot(query(collection(db, 'pregnancy_dossiers'), orderBy('createdAt', 'desc')), (snap) => {
-      setPregnancies(snap.docs.map(d => ({ id: d.id, ...d.data() } as PregnancyDossier)));
+      setPregnancies(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as PregnancyDossier))
+          .filter(d => belongsToTenant(d, activeTenantId))
+      );
     });
     const unsubCpn = onSnapshot(query(collection(db, 'cpn_visits'), orderBy('date', 'desc')), (snap) => {
-      setCpnVisits(snap.docs.map(d => ({ id: d.id, ...d.data() } as CPNVisit)));
+      setCpnVisits(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as CPNVisit))
+          .filter(d => belongsToTenant(d, activeTenantId))
+      );
     });
     const unsubDeliv = onSnapshot(query(collection(db, 'maternity_deliveries'), orderBy('createdAt', 'desc')), (snap) => {
-      setDeliveries(snap.docs.map(d => ({ id: d.id, ...d.data() } as MaternityDelivery)));
+      setDeliveries(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as MaternityDelivery))
+          .filter(d => belongsToTenant(d, activeTenantId))
+      );
     });
     const unsubNewborns = onSnapshot(query(collection(db, 'newborns'), orderBy('createdAt', 'desc')), (snap) => {
-      setNewborns(snap.docs.map(d => ({ id: d.id, ...d.data() } as NewbornRecord)));
+      setNewborns(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as NewbornRecord))
+          .filter(d => belongsToTenant(d, activeTenantId))
+      );
     });
 
     return () => {
@@ -89,7 +107,7 @@ export const ObstetricalHistoryTab: React.FC<ObstetricalHistoryTabProps> = ({
       unsubDeliv();
       unsubNewborns();
     };
-  }, []);
+  }, [activeTenantId]);
 
   // Compute unique patients list who have any obstetrical event
   const patientDirectory = React.useMemo(() => {

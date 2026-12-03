@@ -31,6 +31,7 @@ import {
   orderBy 
 } from 'firebase/firestore';
 import { db, sanitizeData } from '../../src/firebase';
+import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 import { deductConsumablesForAct } from '../../src/utils/consumablesStock';
 import { 
   User, 
@@ -171,35 +172,42 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
     notes: 'Surveillance immédiate satisfaisante, mère et nouveau-né stables.'
   });
 
-  // Listen to maternity admissions
+  // Listen to maternity admissions (strictly scoped to current hospital tenant)
+  const activeTenantId = getActiveTenantId(user);
   useEffect(() => {
     const q = query(collection(db, 'maternity_admissions'), orderBy('createdAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as MaternityAdmission));
+      const list = snapshot.docs
+        .map(doc => ({ id: doc.id, ...doc.data() } as MaternityAdmission))
+        .filter(d => belongsToTenant(d, activeTenantId));
       setAdmissions(list);
     });
     return () => unsub();
-  }, []);
+  }, [activeTenantId]);
 
-  // Listen to maternity deliveries
+  // Listen to maternity deliveries (strictly scoped to current hospital tenant)
   useEffect(() => {
     const q = query(collection(db, 'maternity_deliveries'), orderBy('createdAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as MaternityDelivery));
+      const list = snapshot.docs
+        .map(doc => ({ id: doc.id, ...doc.data() } as MaternityDelivery))
+        .filter(d => belongsToTenant(d, activeTenantId));
       setDeliveries(list);
     });
     return () => unsub();
-  }, []);
+  }, [activeTenantId]);
 
-  // Listen to newborns
+  // Listen to newborns (strictly scoped to current hospital tenant)
   useEffect(() => {
     const q = query(collection(db, 'newborns'), orderBy('createdAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as NewbornRecord));
+      const list = snapshot.docs
+        .map(doc => ({ id: doc.id, ...doc.data() } as NewbornRecord))
+        .filter(d => belongsToTenant(d, activeTenantId));
       setNewborns(list);
     });
     return () => unsub();
-  }, []);
+  }, [activeTenantId]);
 
   // When initialPatient prop is supplied, prepopulate admission modal
   useEffect(() => {
@@ -227,7 +235,9 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
     try {
       const q = query(collection(db, 'patients'));
       const unsub = onSnapshot(q, (snapshot) => {
-        const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const list = snapshot.docs
+          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .filter(p => belongsToTenant(p, activeTenantId));
         const filtered = list.filter((p: any) => {
           const full = `${p.lastName || ''} ${p.firstName || ''} ${p.id || ''}`.toLowerCase();
           return full.includes(term.toLowerCase());

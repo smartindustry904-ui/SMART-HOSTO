@@ -43,6 +43,7 @@ import {
   orderBy 
 } from 'firebase/firestore';
 import { db, sanitizeData } from '../../src/firebase';
+import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 import { 
   User, 
   PregnancyDossier, 
@@ -203,25 +204,30 @@ export const CpnTab: React.FC<CpnTabProps> = ({
   const [appointmentTime, setAppointmentTime] = useState('09:00');
   const [appointmentReason, setAppointmentReason] = useState('Prochaine CPN');
 
-  // Load active pregnancies from Firestore
+  // Load active pregnancies from Firestore (strictly scoped to current hospital tenant)
+  const activeTenantId = getActiveTenantId(user);
   useEffect(() => {
     const q = query(collection(db, 'pregnancy_dossiers'), orderBy('updatedAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => ({ ...d.data(), id: d.id } as PregnancyDossier));
+      const list = snapshot.docs
+        .map(d => ({ ...d.data(), id: d.id } as PregnancyDossier))
+        .filter(d => belongsToTenant(d, activeTenantId));
       setActivePregnancies(list);
     });
     return () => unsub();
-  }, []);
+  }, [activeTenantId]);
 
-  // Load all CPN visits history
+  // Load all CPN visits history (strictly scoped to current hospital tenant)
   useEffect(() => {
     const q = query(collection(db, 'cpn_visits'), orderBy('date', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => ({ ...d.data(), id: d.id } as CPNVisit));
+      const list = snapshot.docs
+        .map(d => ({ ...d.data(), id: d.id } as CPNVisit))
+        .filter(d => belongsToTenant(d, activeTenantId));
       setCpnVisitsHistory(list);
     });
     return () => unsub();
-  }, []);
+  }, [activeTenantId]);
 
   // Calculate gestational age from DDR
   const calculateGestationalAge = (ddrString: string): number => {
@@ -364,7 +370,9 @@ export const CpnTab: React.FC<CpnTabProps> = ({
     try {
       const q = query(collection(db, 'patients'));
       const unsub = onSnapshot(q, (snapshot) => {
-        const patients = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const patients = snapshot.docs
+          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .filter(p => belongsToTenant(p, activeTenantId));
         const filtered = patients.filter((p: any) => {
           const full = `${p.lastName || ''} ${p.firstName || ''} ${p.phone || ''} ${p.id || ''} ${p.dmeId || ''}`.toLowerCase();
           return full.includes(term.toLowerCase());
