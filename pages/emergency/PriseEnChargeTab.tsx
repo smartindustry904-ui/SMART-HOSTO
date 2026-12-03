@@ -98,25 +98,15 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
     destinationDetails: ''
   });
 
+  // Auto-Redirect Guard: never display a dead-end "Aucun patient sélectionné" screen
+  React.useEffect(() => {
+    if (!encounter) {
+      onBackToList();
+    }
+  }, [encounter, onBackToList]);
+
   if (!encounter) {
-    return (
-      <div className="bg-white p-16 rounded-3xl border border-slate-200 text-center flex flex-col items-center justify-center space-y-4">
-        <div className="w-16 h-16 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center">
-          <Stethoscope size={32} />
-        </div>
-        <h3 className="text-lg font-black text-slate-800">Aucun patient sélectionné</h3>
-        <p className="text-xs text-slate-500 max-w-sm">
-          Veuillez sélectionner un patient dans la liste des Urgences pour ouvrir son espace de prise en charge.
-        </p>
-        <button
-          onClick={onBackToList}
-          className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
-        >
-          <ArrowLeft size={14} />
-          Retour à la liste des patients
-        </button>
-      </div>
-    );
+    return null;
   }
 
   const showNotification = (msg: string) => {

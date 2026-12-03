@@ -179,16 +179,14 @@ const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const consultationMenu = [
-    { id: 'dashboard', label: 'Tableau de Bord', icon: LayoutDashboard },
     { id: 'WAITING_ROOM', label: 'Salle d\'attente', icon: Users },
-    { id: 'CONSULTATION', label: 'Consultation', icon: Stethoscope },
     { id: 'HISTORY', label: 'Archives & Historique', icon: History },
     { id: 'APPOINTMENTS', label: 'Rendez-vous', icon: Calendar },
+    { id: 'dashboard', label: 'Tableau de Bord', icon: LayoutDashboard },
   ];
   
   const emergencyMenu = [
     { id: 'patients', label: 'Patients aux urgences', icon: Users },
-    { id: 'prise_en_charge', label: 'Prise en charge', icon: Stethoscope },
     { id: 'historique', label: 'Historique des passages', icon: History },
   ];
 
@@ -217,7 +215,6 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const inpatientMenu = [
     { id: 'beds', label: 'Lits d\'hospitalisation', icon: BedDouble },
-    { id: 'patient_bed', label: 'Lits de patient', icon: Activity },
     { id: 'requests', label: 'Demandes admission', icon: Bell },
     { id: 'history', label: 'Historique des séjours', icon: History },
   ];

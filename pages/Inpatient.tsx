@@ -194,6 +194,13 @@ const Inpatient: React.FC<InpatientProps> = ({
     setIsAdmissionModalOpen(true);
   };
 
+  // Auto-Redirect Guard: never land on patient_bed without an active selected bed
+  useEffect(() => {
+    if (currentTab === 'patient_bed' && !activeBedForWorkspace) {
+      handleTabChange('beds');
+    }
+  }, [currentTab, activeBedForWorkspace]);
+
   // Open "Lit de Patient" clinical tool
   const handleOpenPatientBed = (bed: Bed) => {
     setActiveBedForWorkspace(bed);
@@ -260,30 +267,22 @@ const Inpatient: React.FC<InpatientProps> = ({
               <span>Lits</span>
             </button>
 
-            {/* 2. Lit de Patient (Clinical Tool) */}
-            <button
-              onClick={() => {
-                if (activeBedForWorkspace) {
-                  handleTabChange('patient_bed');
-                } else if (occupiedBeds.length > 0) {
-                  handleOpenPatientBed(occupiedBeds[0]);
-                } else {
-                  window.dispatchEvent(new CustomEvent('app-notification', {
-                    detail: { message: "Aucun lit n'est actuellement occupé.", type: 'info' }
-                  }));
-                }
-              }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
-                currentTab === 'patient_bed'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : theme === 'dark'
-                  ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <Activity size={14} />
-              <span>Lit de Patient</span>
-            </button>
+            {/* 2. Contextual Lit de Patient tab (strictly visible only when a bed/patient is selected) */}
+            {activeBedForWorkspace && (
+              <button
+                onClick={() => handleTabChange('patient_bed')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
+                  currentTab === 'patient_bed'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : theme === 'dark'
+                    ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Activity size={14} />
+                <span>Lit de Patient ({activeBedForWorkspace.name})</span>
+              </button>
+            )}
 
             {/* 3. Demandes d'admission */}
             <button
@@ -344,35 +343,16 @@ const Inpatient: React.FC<InpatientProps> = ({
           />
         )}
 
-        {/* VIEW 2: OUTIL CLINIQUE « LITS DE PATIENT » */}
-        {currentTab === 'patient_bed' && (
-          activeBedForWorkspace ? (
-            <PatientBedWorkspace
-              bed={activeBedForWorkspace}
-              room={rooms.find(r => r.id === activeBedForWorkspace.roomId)}
-              currentUser={user}
-              onBackToBeds={() => handleTabChange('beds')}
-              onOpenDischargeModal={() => handleOpenDischargeModal(activeBedForWorkspace)}
-              theme={theme}
-            />
-          ) : (
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-16 text-center space-y-4">
-              <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-3xl flex items-center justify-center mx-auto">
-                <BedDouble size={32} />
-              </div>
-              <h3 className="text-lg font-black text-slate-900">Aucun lit patient sélectionné</h3>
-              <p className="text-sm text-slate-500 max-w-md mx-auto">
-                Veuillez sélectionner un lit occupé depuis la liste des lits pour ouvrir le suivi clinique (constantes, soins, observations).
-              </p>
-              <button
-                onClick={() => handleTabChange('beds')}
-                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-xs cursor-pointer inline-flex items-center gap-2"
-              >
-                <ArrowLeft size={16} />
-                <span>Voir les Lits d'Hospitalisation</span>
-              </button>
-            </div>
-          )
+        {/* VIEW 2: OUTIL CLINIQUE « LITS DE PATIENT » (Contextual — auto-redirects if unselected) */}
+        {currentTab === 'patient_bed' && activeBedForWorkspace && (
+          <PatientBedWorkspace
+            bed={activeBedForWorkspace}
+            room={rooms.find(r => r.id === activeBedForWorkspace.roomId)}
+            currentUser={user}
+            onBackToBeds={() => handleTabChange('beds')}
+            onOpenDischargeModal={() => handleOpenDischargeModal(activeBedForWorkspace)}
+            theme={theme}
+          />
         )}
 
         {/* VIEW 3: DEMANDES D'ADMISSION EN ATTENTE */}

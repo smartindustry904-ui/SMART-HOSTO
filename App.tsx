@@ -81,15 +81,15 @@ const App: React.FC = () => {
     }
   }, [isSidebarLocked]);
   const [activeSettingsTab, setActiveSettingsTab] = useState<'users' | 'roles' | 'establishment' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'appearance' | 'licence'>('users');
-  const [activeMaternityTab, setActiveMaternityTab] = useState<MaternitySubMenu>('dashboard');
-  const [activeConsultationTab, setActiveConsultationTab] = useState<ConsultationSubMenu>('dashboard');
+  const [activeMaternityTab, setActiveMaternityTab] = useState<MaternitySubMenu>('waiting_room');
+  const [activeConsultationTab, setActiveConsultationTab] = useState<ConsultationSubMenu>('WAITING_ROOM');
   const [activeEmergencyTab, setActiveEmergencyTab] = useState<EmergencySubMenu>('patients');
-  const [activeReceptionTab, setActiveReceptionTab] = useState<ReceptionSubMenu>('dashboard');
-  const [activeNurseTab, setActiveNurseTab] = useState<NurseSubMenu>('triage');
-  const [activeCashierTab, setActiveCashierTab] = useState<CashierSubMenu>('dashboard');
-  const [activeLabTab, setActiveLabTab] = useState<LabSubMenu>('dashboard');
-  const [activeInpatientTab, setActiveInpatientTab] = useState<InpatientSubMenu>('dashboard');
-  const [activePharmacyTab, setActivePharmacyTab] = useState<PharmacySubMenu>('dashboard');
+  const [activeReceptionTab, setActiveReceptionTab] = useState<ReceptionSubMenu>('triage');
+  const [activeNurseTab, setActiveNurseTab] = useState<NurseSubMenu>('soins');
+  const [activeCashierTab, setActiveCashierTab] = useState<CashierSubMenu>('pending');
+  const [activeLabTab, setActiveLabTab] = useState<LabSubMenu>('demandes');
+  const [activeInpatientTab, setActiveInpatientTab] = useState<InpatientSubMenu>('beds');
+  const [activePharmacyTab, setActivePharmacyTab] = useState<PharmacySubMenu>('prescriptions');
   const [activeAccountingTab, setActiveAccountingTab] = useState<AccountingSubMenu>('dashboard');
   const [notifications, setNotifications] = useState<{id: number, message: string, type: 'success' | 'error' | 'info'}[]>([]);
   const { establishment, cashierSettings: cashierSettingsGlobal, updateEstablishment } = useSettings();

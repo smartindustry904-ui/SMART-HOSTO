@@ -289,6 +289,13 @@ const Consultation: React.FC<ConsultationProps> = ({
   const [showActionsDropdown, setShowActionsDropdown] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
 
+  // Auto-Redirect Guard: never display an empty Consultation detail screen without a selected patient
+  useEffect(() => {
+    if (activeMenu === 'CONSULTATION' && !activePatient) {
+      setActiveMenu('WAITING_ROOM');
+    }
+  }, [activeMenu, activePatient, setActiveMenu]);
+
   // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -2882,8 +2889,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             />
           )}
 
-          {activeMenu === 'CONSULTATION' && (
-            activePatient ? (
+          {activeMenu === 'CONSULTATION' && activePatient && (
               <div className="w-full flex flex-col h-full space-y-2.5 animate-in fade-in duration-150">
                 {/* Compact Single-Row Patient Context Bar */}
                 {contextData && (
@@ -3208,23 +3214,6 @@ const Consultation: React.FC<ConsultationProps> = ({
                 </div>
 
               </div>
-            ) : (
-              <div className="h-full flex flex-col items-center justify-center text-center py-20 bg-white dark:bg-slate-900/90 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800">
-                <div className="w-20 h-20 bg-blue-50 dark:bg-blue-500/10 rounded-2xl flex items-center justify-center text-blue-600 dark:text-blue-400 mb-6">
-                  <ClipboardList size={40} />
-                </div>
-                <h2 className="text-2xl font-black text-slate-900 dark:text-white mb-2">Aucun patient actif</h2>
-                <p className="text-slate-500 dark:text-slate-400 max-w-md text-sm font-medium">
-                  Veuillez sélectionner un patient dans la salle d'attente pour commencer une nouvelle consultation.
-                </p>
-                <button 
-                  onClick={() => setActiveMenu('WAITING_ROOM')}
-                  className="mt-6 bg-blue-600 text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"
-                >
-                  Aller à la salle d'attente
-                </button>
-              </div>
-            )
           )}
 
           {(activeMenu === 'HISTORY' || activeMenu === 'PATIENT_DIRECTORY') && (

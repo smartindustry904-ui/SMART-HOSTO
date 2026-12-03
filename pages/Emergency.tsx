@@ -549,27 +549,27 @@ const Emergency: React.FC<EmergencyProps> = ({
               </span>
             </button>
 
-            {/* Tab: Prise en charge */}
-            <button
-              onClick={() => setActiveMenu('prise_en_charge')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer ${
-                activeMenu === 'prise_en_charge'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : theme === 'dark'
-                  ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Stethoscope size={13} className={activeMenu === 'prise_en_charge' ? 'text-white' : 'text-slate-400'} />
-              <span>Prise en charge</span>
-              {selectedEncounter && (
+            {/* Contextual Tab: Prise en charge (strictly visible only when a patient is selected) */}
+            {selectedEncounter && (
+              <button
+                onClick={() => setActiveMenu('prise_en_charge')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer ${
+                  activeMenu === 'prise_en_charge'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : theme === 'dark'
+                    ? 'bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:bg-slate-800'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Stethoscope size={13} className={activeMenu === 'prise_en_charge' ? 'text-white' : 'text-slate-400'} />
+                <span>Prise en charge</span>
                 <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded-full truncate max-w-[100px] ${
                   activeMenu === 'prise_en_charge' ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-500'
                 }`}>
                   {selectedEncounter.lastName}
                 </span>
-              )}
-            </button>
+              </button>
+            )}
 
             {/* Tab: Historique */}
             <button
