@@ -693,6 +693,7 @@ export interface EstablishmentConfig {
   customThemeColor?: string;
   themeMode?: 'light' | 'dark' | 'auto';
   displayDensity?: 'comfortable' | 'standard' | 'compact';
+  festiveModeDefault?: boolean;
   email?: string;
   city?: string;
   country?: string;

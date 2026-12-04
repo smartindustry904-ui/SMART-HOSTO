@@ -18,8 +18,12 @@ import {
   Zap,
   LogOut,
   Heart,
-  Loader2
+  Loader2,
+  Sparkles
 } from 'lucide-react';
+import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
+import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
+import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
 import { Role, User } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { SystemAlertsDropdown } from '../components/SystemAlertsDropdown';
@@ -37,6 +41,8 @@ interface ModuleSelectorProps {
 }
 
 const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, onLogout, onOpenProfile, theme, toggleTheme }) => {
+  const { isFestive } = useFestiveAmbiance();
+  const isDarkOrFestive = theme === 'dark' || isFestive;
   const [searchTerm, setSearchTerm] = useState('');
   const [showAlerts, setShowAlerts] = useState(false);
   
@@ -104,16 +110,22 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
   });
 
   return (
-    <div className={`h-screen max-h-screen ${theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#f1f5f9] text-slate-900'} selection:bg-blue-500/20 overflow-hidden font-sans relative flex flex-col transition-colors duration-300`}>
-      {/* Ambient Background Glows */}
-      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <div className={`absolute -top-40 -left-40 w-[550px] h-[550px] rounded-full blur-[150px] ${theme === 'dark' ? 'bg-blue-600/10' : 'bg-blue-400/15'}`} />
-        <div className={`absolute -bottom-40 -right-40 w-[550px] h-[550px] rounded-full blur-[150px] ${theme === 'dark' ? 'bg-emerald-600/10' : 'bg-emerald-400/15'}`} />
-      </div>
+    <div className={`h-screen max-h-screen ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#f1f5f9] text-slate-900'} selection:bg-blue-500/20 overflow-hidden font-sans relative flex flex-col transition-colors duration-500`}>
+      {/* Festive Starry Night, Crescent Moon & Fir-Tree Skyline OR Ambient Glows */}
+      {isFestive ? (
+        <WinterNightBackdrop variant="landing" />
+      ) : (
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <div className={`absolute -top-40 -left-40 w-[550px] h-[550px] rounded-full blur-[150px] ${theme === 'dark' ? 'bg-blue-600/10' : 'bg-blue-400/15'}`} />
+          <div className={`absolute -bottom-40 -right-40 w-[550px] h-[550px] rounded-full blur-[150px] ${theme === 'dark' ? 'bg-emerald-600/10' : 'bg-emerald-400/15'}`} />
+        </div>
+      )}
 
       {/* Unified Top Navigation with 3D Elevation & Specular Rim */}
       <header className={`relative h-20 sm:h-22 border-b backdrop-blur-xl flex items-center justify-between px-6 sm:px-10 shrink-0 z-50 transition-all ${
-        theme === 'dark' 
+        isFestive
+          ? 'bg-gradient-to-b from-[#0d1730]/92 to-[#091124]/90 border-sky-300/20 text-white shadow-[0_12px_36px_-6px_rgba(2,6,23,0.85),inset_0_1px_0_0_rgba(253,230,138,0.2)]'
+          : theme === 'dark' 
           ? 'bg-gradient-to-b from-[#171a26] to-[#0f111a] border-white/15 text-white shadow-[0_12px_36px_-6px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.18)]' 
           : 'bg-gradient-to-b from-white to-slate-50/95 border-slate-200/90 text-slate-900 shadow-[0_8px_24px_-4px_rgba(15,23,42,0.06),inset_0_1px_0_0_rgba(255,255,255,1)]'
       }`}>
@@ -160,7 +172,10 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Global Festive Mode Toggle */}
+            <FestiveToggleButton variant="pill" theme={theme} />
+
             {/* Theme Toggle */}
             <button 
               onClick={toggleTheme}
@@ -253,10 +268,18 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
           <div className="max-w-[1560px] mx-auto">
             {/* Compact Institutional Section Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5 px-1">
-              <h2 className={`text-sm sm:text-base font-black uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                Services & Modules Actifs ({filteredModules.length})
-              </h2>
-              <span className={`text-xs font-semibold ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-500'}`}>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className={`text-sm sm:text-base font-black uppercase tracking-wider ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
+                  Services & Modules Actifs ({filteredModules.length})
+                </h2>
+                {isFestive && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-300/12 text-amber-200 border border-amber-200/30">
+                    <Sparkles size={11} className="text-amber-300" />
+                    Joyeuses Fêtes de fin d'année
+                  </span>
+                )}
+              </div>
+              <span className={`text-xs font-semibold ${isDarkOrFestive ? 'text-slate-300' : 'text-slate-500'}`}>
                 {new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
               </span>
             </div>
@@ -295,10 +318,12 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
                       transition={{ delay: idx * 0.025 }}
                       onClick={() => onSelectModule(module.role as Role)}
                       className={`group relative flex flex-col p-7 rounded-[28px] border transition-all duration-300 text-left h-full overflow-hidden ${
-                        theme === 'dark' 
+                        isFestive
+                          ? 'bg-gradient-to-b from-[#111c36]/95 to-[#0b1326]/95 border-amber-200/25 hover:border-sky-300/60 festive-card-rim backdrop-blur-md'
+                          : theme === 'dark' 
                           ? 'bg-gradient-to-b from-[#181b28] to-[#0e1018] border-white/15 hover:border-blue-400/60 shadow-[0_14px_34px_-6px_rgba(0,0,0,0.75),inset_0_1px_0_0_rgba(255,255,255,0.16)] hover:shadow-[0_20px_44px_-8px_rgba(37,99,235,0.35),inset_0_1px_0_0_rgba(255,255,255,0.3)]' 
                           : 'bg-gradient-to-b from-white to-slate-50/90 border-slate-200/90 shadow-[0_10px_28px_-6px_rgba(15,23,42,0.07),inset_0_1px_0_0_rgba(255,255,255,1)] hover:shadow-[0_20px_40px_-8px_rgba(37,99,235,0.18)] hover:border-blue-400/80'
-                      } ${isSpecial && theme === 'light' ? 'from-slate-50 to-slate-100/80' : ''} hover:-translate-y-1.5 cursor-pointer`}
+                      } ${isSpecial && theme === 'light' && !isFestive ? 'from-slate-50 to-slate-100/80' : ''} hover:-translate-y-1.5 cursor-pointer`}
                     >
                       {/* Top Specular Shiny Rim Highlight */}
                       <div className="absolute inset-x-8 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/30 dark:via-blue-400/40 to-transparent opacity-70 group-hover:opacity-100 pointer-events-none transition-opacity" />

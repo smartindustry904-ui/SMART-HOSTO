@@ -34,6 +34,9 @@ import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { collection, query, onSnapshot, orderBy, doc, getDoc } from 'firebase/firestore';
 import { applyTheme } from './constants/themes';
 import { getActiveTenantId, belongsToTenant } from './src/utils/tenant';
+import { useFestiveAmbiance } from './contexts/FestiveAmbianceContext';
+import { WinterNightBackdrop } from './components/festive/WinterNightBackdrop';
+import { SnowfallOverlay } from './components/festive/SnowfallOverlay';
 
 const ModuleLoadingFallback: React.FC<{ theme: 'light' | 'dark' }> = ({ theme }) => (
   <div className={`min-h-[60vh] flex flex-col items-center justify-center p-8 transition-colors ${theme === 'dark' ? 'text-zinc-300' : 'text-slate-700'}`}>
@@ -93,6 +96,21 @@ const App: React.FC = () => {
   const [activeAccountingTab, setActiveAccountingTab] = useState<AccountingSubMenu>('dashboard');
   const [notifications, setNotifications] = useState<{id: number, message: string, type: 'success' | 'error' | 'info'}[]>([]);
   const { establishment, cashierSettings: cashierSettingsGlobal, updateEstablishment } = useSettings();
+  const { isFestive, setIntensity, applyFacilityDefault } = useFestiveAmbiance();
+
+  // Sync facility default festive ambiance from hospital_config (Dec/Jan admin setting)
+  useEffect(() => {
+    applyFacilityDefault(establishment?.festiveModeDefault);
+  }, [establishment?.festiveModeDefault, applyFacilityDefault]);
+
+  // Adaptive snowfall throttling: full atmosphere on Landing & ModuleSelector, 80% reduced inside clinical/billing modules
+  useEffect(() => {
+    if (!user || !currentModule || currentModule === 'DASHBOARD') {
+      setIntensity('full');
+    } else {
+      setIntensity('clinical');
+    }
+  }, [user, currentModule, setIntensity]);
   const { services: hospitalServicesList, loading: hospitalServicesLoading } = useHospitalServices();
   const hospitalLicense = useHospitalLicense(user, establishment);
   const { roles: customRoles } = useCustomRoles(user);
@@ -942,7 +960,10 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`min-h-screen flex transition-colors duration-300 ${theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#F1F5F9] text-slate-900'}`}>
+    <div className={`min-h-screen flex transition-colors duration-300 relative ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#F1F5F9] text-slate-900'}`}>
+      {/* Global Festive Winter Night Backdrop (behind clinical modules) & Adaptive Snowfall Overlay */}
+      {isFestive && currentModule !== 'DASHBOARD' && <WinterNightBackdrop variant="app" />}
+      {isFestive && <SnowfallOverlay />}
       {inspectingTenant && isUserSuperAdmin(user) && (
         <div className="fixed top-0 left-0 right-0 z-[100] bg-gradient-to-r from-purple-900/95 via-rose-900/95 to-slate-900/95 backdrop-blur-md border-b border-white/15 text-white text-xs font-bold px-4 py-2 flex items-center justify-between shadow-xl">
           <div className="flex items-center gap-2.5">

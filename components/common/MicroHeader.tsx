@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Home, ArrowLeft, LucideIcon, Wifi, WifiOff } from 'lucide-react';
 import { Breadcrumbs, BreadcrumbItem } from './Breadcrumbs';
 import { Avatar } from './Avatar';
+import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
+import { FestiveToggleButton } from '../festive/FestiveToggleButton';
 
 export interface QuickStatItem {
   label: string;
@@ -38,7 +40,8 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
   theme = 'light',
   className = ''
 }) => {
-  const isDark = theme === 'dark';
+  const { isFestive } = useFestiveAmbiance();
+  const isDark = theme === 'dark' || isFestive;
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -57,7 +60,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
   return (
     <header 
       className={`micro-header-compact relative h-[44px] min-h-[44px] sm:h-[48px] sm:min-h-[48px] flex items-center justify-between px-3 sm:px-4 rounded-xl border mb-2 shrink-0 transition-all duration-300 z-20 gap-2.5 overflow-hidden ${
-        isDark 
+        isFestive
+          ? 'bg-gradient-to-b from-[#111c36]/95 to-[#0b1326]/95 border-amber-200/25 text-slate-100 shadow-[0_8px_22px_-6px_rgba(2,6,23,0.85),0_0_16px_-4px_rgba(125,211,252,0.18),inset_0_1px_0_0_rgba(253,230,138,0.2)]'
+          : isDark 
           ? 'bg-gradient-to-b from-[#171a26] to-[#0f111a] border-white/15 text-zinc-100 shadow-[0_8px_20px_-6px_rgba(0,0,0,0.8),0_0_14px_-4px_rgba(59,130,246,0.12),inset_0_1px_0_0_rgba(255,255,255,0.2)]' 
           : 'bg-gradient-to-b from-white to-slate-50/90 border-slate-200/90 text-slate-900 backdrop-blur-xl shadow-[0_4px_14px_-4px_rgba(15,23,42,0.06),inset_0_1px_0_0_#ffffff]'
       } ${className}`}
@@ -198,6 +203,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
             </>
           )}
         </div>
+
+        {/* Global Mode Fêtes Toggle next to User Profile */}
+        <FestiveToggleButton variant="compact" theme={theme} />
 
         {/* User Profile Pill (Clickable -> Opens Mon Profil & Mes Finances) */}
         {user?.name && (

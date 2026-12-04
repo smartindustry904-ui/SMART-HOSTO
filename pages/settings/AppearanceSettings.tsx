@@ -16,8 +16,10 @@ import {
   CreditCard, 
   Activity,
   Layers,
-  CheckCircle2
+  CheckCircle2,
+  Snowflake
 } from 'lucide-react';
+import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { EstablishmentConfig } from '../../types';
 import { THEME_LIST, THEMES, ThemeColor, applyTheme, generateThemeShades } from '../../constants/themes';
 import { db, sanitizeData } from '../../src/firebase';
@@ -55,6 +57,12 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
   const [density, setDensity] = useState<'comfortable' | 'standard' | 'compact'>(
     establishment.displayDensity || 'standard'
   );
+
+  // Facility-wide Festive Ambiance default (Dec/Jan)
+  const [festiveModeDefault, setFestiveModeDefault] = useState<boolean>(
+    Boolean(establishment.festiveModeDefault)
+  );
+  const { setFestive } = useFestiveAmbiance();
 
   // Generated Shades for custom preview
   const customShades = React.useMemo(() => {
@@ -115,7 +123,8 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
         theme: selectedTheme,
         customThemeColor: selectedTheme === 'custom' ? customHex : establishment.customThemeColor,
         themeMode: themeMode,
-        displayDensity: density
+        displayDensity: density,
+        festiveModeDefault: festiveModeDefault
       };
 
       setEstablishment(updatedConfig);
@@ -278,6 +287,37 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
                 Garde
               </div>
             </div>
+          </button>
+        </div>
+        {/* Facility-wide End-of-Year Festive Ambiance Default (Dec / Jan) */}
+        <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+              <Snowflake size={20} />
+            </div>
+            <div>
+              <p className="text-sm font-black text-slate-900">
+                Ambiance Fêtes de Fin d'Année par défaut (Décembre / Janvier)
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Active par défaut le thème Nuit d'Hiver (ciel étoilé, lune, sapins et neige douce) pour l'établissement. Chaque utilisateur reste libre de l'activer ou le désactiver depuis la barre supérieure.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !festiveModeDefault;
+              setFestiveModeDefault(next);
+              setFestive(next);
+            }}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-all shrink-0 cursor-pointer ${
+              festiveModeDefault
+                ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/80'
+            }`}
+          >
+            {festiveModeDefault ? 'Activé par défaut' : 'Désactivé par défaut'}
           </button>
         </div>
       </div>

@@ -59,6 +59,8 @@ import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { useHospitalServices, useSettings } from '../hooks/useSettings';
 import { isModuleActiveAndAvailable, isUserAuthorizedForModule } from '../src/config/modules';
 import { useCustomRoles } from '../hooks/useCustomRoles';
+import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
+import { SidebarPineDecor, FestiveLogoAccent } from './festive/SidebarPineDecor';
 
 interface SidebarProps {
   user: User;
@@ -236,6 +238,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const { services } = useHospitalServices();
   const { establishment } = useSettings();
+  const { isFestive } = useFestiveAmbiance();
 
   const { roles: customRoles } = useCustomRoles(user);
 
@@ -300,7 +303,9 @@ const Sidebar: React.FC<SidebarProps> = ({
           left: '16px'
         }}
         className={`fixed z-50 transition-all duration-300 rounded-[28px] ${
-          theme === 'dark' 
+          isFestive
+            ? 'bg-gradient-to-b from-[#0e1933]/96 to-[#070d1d]/96 border-amber-200/25 shadow-[0_24px_50px_-12px_rgba(2,6,23,0.92),0_0_26px_-6px_rgba(125,211,252,0.22),inset_0_1px_0_0_rgba(253,230,138,0.22)]'
+            : theme === 'dark' 
             ? 'bg-gradient-to-b from-[#171a26] to-[#0d0f17] border-white/15 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.9),0_0_30px_-5px_rgba(59,130,246,0.12),inset_0_1px_0_0_rgba(255,255,255,0.22)]' 
             : 'bg-gradient-to-b from-white to-slate-50/95 border-slate-200/90 shadow-[0_20px_45px_-10px_rgba(15,23,42,0.09),inset_0_1px_0_0_#ffffff]'
         } backdrop-blur-2xl border overflow-hidden flex flex-col`}
@@ -321,14 +326,15 @@ const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center gap-3">
               <button 
                 onClick={() => setRole('DASHBOARD')}
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group cursor-pointer ${
-                  theme === 'dark' 
+                className={`relative w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group cursor-pointer ${
+                  theme === 'dark' || isFestive
                     ? 'bg-gradient-to-br from-blue-500 to-blue-700 text-white border border-blue-400/50 shadow-[0_8px_20px_rgba(37,99,235,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]' 
                     : 'bg-gradient-to-br from-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25'
                 }`}
                 title="Accueil / Tableau de bord"
               >
                 <Home size={22} className="group-hover:scale-110 transition-transform" />
+                <FestiveLogoAccent />
               </button>
               {isExpanded && (
                 <div className="flex flex-col">
@@ -597,6 +603,9 @@ const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         </div>
+
+        {/* Minimalist Snow-Dusted Pine Trees & Warm Fairy Lights Silhouette */}
+        <SidebarPineDecor />
       </motion.div>
     </>
   );

@@ -17,7 +17,11 @@ import { Role, User as UserType } from '../types';
 import { auth, db, sanitizeData } from '../src/firebase';
 import { signInAnonymously } from 'firebase/auth';
 import { collection, getDocs, getDocsFromCache, doc, setDoc, getDoc } from 'firebase/firestore';
-import { ShieldCheck, HelpCircle } from 'lucide-react';
+import { ShieldCheck, HelpCircle, Sparkles } from 'lucide-react';
+import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
+import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
+import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
+import { SnowfallOverlay } from '../components/festive/SnowfallOverlay';
 
 interface LandingProps {
   onLogin: (user: UserType) => void;
@@ -26,6 +30,8 @@ interface LandingProps {
 }
 
 const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
+  const { isFestive } = useFestiveAmbiance();
+  const isDarkOrFestive = theme === 'dark' || isFestive;
   const [showLogin, setShowLogin] = useState(false);
   const [lang, setLang] = useState<'FR' | 'EN'>('FR');
   const [username, setUsername] = useState('');
@@ -471,27 +477,37 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
   };
 
   return (
-    <div className={`h-screen max-h-screen ${theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#f1f5f9] text-slate-900'} selection:bg-blue-500/30 overflow-hidden font-sans relative flex flex-col transition-colors duration-300`}>
-      {/* Immersive Background System */}
-      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-        {/* Background Image Layer */}
-        <div className="absolute inset-0 z-0">
-          <img 
-            src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=2000&auto=format&fit=crop" 
-            alt="Medical Facility Background"
-            className={`w-full h-full object-cover mix-blend-overlay scale-105 transition-opacity duration-1000 ${theme === 'dark' ? 'opacity-20' : 'opacity-10'}`}
-            referrerPolicy="no-referrer"
-          />
-          <div className={`absolute inset-0 bg-gradient-to-b ${theme === 'dark' ? 'from-[#050508] via-[#050508]/60 to-[#050508]' : 'from-slate-100/90 via-white/60 to-slate-100/90'}`}></div>
-        </div>
+    <div className={`h-screen max-h-screen ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#f1f5f9] text-slate-900'} selection:bg-blue-500/30 overflow-hidden font-sans relative flex flex-col transition-colors duration-500`}>
+      {/* Festive Winter Night Scene & Atmospheric Snowfall */}
+      {isFestive ? (
+        <>
+          <WinterNightBackdrop variant="landing" />
+          <SnowfallOverlay intensity="full" />
+        </>
+      ) : (
+        /* Immersive Background System */
+        <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
+          {/* Background Image Layer */}
+          <div className="absolute inset-0 z-0">
+            <img 
+              src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=2000&auto=format&fit=crop" 
+              alt="Medical Facility Background"
+              className={`w-full h-full object-cover mix-blend-overlay scale-105 transition-opacity duration-1000 ${theme === 'dark' ? 'opacity-20' : 'opacity-10'}`}
+              referrerPolicy="no-referrer"
+            />
+            <div className={`absolute inset-0 bg-gradient-to-b ${theme === 'dark' ? 'from-[#050508] via-[#050508]/60 to-[#050508]' : 'from-slate-100/90 via-white/60 to-slate-100/90'}`}></div>
+          </div>
 
-        <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] ${theme === 'dark' ? 'bg-blue-600/15' : 'bg-blue-300/20'} rounded-full blur-[140px] animate-pulse`}></div>
-        <div className={`absolute bottom-[-10%] right-[-10%] w-[60%] h-[60%] ${theme === 'dark' ? 'bg-emerald-600/10' : 'bg-emerald-300/15'} rounded-full blur-[160px]`}></div>
-      </div>
+          <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] ${theme === 'dark' ? 'bg-blue-600/15' : 'bg-blue-300/20'} rounded-full blur-[140px] animate-pulse`}></div>
+          <div className={`absolute bottom-[-10%] right-[-10%] w-[60%] h-[60%] ${theme === 'dark' ? 'bg-emerald-600/10' : 'bg-emerald-300/15'} rounded-full blur-[160px]`}></div>
+        </div>
+      )}
 
       {/* Navigation */}
       <nav className={`relative z-50 flex items-center justify-between px-6 sm:px-10 h-20 sm:h-22 border-b backdrop-blur-xl transition-all ${
-        theme === 'dark' 
+        isFestive
+          ? 'bg-gradient-to-b from-[#0d1730]/92 to-[#091124]/90 border-sky-300/20 shadow-[0_12px_36px_-6px_rgba(2,6,23,0.85),inset_0_1px_0_0_rgba(253,230,138,0.2)]'
+          : theme === 'dark' 
           ? 'bg-gradient-to-b from-[#171a26]/95 to-[#0f111a]/95 border-white/15 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.18)]' 
           : 'bg-gradient-to-b from-white/95 to-slate-50/95 border-slate-200/90 shadow-[0_8px_24px_-4px_rgba(15,23,42,0.06)]'
       }`}>
@@ -515,7 +531,9 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3.5 sm:gap-4">
+        <div className="flex items-center gap-2.5 sm:gap-3.5">
+          <FestiveToggleButton variant="pill" theme={theme} />
+
           <button 
             onClick={toggleTheme}
             className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all border cursor-pointer ${
@@ -562,18 +580,26 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
             className="space-y-8"
           >
             <div className="space-y-4">
-              <span className={`inline-flex items-center gap-2 px-3 py-1 text-[11px] font-bold uppercase tracking-wider rounded-lg border ${
-                theme === 'dark' 
-                  ? 'bg-slate-800/80 text-slate-300 border-white/15' 
-                  : 'bg-slate-100 text-slate-700 border-slate-200'
-              }`}>
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                {lang === 'FR' ? "Système d'Information Hospitalier (SIH)" : 'Hospital Information System (HIS)'}
-              </span>
-              <h1 className={`text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                SmartHosto <span className="text-blue-600">SIH</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center gap-2 px-3 py-1 text-[11px] font-bold uppercase tracking-wider rounded-lg border ${
+                  isDarkOrFestive 
+                    ? 'bg-slate-800/80 text-slate-200 border-sky-300/20' 
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  {lang === 'FR' ? "Système d'Information Hospitalier (SIH)" : 'Hospital Information System (HIS)'}
+                </span>
+                {isFestive && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold rounded-lg border border-amber-200/35 bg-amber-300/10 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.18)]">
+                    <Sparkles size={12} className="text-amber-300" />
+                    {lang === 'FR' ? "Joyeuses Fêtes de fin d'année" : 'Season’s Greetings'}
+                  </span>
+                )}
+              </div>
+              <h1 className={`text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
+                SmartHosto <span className={isFestive ? 'text-sky-400' : 'text-blue-600'}>SIH</span>
               </h1>
-              <p className={`text-sm sm:text-base font-medium max-w-lg leading-relaxed ${theme === 'dark' ? 'text-zinc-300' : 'text-slate-600'}`}>
+              <p className={`text-sm sm:text-base font-medium max-w-lg leading-relaxed ${isDarkOrFestive ? 'text-slate-300' : 'text-slate-600'}`}>
                 {content.heroDesc}
               </p>
             </div>
@@ -596,13 +622,15 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 { label: lang === 'FR' ? 'Gestion & Caisse' : 'Billing', val: 'Audit', sub: lang === 'FR' ? 'Facturation & Séjours' : 'Cashier & Inpatient' }
               ].map((m, i) => (
                 <div key={i} className={`p-3.5 border rounded-2xl transition-all ${
-                  theme === 'dark' 
+                  isFestive
+                    ? 'bg-[#0e172c]/90 backdrop-blur-md border-amber-200/25 festive-card-rim'
+                    : theme === 'dark' 
                     ? 'bg-[#121622] border-white/10' 
                     : 'bg-white border-slate-200/90 shadow-2xs'
                 }`}>
-                  <p className={`text-lg font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{m.val}</p>
-                  <p className={`text-xs font-bold mt-0.5 ${theme === 'dark' ? 'text-blue-400' : 'text-blue-600'}`}>{m.label}</p>
-                  <p className={`text-[11px] font-medium mt-0.5 ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-500'}`}>{m.sub}</p>
+                  <p className={`text-lg font-black ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>{m.val}</p>
+                  <p className={`text-xs font-bold mt-0.5 ${isFestive ? 'text-sky-300' : theme === 'dark' ? 'text-blue-400' : 'text-blue-600'}`}>{m.label}</p>
+                  <p className={`text-[11px] font-medium mt-0.5 ${isDarkOrFestive ? 'text-slate-400' : 'text-slate-500'}`}>{m.sub}</p>
                 </div>
               ))}
             </div>
@@ -616,7 +644,9 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
             className="relative hidden lg:block"
           >
             <div className={`rounded-[32px] p-3.5 border overflow-hidden relative ${
-              theme === 'dark' 
+              isFestive
+                ? 'bg-gradient-to-b from-[#121e3b]/95 to-[#091124]/95 border-amber-200/30 festive-card-rim'
+                : theme === 'dark' 
                 ? 'bg-gradient-to-b from-[#1a1d2d] to-[#0d0f17] border-white/20 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_0_rgba(255,255,255,0.22)]' 
                 : 'bg-white/95 border-slate-200/90 shadow-2xl'
             }`}>
@@ -686,10 +716,10 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
       </main>
 
       {/* Footer */}
-      <footer className={`relative z-20 px-6 sm:px-10 py-4 border-t backdrop-blur-md flex justify-between items-center ${theme === 'dark' ? 'border-white/15 bg-[#0a0c12]/90' : 'border-slate-200/80 bg-white/90'}`}>
-        <p className={`text-xs sm:text-sm font-semibold ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-600'}`}>{content.footerDesc}</p>
+      <footer className={`relative z-20 px-6 sm:px-10 py-4 border-t backdrop-blur-md flex justify-between items-center ${isFestive ? 'border-sky-300/20 bg-[#070d1d]/85' : theme === 'dark' ? 'border-white/15 bg-[#0a0c12]/90' : 'border-slate-200/80 bg-white/90'}`}>
+        <p className={`text-xs sm:text-sm font-semibold ${isDarkOrFestive ? 'text-slate-300' : 'text-slate-600'}`}>{content.footerDesc}</p>
         <div className="flex gap-3 items-center">
-           <span className={`text-xs sm:text-sm font-bold ${theme === 'dark' ? 'text-zinc-300' : 'text-slate-700'}`}>Système Opérationnel</span>
+           <span className={`text-xs sm:text-sm font-bold ${isDarkOrFestive ? 'text-slate-200' : 'text-slate-700'}`}>Système Opérationnel</span>
            <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse"></div>
         </div>
       </footer>
@@ -704,7 +734,9 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
               animate={{ opacity: 1, scale: 1 }} 
               exit={{ opacity: 0, scale: 0.96 }} 
               className={`relative w-full max-w-md rounded-[32px] p-8 sm:p-10 border ${
-                theme === 'dark' 
+                isFestive
+                  ? 'bg-gradient-to-b from-[#111c36] to-[#091124] border-amber-200/30 text-white festive-card-rim'
+                  : theme === 'dark' 
                   ? 'bg-gradient-to-b from-[#181b28] to-[#0d0f17] border-white/20 text-white shadow-[0_24px_60px_rgba(0,0,0,0.9),inset_0_1px_0_0_rgba(255,255,255,0.2)]' 
                   : 'bg-white text-slate-900 shadow-2xl border-slate-200'
               }`}
