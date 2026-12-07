@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.env
+.env.*
+*.log
+*.msix
+msix-build
+store-screenshots
+temp_flow.json
+.firebase

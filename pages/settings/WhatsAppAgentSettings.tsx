@@ -257,6 +257,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     businessAccountId: '',
     accessToken: '',
     verifyToken: '',
+    nvidiaApiKey: '',
+    nvidiaModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     geminiApiKey: '',
     geminiModel: 'gemini-3.5-flash',
     voiceEnabled: true,
@@ -380,6 +382,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
             businessAccountId: data.businessAccountId || '',
             accessToken: data.accessToken || '',
             verifyToken: data.verifyToken || '',
+            nvidiaApiKey: '',
+            nvidiaModel: data.nvidiaModel || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
             geminiApiKey: data.geminiApiKey || '',
             geminiModel: data.geminiModel || 'gemini-3.5-flash',
             voiceEnabled: data.voiceEnabled !== undefined ? Boolean(data.voiceEnabled) : true,
@@ -916,11 +920,14 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     e.preventDefault();
     setIsSavingConfig(true);
     try {
-      const payload = {
+      const payload: any = {
         ...config,
         allowUnregisteredPreview: false,
         updatedAt: new Date().toISOString()
       };
+      if (!String(payload.nvidiaApiKey || '').trim()) {
+        delete payload.nvidiaApiKey;
+      }
       await setDoc(doc(db, 'whatsapp_config', 'settings'), sanitizeData(payload), { merge: true });
       await fetch(getApiUrl('/api/whatsapp/config'), {
         method: 'POST',
@@ -2328,6 +2335,36 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                           type="text"
                           value={config.businessAccountId}
                           onChange={e => setConfig({ ...config, businessAccountId: e.target.value })}
+                          className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
+                            isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] text-[#667781] block mb-1">Modèle IA (NVIDIA Nemotron)</label>
+                        <select
+                          value={config.nvidiaModel}
+                          onChange={e => setConfig({ ...config, nvidiaModel: e.target.value })}
+                          className={`w-full px-3 py-2 rounded-xl text-xs border ${
+                            isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                          }`}
+                        >
+                          <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">Nemotron 3.5 Super VL 120B (Recommandé)</option>
+                          <option value="nvidia/nemotron-3.5-lightning-30b-a3b">Nemotron 3.5 Lightning 30B (Ultra-Rapide)</option>
+                          <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron 3 Ultra 550B (Raisonnement Max)</option>
+                          <option value="nvidia/nemotron-3.5-bolt-e4b">Nemotron 3.5 Bolt 4B (Léger)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-[#667781] block mb-1">Clé API NVIDIA (optionnel — gérée sur Cloud Run)</label>
+                        <input
+                          type="password"
+                          value={config.nvidiaApiKey}
+                          onChange={e => setConfig({ ...config, nvidiaApiKey: e.target.value })}
+                          placeholder="nvapi-... (laisser vide = variable Cloud Run)"
                           className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
                             isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
                           }`}

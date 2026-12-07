@@ -210,6 +210,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
         content: res.text,
         timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         engine: res.engine,
+        modelUsed: res.modelUsed,
         reportTitle: reportTitle || text.slice(0, 48),
       };
       setMessages((prev) => [...prev, aiMsg]);
@@ -360,7 +361,12 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
                     {/* Export & Share Bar on every BI Analyst response */}
                     <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-bold text-slate-400">
-                        {msg.engine === 'gemini' ? '✨ Gemini BI Live' : '📊 Moteur BI Temps Réel'} • {msg.timestamp}
+                        {msg.engine === 'nemotron'
+                          ? `⚡ NVIDIA Nemotron (${(msg.modelUsed || 'nemotron-3.5-super-vl-120b-a12b').split('/').pop()})`
+                          : msg.engine === 'gemini'
+                          ? '✨ Gemini BI Live'
+                          : '📊 Moteur BI Temps Réel'}{' '}
+                        • {msg.timestamp}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button

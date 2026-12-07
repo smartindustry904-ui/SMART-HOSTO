@@ -1165,8 +1165,22 @@ app.post(['/api/staff/:id/change-password', '/staff/:id/change-password'], async
   }
 });
 
+// Dynamic Public Base URL for Google Cloud Run / Render / Custom Domain
+function getPublicBaseUrl(req?: express.Request): string {
+  const configured = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (req) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    if (host && !host.includes('localhost') && !host.includes('127.0.0.1')) {
+      return `${proto}://${host}`;
+    }
+  }
+  return 'https://smart-hosto.onrender.com';
+}
+
 // ==========================================
-// WHATSAPP STAFF AGENT (META CLOUD API + GEMINI AI)
+// WHATSAPP STAFF AGENT (META CLOUD API + NVIDIA NEMOTRON AI)
 // ==========================================
 interface WhatsAppAgentConfig {
   enabled: boolean;
@@ -1174,6 +1188,8 @@ interface WhatsAppAgentConfig {
   businessAccountId: string;
   accessToken: string;
   verifyToken: string;
+  nvidiaApiKey: string;
+  nvidiaModel: string;
   geminiApiKey: string;
   geminiModel: string;
   voiceEnabled: boolean;
@@ -1188,6 +1204,74 @@ interface WhatsAppAgentConfig {
   emergencyPhone?: string;
   systemPrompt: string;
   updatedAt?: string;
+}
+
+const DEFAULT_NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+const NVIDIA_NIM_CHAT_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+
+function stripThinkingBlocks(raw: string): string {
+  return String(raw || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+}
+
+async function callNvidiaNemotronChat(options: {
+  apiKey: string;
+  primaryModel?: string;
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  temperature?: number;
+  maxTokens?: number;
+  jsonMode?: boolean;
+}): Promise<{ text: string; modelUsed: string } | null> {
+  const key = String(options.apiKey || '').trim();
+  if (!key) return null;
+
+  const primary = String(options.primaryModel || process.env.NVIDIA_MODEL || DEFAULT_NVIDIA_MODEL).trim();
+  const modelsToTry = [
+    primary,
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'nvidia/nemotron-3.5-bolt-e4b'
+  ].filter((v, i, a) => v && a.indexOf(v) === i);
+
+  for (const model of modelsToTry) {
+    try {
+      const payload: any = {
+        model,
+        messages: options.messages,
+        temperature: options.temperature ?? 0.25,
+        max_tokens: options.maxTokens ?? 2048,
+        chat_template_kwargs: { enable_thinking: false }
+      };
+      if (options.jsonMode) {
+        payload.response_format = { type: 'json_object' };
+      }
+
+      const resp = await fetch(NVIDIA_NIM_CHAT_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const rawContent = data?.choices?.[0]?.message?.content;
+        const cleaned = stripThinkingBlocks(typeof rawContent === 'string' ? rawContent : '');
+        if (cleaned) {
+          return { text: cleaned, modelUsed: model };
+        }
+      } else {
+        const errText = await resp.text().catch(() => '');
+        console.warn(`[NVIDIA NIM] Model ${model} returned ${resp.status}:`, errText.slice(0, 300));
+      }
+    } catch (err: any) {
+      console.warn(`[NVIDIA NIM] Model ${model} failed:`, err?.message || err);
+    }
+  }
+  return null;
 }
 
 const DEFAULT_WHATSAPP_SYSTEM_PROMPT = `Tu es l'Assistant Hospitalier Officiel sur WhatsApp pour la plateforme hospitalière SMART-HOSTO.
@@ -1448,6 +1532,8 @@ async function getWhatsAppConfig(forceRefresh = false): Promise<WhatsAppAgentCon
     businessAccountId: stored.businessAccountId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '',
     accessToken: stored.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || '',
     verifyToken: stored.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN || '',
+    nvidiaApiKey: stored.nvidiaApiKey || process.env.NVIDIA_API_KEY || '',
+    nvidiaModel: stored.nvidiaModel || process.env.NVIDIA_MODEL || DEFAULT_NVIDIA_MODEL,
     geminiApiKey: stored.geminiApiKey || process.env.GEMINI_API_KEY || '',
     geminiModel: stored.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash',
     voiceEnabled: stored.voiceEnabled !== undefined ? Boolean(stored.voiceEnabled) : true,
@@ -2407,26 +2493,17 @@ async function generateDynamicReportSpec(
   config: WhatsAppAgentConfig,
   aiReplyText?: string
 ): Promise<DynamicReportSpec> {
+  const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
   const apiKey = (config.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   const staff = ctx.staff || {};
 
-  if (apiKey) {
-    const primaryModel = (config.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash').trim();
-    const modelsToTry = [
-      primaryModel,
-      'gemini-3.5-flash',
-      'gemini-3-flash-preview',
-      'gemini-3.1-pro-preview',
-      'gemini-2.5-flash'
-    ].filter((v, i, a) => v && a.indexOf(v) === i);
-
-    const systemInstruction = `Tu es l'analyste en chef et auditeur médical du Système d'Information Hospitalier SMART-HOSTO.
+  const systemInstruction = `Tu es l'analyste en chef et auditeur médical du Système d'Information Hospitalier SMART-HOSTO.
 Ta mission est de concevoir la spécification d'un rapport certifié officiel SUR-MESURE (JSON).
 Le rapport DOIT REFLÉTER EXACTEMENT l'analyse médicale et financière formulée dans la réponse textuelle et s'appuyer sur les données réelles de l'établissement (JSON).
 Ne génère JAMAIS un rapport générique ou passe-partout. Chaque titre, chaque indicateur (KPI), chaque colonne de tableau et chaque recommandation doivent être taillés sur mesure pour la requête exacte de l'utilisateur.
 Tu dois répondre STRICTEMENT par un objet JSON valide, sans balises markdown ni texte en dehors de l'objet JSON.`;
 
-    const prompt = `DEMANDE DE L'UTILISATEUR :
+  const prompt = `DEMANDE DE L'UTILISATEUR :
 "${userPrompt}"
 
 RÉPONSE VALIDÉE ET CHIFFRÉE DE L'ASSISTANT (À REPRENDRE ET APPROFONDIR DANS LE RAPPORT) :
@@ -2467,6 +2544,63 @@ Conçois un rapport décisionnel officiel complet sous forme d'objet JSON respec
   "conclusion": "Conclusion formelle d'homologation."
 }`;
 
+  const hydrateParsedSpec = (parsed: any): DynamicReportSpec | null => {
+    if (!parsed || !parsed.title || !Array.isArray(parsed.sections)) return null;
+    return {
+      title: String(parsed.title || 'RAPPORT OFFICIEL SMART-HOSTO'),
+      subtitle: String(parsed.subtitle || `Édité le ${ctx.currentDate || new Date().toLocaleDateString('fr-FR')}`),
+      category: String(parsed.category || 'RAPPORT HOSPITALIER OFFICIEL'),
+      dateStr: ctx.currentDate || new Date().toLocaleString('fr-FR'),
+      requesterName: staff.name || 'Personnel Soignant',
+      requesterRole: staff.profession || staff.role || 'Praticien',
+      executiveSummary: String(parsed.executiveSummary || ''),
+      kpis: Array.isArray(parsed.kpis) ? parsed.kpis : [],
+      sections: parsed.sections.map((sec: any) => ({
+        title: String(sec.title || 'Section'),
+        narrative: sec.narrative ? String(sec.narrative) : undefined,
+        bulletPoints: Array.isArray(sec.bulletPoints) ? sec.bulletPoints.map(String) : undefined,
+        table: sec.table && Array.isArray(sec.table.headers) && Array.isArray(sec.table.rows)
+          ? {
+              headers: sec.table.headers.map(String),
+              rows: sec.table.rows.map((row: any) => Array.isArray(row) ? row.map(String) : [String(row)])
+            }
+          : undefined
+      })),
+      recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.map(String) : undefined,
+      conclusion: parsed.conclusion ? String(parsed.conclusion) : undefined
+    };
+  };
+
+  // 1. Primary Engine: NVIDIA Nemotron 3.5 via NVIDIA NIM
+  if (nvidiaKey) {
+    const nimRes = await callNvidiaNemotronChat({
+      apiKey: nvidiaKey,
+      primaryModel: config.nvidiaModel,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        { role: 'user', content: prompt }
+      ],
+      temperature: 0.1,
+      maxTokens: 2500,
+      jsonMode: true
+    });
+    if (nimRes?.text) {
+      const hydrated = hydrateParsedSpec(extractJsonFromText(nimRes.text));
+      if (hydrated) return hydrated;
+    }
+  }
+
+  // 2. Optional Fallback: Gemini if configured
+  if (apiKey) {
+    const primaryModel = (config.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash').trim();
+    const modelsToTry = [
+      primaryModel,
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+      'gemini-3.1-pro-preview',
+      'gemini-2.5-flash'
+    ].filter((v, i, a) => v && a.indexOf(v) === i);
+
     for (const model of modelsToTry) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -2489,32 +2623,8 @@ Conçois un rapport décisionnel officiel complet sous forme d'objet JSON respec
         if (resp.ok) {
           const data: any = await resp.json();
           const rawText = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('').trim() || '';
-          const parsed = extractJsonFromText(rawText);
-          if (parsed && parsed.title && Array.isArray(parsed.sections)) {
-            return {
-              title: String(parsed.title || 'RAPPORT OFFICIEL SMART-HOSTO'),
-              subtitle: String(parsed.subtitle || `Édité le ${ctx.currentDate || new Date().toLocaleDateString('fr-FR')}`),
-              category: String(parsed.category || 'RAPPORT HOSPITALIER OFFICIEL'),
-              dateStr: ctx.currentDate || new Date().toLocaleString('fr-FR'),
-              requesterName: staff.name || 'Personnel Soignant',
-              requesterRole: staff.profession || staff.role || 'Praticien',
-              executiveSummary: String(parsed.executiveSummary || ''),
-              kpis: Array.isArray(parsed.kpis) ? parsed.kpis : [],
-              sections: parsed.sections.map((sec: any) => ({
-                title: String(sec.title || 'Section'),
-                narrative: sec.narrative ? String(sec.narrative) : undefined,
-                bulletPoints: Array.isArray(sec.bulletPoints) ? sec.bulletPoints.map(String) : undefined,
-                table: sec.table && Array.isArray(sec.table.headers) && Array.isArray(sec.table.rows)
-                  ? {
-                      headers: sec.table.headers.map(String),
-                      rows: sec.table.rows.map((row: any) => Array.isArray(row) ? row.map(String) : [String(row)])
-                    }
-                  : undefined
-              })),
-              recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.map(String) : undefined,
-              conclusion: parsed.conclusion ? String(parsed.conclusion) : undefined
-            };
-          }
+          const hydrated = hydrateParsedSpec(extractJsonFromText(rawText));
+          if (hydrated) return hydrated;
         } else {
           const errBody = await resp.text().catch(() => '');
           console.warn(`Gemini report model ${model} returned error ${resp.status}:`, errBody);
@@ -3050,9 +3160,17 @@ async function generateStaffAgentReply(
   audioPayload?: { mimeType: string; base64Data: string } | null
 ): Promise<{ reply: string; modelUsed: string; contextSummary: any; isVoiceInput?: boolean }> {
   const ctx = precomputedContext || (await buildStaffHospitalContext(staffDoc));
+  const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
   const apiKey = (config.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+  const contextSummaryObj = {
+    staffName: ctx.staff.name,
+    staffRole: ctx.staff.role,
+    totalActs: ctx.personalFinanceAndActs.totalActs,
+    totalCommissionsEarnedFCFA: ctx.personalFinanceAndActs.totalCommissionsEarnedFCFA,
+    waitingPatients: ctx.waitingQueueToday.totalWaiting
+  };
 
-  // If audio is attached, process native audio understanding with Gemini
+  // If audio is attached, try Gemini native audio if configured
   if (apiKey && audioPayload?.base64Data) {
     try {
       const cleanMime = (audioPayload.mimeType || 'audio/ogg').split(';')[0].trim();
@@ -3061,7 +3179,6 @@ async function generateStaffAgentReply(
         `CONTEXTE TEMPS RÉEL DE L'HÔPITAL ET DU MEMBRE DU PERSONNEL CONNECTÉ (JSON) :\n${JSON.stringify(ctx, null, 2)}\n\n` +
         `NOTE VOCALE REÇUE : L'utilisateur a envoyé cette note vocale audio ci-jointe. Écoute attentivement ses paroles, comprends sa demande médicale, administrative ou financière et formule une réponse claire, complète et chaleureuse.`;
 
-      // 1. Try Interactions API with native audio
       const interactionRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
@@ -3086,13 +3203,7 @@ async function generateStaffAgentReply(
             reply: candidateAudioText,
             modelUsed: 'gemini-2.5-flash (Native Audio Dialog)',
             isVoiceInput: true,
-            contextSummary: {
-              staffName: ctx.staff.name,
-              staffRole: ctx.staff.role,
-              totalActs: ctx.personalFinanceAndActs.totalActs,
-              totalCommissionsEarnedFCFA: ctx.personalFinanceAndActs.totalCommissionsEarnedFCFA,
-              waitingPatients: ctx.waitingQueueToday.totalWaiting
-            }
+            contextSummary: contextSummaryObj
           };
         }
       } else {
@@ -3104,6 +3215,41 @@ async function generateStaffAgentReply(
     }
   }
 
+  // Build multi-turn conversational history for continuous contextual memory
+  const historyTurns = await getRecentConversationHistory(staffDoc?.phone || staffDoc?.id || '', 8);
+  const fullSystemPrompt =
+    `${config.systemPrompt || DEFAULT_WHATSAPP_SYSTEM_PROMPT}\n\n` +
+    `CONTEXTE TEMPS RÉEL DE L'HÔPITAL ET DU MEMBRE DU PERSONNEL CONNECTÉ (JSON) :\n${JSON.stringify(ctx, null, 2)}`;
+
+  // 1. Primary AI Engine: NVIDIA Nemotron 3.5 via NVIDIA NIM
+  if (nvidiaKey) {
+    const nimMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: fullSystemPrompt },
+      ...historyTurns.map(t => ({
+        role: (t.role === 'model' ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: t.text
+      })),
+      { role: 'user', content: messageText }
+    ];
+
+    const nimRes = await callNvidiaNemotronChat({
+      apiKey: nvidiaKey,
+      primaryModel: config.nvidiaModel,
+      messages: nimMessages,
+      temperature: 0.25,
+      maxTokens: 2048
+    });
+
+    if (nimRes?.text) {
+      return {
+        reply: nimRes.text,
+        modelUsed: nimRes.modelUsed,
+        contextSummary: contextSummaryObj
+      };
+    }
+  }
+
+  // 2. Secondary Fallback: Gemini if configured
   if (apiKey) {
     const primaryModel = (config.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash').trim();
     const modelsToTry = [
@@ -3114,31 +3260,20 @@ async function generateStaffAgentReply(
       'gemini-2.5-flash'
     ].filter((v, i, a) => v && a.indexOf(v) === i);
 
-    // Build multi-turn conversational history for continuous contextual memory
-    const historyTurns = await getRecentConversationHistory(staffDoc?.phone || staffDoc?.id || '', 8);
     const contentsPayload: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-
     historyTurns.forEach(turn => {
       contentsPayload.push({
         role: turn.role,
         parts: [{ text: turn.text }]
       });
     });
-
-    // Append the current user message turn
     contentsPayload.push({
       role: 'user',
       parts: [{ text: messageText }]
     });
 
     const promptPayload = {
-      system_instruction: {
-        parts: [
-          {
-            text: `${config.systemPrompt || DEFAULT_WHATSAPP_SYSTEM_PROMPT}\n\nCONTEXTE TEMPS RÉEL DE L'HÔPITAL ET DU MEMBRE DU PERSONNEL CONNECTÉ (JSON) :\n${JSON.stringify(ctx, null, 2)}`
-          }
-        ]
-      },
+      system_instruction: { parts: [{ text: fullSystemPrompt }] },
       contents: contentsPayload,
       generationConfig: {
         temperature: 0.25,
@@ -3165,13 +3300,7 @@ async function generateStaffAgentReply(
             return {
               reply: candidateText,
               modelUsed: model,
-              contextSummary: {
-                staffName: ctx.staff.name,
-                staffRole: ctx.staff.role,
-                totalActs: ctx.personalFinanceAndActs.totalActs,
-                totalCommissionsEarnedFCFA: ctx.personalFinanceAndActs.totalCommissionsEarnedFCFA,
-                waitingPatients: ctx.waitingQueueToday.totalWaiting
-              }
+              contextSummary: contextSummaryObj
             };
           }
         } else {
@@ -3187,13 +3316,7 @@ async function generateStaffAgentReply(
   return {
     reply: buildSmartFallbackReply(messageText, ctx),
     modelUsed: 'smart-local-engine (Fallback)',
-    contextSummary: {
-      staffName: ctx.staff.name,
-      staffRole: ctx.staff.role,
-      totalActs: ctx.personalFinanceAndActs.totalActs,
-      totalCommissionsEarnedFCFA: ctx.personalFinanceAndActs.totalCommissionsEarnedFCFA,
-      waitingPatients: ctx.waitingQueueToday.totalWaiting
-    }
+    contextSummary: contextSummaryObj
   };
 }
 
@@ -5415,6 +5538,10 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             const friendlyError =
               errCode === 131047
                 ? "Hors fenêtre 24h Meta : utilisez un modèle approuvé pour recontacter ce destinataire."
+                : errCode === 131026
+                ? "Numéro non enregistré sur WhatsApp ou destinataire injoignable (code 131026)."
+                : errCode === 131049
+                ? "Message promotionnel filtré par Meta pour protéger ce destinataire (code 131049)."
                 : errMsg;
 
             let tracked = metaMessageToLogMap.get(wamid);
@@ -5703,7 +5830,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                       createdAt: Date.now()
                     });
                     pruneOldAudioVoiceEntries();
-                    const audioUrl = `https://smart-hosto.onrender.com/api/whatsapp/audio/download?id=${encodeURIComponent(audioId)}`;
+                    const audioUrl = `${getPublicBaseUrl(req)}/api/whatsapp/audio/download?id=${encodeURIComponent(audioId)}`;
                     await sendMetaWhatsAppAudio(fromPhone, audioUrl, config);
                   }
                 } catch (vErr) {
@@ -5744,7 +5871,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               });
               pruneOldDynamicReports();
 
-              const publicHost = 'https://smart-hosto.onrender.com';
+              const publicHost = getPublicBaseUrl(req);
               const downloadUrl = `${publicHost}/api/whatsapp/reports/download?id=${encodeURIComponent(reportId)}`;
 
               const docRes = await sendMetaWhatsAppDocument(fromPhone, downloadUrl, filename, caption, config);
@@ -5797,7 +5924,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                     createdAt: Date.now()
                   });
                   pruneOldAudioVoiceEntries();
-                  const audioUrl = `https://smart-hosto.onrender.com/api/whatsapp/audio/download?id=${encodeURIComponent(audioId)}`;
+                  const audioUrl = `${getPublicBaseUrl(req)}/api/whatsapp/audio/download?id=${encodeURIComponent(audioId)}`;
                   const voiceRes = await sendMetaWhatsAppAudio(fromPhone, audioUrl, config);
                   if (voiceRes.sent) {
                     await logWhatsAppMessage({
@@ -5915,6 +6042,93 @@ app.get(['/api/whatsapp/templates', '/whatsapp/templates'], async (_req, res) =>
   }
 });
 
+// 2.6 Health & NVIDIA Nemotron AI Agent Status + Cloud Run BI Analyst Endpoint
+app.get(['/api/health', '/api/ai/status'], async (req, res) => {
+  try {
+    const config = await getWhatsAppConfig();
+    return res.json({
+      success: true,
+      status: 'ok',
+      runtime: process.env.K_SERVICE ? 'google-cloud-run' : 'node-server',
+      service: process.env.K_SERVICE || 'smart-hosto-agent',
+      revision: process.env.K_REVISION || 'local',
+      aiProvider: 'NVIDIA NIM',
+      primaryModel: config.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+      hasNvidiaKey: Boolean(config.nvidiaApiKey || process.env.NVIDIA_API_KEY),
+      publicBaseUrl: getPublicBaseUrl(req)
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message });
+  }
+});
+
+app.post(['/api/ai/bi-analyst', '/ai/bi-analyst'], async (req, res) => {
+  try {
+    const { prompt, history = [], snapshot, userName } = req.body || {};
+    if (!prompt || !String(prompt).trim()) {
+      return res.status(400).json({ success: false, message: 'Question requise.' });
+    }
+
+    const config = await getWhatsAppConfig();
+    const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
+    if (!nvidiaKey) {
+      return res.status(503).json({
+        success: false,
+        error: 'NVIDIA_KEY_MISSING',
+        message: 'Clé NVIDIA API non configurée sur le serveur.'
+      });
+    }
+
+    const hospitalName = snapshot?.hospitalName || config.hospitalName || 'SmartHosto SIH';
+    const systemInstruction = `Tu es l'Analyste BI & Conseiller Direction IA officiel de SmartHosto SIH pour l'établissement "${hospitalName}".
+Règles strictes :
+1. Appuie-toi EXCLUSIVEMENT sur les données JSON temps réel fournies ci-dessous. N'invente JAMAIS un chiffre ou un nom de patient/produit absent du JSON.
+2. Réponds dans la langue de l'utilisateur (français par défaut), avec un ton professionnel, structuré et orienté décision (titres ##, sous-titres ###, listes à puces, montants en FCFA).
+3. Quand l'utilisateur demande un rapport, un document ou une note de service, produis un document complet prêt à être exporté en PDF/Word avec : En-tête, Synthèse Exécutive, Chiffres Clés, Analyse par Service, Points de Vigilance et Recommandations Concrètes.
+4. Utilisateur actuel : ${userName || 'Direction / Administrateur'}.
+
+DONNÉES TEMPS RÉEL DE L'ÉTABLISSEMENT (JSON) :
+${JSON.stringify(snapshot || {}, null, 2)}`;
+
+    const recentHistory = Array.isArray(history)
+      ? history.slice(-6).map((m: any) => ({
+          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+          content: String(m.content || '')
+        }))
+      : [];
+
+    const nimRes = await callNvidiaNemotronChat({
+      apiKey: nvidiaKey,
+      primaryModel: config.nvidiaModel,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        ...recentHistory,
+        { role: 'user', content: String(prompt).trim() }
+      ],
+      temperature: 0.25,
+      maxTokens: 2800
+    });
+
+    if (!nimRes?.text) {
+      return res.status(502).json({
+        success: false,
+        error: 'NEMOTRON_EMPTY_RESPONSE',
+        message: 'Aucune réponse retournée par NVIDIA Nemotron.'
+      });
+    }
+
+    return res.json({
+      success: true,
+      text: nimRes.text,
+      engine: 'nemotron',
+      modelUsed: nimRes.modelUsed
+    });
+  } catch (err: any) {
+    console.error('[BI Analyst Nemotron Error]:', err);
+    return res.status(500).json({ success: false, error: 'BI_ANALYST_ERROR', message: err?.message });
+  }
+});
+
 // 3. Get & Save WhatsApp Agent Configuration
 app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
   try {
@@ -5923,7 +6137,9 @@ app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
       success: true,
       config: {
         ...config,
+        nvidiaApiKey: '', // Never expose secret key in GET responses
         hasAccessToken: Boolean(config.accessToken),
+        hasNvidiaKey: Boolean(config.nvidiaApiKey || process.env.NVIDIA_API_KEY),
         hasGeminiKey: Boolean(config.geminiApiKey)
       }
     });
@@ -5941,6 +6157,14 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
       businessAccountId: req.body.businessAccountId !== undefined ? String(req.body.businessAccountId).trim() : current.businessAccountId,
       accessToken: req.body.accessToken !== undefined ? String(req.body.accessToken).trim() : current.accessToken,
       verifyToken: req.body.verifyToken !== undefined ? String(req.body.verifyToken).trim() : current.verifyToken,
+      nvidiaApiKey:
+        req.body.nvidiaApiKey !== undefined && String(req.body.nvidiaApiKey).trim()
+          ? String(req.body.nvidiaApiKey).trim()
+          : current.nvidiaApiKey,
+      nvidiaModel:
+        req.body.nvidiaModel !== undefined && String(req.body.nvidiaModel).trim()
+          ? String(req.body.nvidiaModel).trim()
+          : current.nvidiaModel || DEFAULT_NVIDIA_MODEL,
       geminiApiKey: req.body.geminiApiKey !== undefined ? String(req.body.geminiApiKey).trim() : current.geminiApiKey,
       geminiModel: req.body.geminiModel !== undefined ? String(req.body.geminiModel).trim() : current.geminiModel,
       voiceEnabled: req.body.voiceEnabled !== undefined ? Boolean(req.body.voiceEnabled) : current.voiceEnabled,
@@ -5963,10 +6187,12 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
 
     return res.json({
       success: true,
-      message: 'Configuration WhatsApp Production enregistrée avec succès',
+      message: 'Configuration Agent & NVIDIA Nemotron enregistrée avec succès',
       config: {
         ...updated,
+        nvidiaApiKey: '',
         hasAccessToken: Boolean(updated.accessToken),
+        hasNvidiaKey: Boolean(updated.nvidiaApiKey || process.env.NVIDIA_API_KEY),
         hasGeminiKey: Boolean(updated.geminiApiKey)
       }
     });
@@ -7155,7 +7381,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
             createdAt: Date.now()
           });
           pruneOldDynamicReports();
-          actualPdfUrl = `https://smart-hosto.onrender.com/api/whatsapp/reports/download?id=${encodeURIComponent(repId)}`;
+          actualPdfUrl = `${getPublicBaseUrl(req)}/api/whatsapp/reports/download?id=${encodeURIComponent(repId)}`;
         }
       } catch (errB64: any) {
         console.warn('PDF Base64 decode error:', errB64?.message);
@@ -7507,9 +7733,21 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    const indexPath = path.join(distPath, 'index.html');
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath));
+    }
     app.use((req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (fs.existsSync(indexPath)) {
+        return res.sendFile(indexPath);
+      }
+      return res.json({
+        service: 'SMART-HOSTO Agent API',
+        status: 'ok',
+        runtime: process.env.K_SERVICE ? 'google-cloud-run' : 'node-server',
+        aiProvider: 'NVIDIA NIM (Nemotron 3.5)',
+        health: '/api/health'
+      });
     });
   }
 

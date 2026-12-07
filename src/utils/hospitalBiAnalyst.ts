@@ -2,6 +2,7 @@ import { collection, getDocs } from 'firebase/firestore';
 import jsPDF from 'jspdf';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
+import { getApiUrl } from './apiConfig';
 
 export interface LiveHospitalBiSnapshot {
   generatedAt: string;
@@ -59,7 +60,8 @@ export interface BiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
-  engine?: 'gemini' | 'local-bi';
+  engine?: 'nemotron' | 'gemini' | 'local-bi';
+  modelUsed?: string;
   reportTitle?: string;
 }
 
@@ -485,7 +487,34 @@ export async function askHospitalBiAnalyst(
   snapshot: LiveHospitalBiSnapshot,
   userName?: string,
   overrideApiKey?: string
-): Promise<{ text: string; engine: 'gemini' | 'local-bi' }> {
+): Promise<{ text: string; engine: 'nemotron' | 'gemini' | 'local-bi'; modelUsed?: string }> {
+  // 1. Primary Engine: NVIDIA Nemotron 3.5 via SmartHosto Google Cloud Run Backend
+  try {
+    const backendRes = await fetch(getApiUrl('/api/ai/bi-analyst'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        history: history.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        snapshot,
+        userName,
+      }),
+    });
+    if (backendRes.ok) {
+      const data = await backendRes.json();
+      if (data?.success && data?.text) {
+        return {
+          text: String(data.text).trim(),
+          engine: 'nemotron',
+          modelUsed: data.modelUsed || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        };
+      }
+    }
+  } catch (nemErr) {
+    console.warn('Cloud Run NVIDIA Nemotron BI endpoint unavailable, checking fallback:', nemErr);
+  }
+
+  // 2. Secondary Fallback: Gemini direct if key supplied
   const apiKey = (overrideApiKey || process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
 
   if (!apiKey || apiKey === 'undefined' || apiKey.length < 10) {
