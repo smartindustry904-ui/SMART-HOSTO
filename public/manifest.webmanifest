@@ -9,6 +9,9 @@
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "orientation": "any",
   "theme_color": "#0f172a",
   "background_color": "#060a17",
