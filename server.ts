@@ -25,7 +25,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '35mb' }));
 
 // Load Firebase Config
 let firebaseConfig: any = {};
@@ -1249,6 +1249,42 @@ interface AudioVoiceEntry {
 }
 const audioVoiceCache = new Map<string, AudioVoiceEntry>();
 
+// Unified media proxy cache (inbound & outbound images, docs, audio, video — TTL: 4 hours, max 60 items)
+interface MediaProxyEntry {
+  mediaId: string;
+  buffer: Buffer;
+  mimeType: string;
+  filename?: string;
+  createdAt: number;
+}
+const mediaProxyCache = new Map<string, MediaProxyEntry>();
+
+function cacheMediaProxyEntry(entry: MediaProxyEntry) {
+  mediaProxyCache.set(entry.mediaId, entry);
+  const now = Date.now();
+  const maxAgeMs = 4 * 60 * 60 * 1000;
+  for (const [key, val] of mediaProxyCache.entries()) {
+    if (now - val.createdAt > maxAgeMs) mediaProxyCache.delete(key);
+  }
+  while (mediaProxyCache.size > 60) {
+    const oldestKey = mediaProxyCache.keys().next().value;
+    if (!oldestKey) break;
+    mediaProxyCache.delete(oldestKey);
+  }
+}
+
+// Fast lookup from Meta wamid -> whatsapp_logs docId & optional campaignId for real-time tick & campaign stats updates
+const metaMessageToLogMap = new Map<string, { logId: string; phone: string; campaignId?: string; lastStatus?: string }>();
+function trackMetaMessageId(metaMessageId: string | undefined, logId: string, phone: string, campaignId?: string) {
+  if (!metaMessageId) return;
+  metaMessageToLogMap.set(metaMessageId, { logId, phone, campaignId });
+  while (metaMessageToLogMap.size > 2000) {
+    const oldestKey = metaMessageToLogMap.keys().next().value;
+    if (!oldestKey) break;
+    metaMessageToLogMap.delete(oldestKey);
+  }
+}
+
 function pruneOldAudioVoiceEntries() {
   const now = Date.now();
   const maxAgeMs = 2 * 60 * 60 * 1000;
@@ -1496,9 +1532,17 @@ async function logWhatsAppMessage(entry: {
   staffRole?: string;
   phone: string;
   message: string;
-  source: 'META_WEBHOOK' | 'SIMULATOR' | 'NOTIFICATION' | 'HUMAN_AGENT' | 'DOCUMENT_DISPATCH';
+  source: 'META_WEBHOOK' | 'SIMULATOR' | 'NOTIFICATION' | 'HUMAN_AGENT' | 'DOCUMENT_DISPATCH' | 'CAMPAIGN' | 'BOOKING_FLOW' | 'RDV_UPDATE';
   aiModel?: string;
   metaMessageId?: string;
+  mediaType?: 'image' | 'document' | 'audio' | 'video';
+  metaMediaId?: string;
+  mediaFilename?: string;
+  mediaMimeType?: string;
+  mediaSize?: number;
+  mediaDurationSec?: number;
+  campaignId?: string;
+  metaStatus?: 'sent' | 'delivered' | 'read' | 'failed';
 }) {
   const cleanLogItem: any = {
     id: `wa_log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1514,9 +1558,22 @@ async function logWhatsAppMessage(entry: {
   if (entry.staffRole !== undefined && entry.staffRole !== null) cleanLogItem.staffRole = entry.staffRole;
   if (entry.aiModel !== undefined && entry.aiModel !== null) cleanLogItem.aiModel = entry.aiModel;
   if (entry.metaMessageId !== undefined && entry.metaMessageId !== null) cleanLogItem.metaMessageId = entry.metaMessageId;
+  if (entry.mediaType) cleanLogItem.mediaType = entry.mediaType;
+  if (entry.metaMediaId) cleanLogItem.metaMediaId = entry.metaMediaId;
+  if (entry.mediaFilename) cleanLogItem.mediaFilename = entry.mediaFilename;
+  if (entry.mediaMimeType) cleanLogItem.mediaMimeType = entry.mediaMimeType;
+  if (entry.mediaSize !== undefined && entry.mediaSize !== null) cleanLogItem.mediaSize = entry.mediaSize;
+  if (entry.mediaDurationSec !== undefined && entry.mediaDurationSec !== null) cleanLogItem.mediaDurationSec = entry.mediaDurationSec;
+  if (entry.campaignId) cleanLogItem.campaignId = entry.campaignId;
+  if (entry.metaStatus) cleanLogItem.metaStatus = entry.metaStatus;
+  else if (entry.direction === 'OUTBOUND' && entry.metaMessageId) cleanLogItem.metaStatus = 'sent';
 
   memoryWhatsAppLogs.unshift(cleanLogItem);
-  if (memoryWhatsAppLogs.length > 100) memoryWhatsAppLogs.pop();
+  if (memoryWhatsAppLogs.length > 250) memoryWhatsAppLogs.pop();
+
+  if (entry.metaMessageId) {
+    trackMetaMessageId(entry.metaMessageId, cleanLogItem.id, cleanLogItem.phone, entry.campaignId);
+  }
 
   // Firestore write wrapped in try/catch so unexpected serialization never throws synchronously
   try {
@@ -3408,6 +3465,497 @@ async function downloadMetaMedia(
   }
 }
 
+function decodeBase64Payload(raw: string): Buffer {
+  let cleanB64 = String(raw || '').trim();
+  const commaIdx = cleanB64.indexOf(',');
+  if (commaIdx !== -1 && cleanB64.slice(0, commaIdx).includes('base64')) {
+    cleanB64 = cleanB64.slice(commaIdx + 1).trim();
+  }
+  return Buffer.from(cleanB64, 'base64');
+}
+
+function normalizeMetaMimeType(rawMime?: string, filename?: string, mediaType?: string): string {
+  const base = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const ext = String(filename || '').split('.').pop()?.toLowerCase() || '';
+  const aliasMap: Record<string, string> = {
+    'image/jpg': 'image/jpeg',
+    'audio/x-m4a': 'audio/mp4',
+    'audio/m4a': 'audio/mp4',
+    'audio/mp3': 'audio/mpeg',
+    'audio/x-mpeg': 'audio/mpeg',
+    'audio/opus': 'audio/ogg',
+    'video/quicktime': 'video/mp4'
+  };
+  if (base && aliasMap[base]) return aliasMap[base];
+  if (base && base !== 'application/octet-stream') return base;
+
+  const extMap: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    txt: 'text/plain',
+    csv: 'text/plain',
+    mp4: 'video/mp4',
+    '3gp': 'video/3gpp',
+    ogg: 'audio/ogg',
+    opus: 'audio/ogg',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    amr: 'audio/amr'
+  };
+  if (ext && extMap[ext]) return extMap[ext];
+  if (mediaType === 'audio') return 'audio/mp4';
+  if (mediaType === 'image') return 'image/jpeg';
+  if (mediaType === 'video') return 'video/mp4';
+  return 'application/pdf';
+}
+
+function inferWhatsAppMediaType(mimeType: string, filename?: string): 'image' | 'document' | 'audio' | 'video' {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m.startsWith('video/')) return 'video';
+  const ext = String(filename || '').split('.').pop()?.toLowerCase() || '';
+  if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) return 'image';
+  if (['ogg', 'opus', 'mp3', 'm4a', 'aac', 'amr', 'wav'].includes(ext)) return 'audio';
+  if (['mp4', '3gp', 'mov'].includes(ext)) return 'video';
+  return 'document';
+}
+
+// Pure TypeScript RFC-7845 Ogg-Opus remuxer for Chromium audio/webm;codecs=opus recordings
+const OGG_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let r = i << 24;
+    for (let j = 0; j < 8; j++) {
+      r = (r & 0x80000000) ? ((r << 1) ^ 0x04c11db7) : (r << 1);
+    }
+    table[i] = r >>> 0;
+  }
+  return table;
+})();
+
+function oggCrc32(buf: Buffer): number {
+  let crc = 0;
+  for (let i = 0; i < buf.length; i++) {
+    crc = ((crc << 8) ^ OGG_CRC_TABLE[((crc >>> 24) ^ buf[i]) & 0xff]) >>> 0;
+  }
+  return crc >>> 0;
+}
+
+function buildOggPage(headerType: number, granulePos: bigint, serial: number, pageSeq: number, payload: Buffer): Buffer {
+  const segSizes: number[] = [];
+  let remaining = payload.length;
+  while (remaining >= 255) {
+    segSizes.push(255);
+    remaining -= 255;
+  }
+  segSizes.push(remaining);
+
+  const headerLen = 27 + segSizes.length;
+  const page = Buffer.alloc(headerLen + payload.length);
+  page.write('OggS', 0, 'ascii');
+  page[4] = 0; // version
+  page[5] = headerType;
+  page.writeBigUInt64LE(granulePos, 6);
+  page.writeUInt32LE(serial >>> 0, 14);
+  page.writeUInt32LE(pageSeq >>> 0, 18);
+  page.writeUInt32LE(0, 22); // CRC placeholder
+  page[26] = segSizes.length;
+  for (let i = 0; i < segSizes.length; i++) page[27 + i] = segSizes[i];
+  payload.copy(page, headerLen);
+  page.writeUInt32LE(oggCrc32(page), 22);
+  return page;
+}
+
+function getOpusFrameSamples48k(packet: Buffer): number {
+  if (!packet.length) return 960;
+  const toc = packet[0];
+  const cfg = toc >> 3;
+  const frameCode = toc & 0x03;
+  let frameDurationSamples = 960; // 20ms default
+  if (cfg < 12) {
+    const idx = cfg & 0x03;
+    frameDurationSamples = [480, 960, 1920, 2880][idx];
+  } else if (cfg < 16) {
+    frameDurationSamples = (cfg & 0x01) ? 960 : 480;
+  } else {
+    const idx = cfg & 0x03;
+    frameDurationSamples = [120, 240, 480, 960][idx];
+  }
+  let frameCount = 1;
+  if (frameCode === 1 || frameCode === 2) frameCount = 2;
+  else if (frameCode === 3 && packet.length > 1) frameCount = packet[1] & 0x3f;
+  return frameDurationSamples * Math.max(1, frameCount);
+}
+
+function readEbmlVint(buf: Buffer, offset: number): { value: number; length: number } | null {
+  if (offset >= buf.length) return null;
+  const first = buf[offset];
+  if (first === 0) return null;
+  let mask = 0x80;
+  let length = 1;
+  while (length <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    length++;
+  }
+  if (length > 8 || offset + length > buf.length) return null;
+  let value = first & (mask - 1);
+  for (let i = 1; i < length; i++) {
+    value = value * 256 + buf[offset + i];
+  }
+  return { value, length };
+}
+
+function remuxWebmOpusToOgg(webm: Buffer): Buffer | null {
+  try {
+    const packets: Buffer[] = [];
+    // Locate EBML Clusters (0x1F 0x43 0xB6 0x75) and extract SimpleBlock (0xA3) / Block (0xA1) Opus payloads
+    let pos = 0;
+    while (pos < webm.length - 4) {
+      if (webm[pos] === 0x1f && webm[pos + 1] === 0x43 && webm[pos + 2] === 0xb6 && webm[pos + 3] === 0x75) {
+        pos += 4;
+        const clusterSize = readEbmlVint(webm, pos);
+        if (!clusterSize) break;
+        pos += clusterSize.length;
+        const clusterEnd =
+          clusterSize.value > 0 && clusterSize.value < webm.length ? Math.min(webm.length, pos + clusterSize.value) : webm.length;
+
+        while (pos < clusterEnd - 2) {
+          // Stop if next cluster starts (for unknown-size clusters)
+          if (
+            pos + 4 <= webm.length &&
+            webm[pos] === 0x1f &&
+            webm[pos + 1] === 0x43 &&
+            webm[pos + 2] === 0xb6 &&
+            webm[pos + 3] === 0x75
+          ) {
+            break;
+          }
+          const elemIdByte = webm[pos];
+          if (elemIdByte === 0xa3 || elemIdByte === 0xa1) {
+            pos += 1;
+            const blkSize = readEbmlVint(webm, pos);
+            if (!blkSize || blkSize.value <= 4 || pos + blkSize.length + blkSize.value > webm.length) break;
+            pos += blkSize.length;
+            const blkStart = pos;
+            const blkEnd = pos + blkSize.value;
+            const trackVint = readEbmlVint(webm, blkStart);
+            if (trackVint) {
+              const payloadStart = blkStart + trackVint.length + 3; // +2 bytes timecode, +1 byte flags
+              if (payloadStart < blkEnd) {
+                packets.push(webm.subarray(payloadStart, blkEnd));
+              }
+            }
+            pos = blkEnd;
+          } else {
+            // Skip other cluster sub-elements (Timecode 0xE7, BlockGroup 0xA0, etc.)
+            const idVint = readEbmlVint(webm, pos);
+            if (!idVint) { pos++; continue; }
+            const isBlockGroup = elemIdByte === 0xa0;
+            pos += idVint.length;
+            const szVint = readEbmlVint(webm, pos);
+            if (!szVint) break;
+            pos += szVint.length;
+            if (!isBlockGroup) {
+              pos += szVint.value;
+            }
+          }
+        }
+      } else {
+        pos++;
+      }
+    }
+
+    if (packets.length === 0) return null;
+
+    const serial = (Math.random() * 0xffffffff) >>> 0;
+    const pages: Buffer[] = [];
+
+    // Page 0: OpusHead (mono, 48kHz, pre-skip 312)
+    const opusHead = Buffer.alloc(19);
+    opusHead.write('OpusHead', 0, 'ascii');
+    opusHead[8] = 1; // version
+    opusHead[9] = 1; // channels
+    opusHead.writeUInt16LE(312, 10); // pre-skip
+    opusHead.writeUInt32LE(48000, 12); // input sample rate
+    opusHead.writeInt16LE(0, 16); // output gain
+    opusHead[18] = 0; // channel mapping family
+    pages.push(buildOggPage(0x02, 0n, serial, 0, opusHead));
+
+    // Page 1: OpusTags
+    const vendor = Buffer.from('SMART-HOSTO', 'utf8');
+    const opusTags = Buffer.alloc(8 + 4 + vendor.length + 4);
+    opusTags.write('OpusTags', 0, 'ascii');
+    opusTags.writeUInt32LE(vendor.length, 8);
+    vendor.copy(opusTags, 12);
+    opusTags.writeUInt32LE(0, 12 + vendor.length);
+    pages.push(buildOggPage(0x00, 0n, serial, 1, opusTags));
+
+    // Pages 2..N: Opus audio packets
+    let granule = 312n;
+    for (let i = 0; i < packets.length; i++) {
+      const pkt = packets[i];
+      granule += BigInt(getOpusFrameSamples48k(pkt));
+      const isLast = i === packets.length - 1;
+      pages.push(buildOggPage(isLast ? 0x04 : 0x00, granule, serial, i + 2, pkt));
+    }
+
+    return Buffer.concat(pages);
+  } catch (err) {
+    console.warn('[WebM->OGG Remux Error]:', err);
+    return null;
+  }
+}
+
+async function uploadMediaToMeta(
+  buffer: Buffer,
+  mimeType: string,
+  filename: string,
+  config: WhatsAppAgentConfig
+): Promise<{ uploaded: boolean; mediaId?: string; error?: string; cleanMime?: string; finalBuffer?: Buffer; finalFilename?: string }> {
+  if (!config?.phoneNumberId || !config?.accessToken) {
+    return { uploaded: false, error: 'Identifiants Meta Cloud API non configurés' };
+  }
+  let uploadBuf = buffer;
+  let cleanMime = normalizeMetaMimeType(mimeType, filename);
+  let uploadFilename = filename || 'fichier';
+
+  if (cleanMime === 'audio/webm') {
+    const oggBuf = remuxWebmOpusToOgg(buffer);
+    if (oggBuf && oggBuf.length > 64) {
+      uploadBuf = oggBuf;
+      cleanMime = 'audio/ogg';
+      uploadFilename = uploadFilename.replace(/\.webm$/i, '.ogg');
+      if (!uploadFilename.toLowerCase().endsWith('.ogg')) uploadFilename += '.ogg';
+    } else {
+      return {
+        uploaded: false,
+        error: "Impossible de convertir l'enregistrement WebM en audio OGG/Opus pour WhatsApp."
+      };
+    }
+  } else if (cleanMime === 'audio/wav') {
+    return {
+      uploaded: false,
+      error: `Le format audio/wav n'est pas accepté par WhatsApp Meta Cloud API. Utilisez OGG/Opus, MP4/M4A, MP3 ou AAC.`
+    };
+  }
+
+  try {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', cleanMime);
+    form.append('file', new Blob([new Uint8Array(uploadBuf)], { type: cleanMime }), uploadFilename);
+
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(config.phoneNumberId)}/media`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.accessToken}`
+      },
+      body: form
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.id) {
+      console.warn('[Meta Media Upload Error]:', data);
+      return {
+        uploaded: false,
+        error: data?.error?.message || `Erreur téléversement Meta Media (${response.status})`
+      };
+    }
+
+    return { uploaded: true, mediaId: String(data.id), cleanMime, finalBuffer: uploadBuf, finalFilename: uploadFilename };
+  } catch (err: any) {
+    return { uploaded: false, error: err?.message || 'Erreur réseau lors du téléversement Meta Media' };
+  }
+}
+
+async function sendMetaWhatsAppMediaById(
+  toPhone: string,
+  mediaType: 'image' | 'document' | 'audio' | 'video',
+  mediaId: string,
+  options: { caption?: string; filename?: string } = {},
+  config?: WhatsAppAgentConfig
+): Promise<{ sent: boolean; metaMessageId?: string; error?: string; errorCode?: number }> {
+  const cleanPhone = normalizePhone(toPhone);
+  const cfg = config || (await getWhatsAppConfig());
+  if (!cleanPhone || !cfg?.phoneNumberId || !cfg?.accessToken) {
+    return { sent: false, error: 'Identifiants Meta Cloud API non configurés' };
+  }
+
+  const mediaPayload: any = { id: mediaId };
+  if (mediaType === 'document') {
+    if (options.filename) mediaPayload.filename = options.filename;
+    if (options.caption) mediaPayload.caption = options.caption.slice(0, 1024);
+  } else if (mediaType === 'image' || mediaType === 'video') {
+    if (options.caption) mediaPayload.caption = options.caption.slice(0, 1024);
+  }
+  // Note: Meta rejects caption/filename on 'audio' messages
+
+  try {
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: cleanPhone,
+        type: mediaType,
+        [mediaType]: mediaPayload
+      })
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.warn(`[Meta ${mediaType} send error]:`, data);
+      return {
+        sent: false,
+        errorCode: data?.error?.code,
+        error: data?.error?.message || `Erreur Meta ${mediaType} (${response.status})`
+      };
+    }
+
+    return { sent: true, metaMessageId: data?.messages?.[0]?.id };
+  } catch (err: any) {
+    return { sent: false, error: err?.message || `Erreur réseau envoi ${mediaType}` };
+  }
+}
+
+async function sendMetaWhatsAppTemplateFlexible(
+  toPhone: string,
+  templateName: string,
+  languageCode: string,
+  options: {
+    headerText?: string;
+    headerMedia?: { type: 'image' | 'document' | 'video'; id?: string; link?: string; filename?: string };
+    bodyParams?: string[];
+    buttonUrlParam?: string;
+  } = {},
+  config?: WhatsAppAgentConfig
+): Promise<{ sent: boolean; metaMessageId?: string; error?: string; errorCode?: number }> {
+  const cleanPhone = normalizePhone(toPhone);
+  const cfg = config || (await getWhatsAppConfig());
+  if (!cleanPhone || !cfg?.phoneNumberId || !cfg?.accessToken) {
+    return { sent: false, error: 'Identifiants Meta Cloud API non configurés' };
+  }
+
+  const components: any[] = [];
+  if (options.headerMedia) {
+    const hm = options.headerMedia;
+    const mediaObj: any = hm.id ? { id: hm.id } : { link: hm.link };
+    if (hm.type === 'document' && hm.filename) mediaObj.filename = hm.filename;
+    components.push({
+      type: 'header',
+      parameters: [{ type: hm.type, [hm.type]: mediaObj }]
+    });
+  } else if (options.headerText) {
+    components.push({
+      type: 'header',
+      parameters: [{ type: 'text', text: String(options.headerText).slice(0, 60) }]
+    });
+  }
+
+  if (options.bodyParams && options.bodyParams.length > 0) {
+    components.push({
+      type: 'body',
+      parameters: options.bodyParams.map(text => ({
+        type: 'text',
+        text: String(text || '-').replace(/[\r\n\t]+/g, ' ').replace(/\s{5,}/g, '    ').slice(0, 1024)
+      }))
+    });
+  }
+
+  if (options.buttonUrlParam) {
+    components.push({
+      type: 'button',
+      sub_type: 'url',
+      index: '0',
+      parameters: [{ type: 'text', text: String(options.buttonUrlParam) }]
+    });
+  }
+
+  try {
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: cleanPhone,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: languageCode || 'fr' },
+          ...(components.length > 0 ? { components } : {})
+        }
+      })
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.warn('[Meta Flexible Template Error]:', data);
+      return {
+        sent: false,
+        errorCode: data?.error?.code,
+        error: data?.error?.message || `Erreur Meta Template (${response.status})`
+      };
+    }
+
+    return { sent: true, metaMessageId: data?.messages?.[0]?.id };
+  } catch (err: any) {
+    return { sent: false, error: err?.message || 'Erreur réseau Meta Template' };
+  }
+}
+
+async function getRecentInboundPhoneSet(): Promise<Set<string>> {
+  const cutoff = Date.now() - 23.8 * 60 * 60 * 1000;
+  const active = new Set<string>();
+  for (const l of memoryWhatsAppLogs) {
+    if (l.direction === 'INBOUND' && l.createdAt && new Date(l.createdAt).getTime() >= cutoff) {
+      const p = normalizePhone(l.phone);
+      if (p) active.add(p);
+    }
+  }
+  try {
+    const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(350))), 2500);
+    snap.docs.forEach(d => {
+      const l = d.data() as any;
+      if (l.direction === 'INBOUND' && l.createdAt && new Date(l.createdAt).getTime() >= cutoff) {
+        const p = normalizePhone(l.phone);
+        if (p) active.add(p);
+      }
+    });
+  } catch {}
+  return active;
+}
+
+function interpolateCampaignText(template: string, recipient: { name?: string; phone: string }, hospitalName: string): string {
+  const displayName = (recipient.name || '').trim() || 'Cher(e) patient(e)';
+  return String(template || '')
+    .replace(/\{\{\s*nom\s*\}\}|\{\s*nom\s*\}/gi, displayName)
+    .replace(/\{\{\s*name\s*\}\}|\{\s*name\s*\}/gi, displayName)
+    .replace(/\{\{\s*telephone\s*\}\}|\{\s*telephone\s*\}/gi, `+${normalizePhone(recipient.phone)}`)
+    .replace(/\{\{\s*hopital\s*\}\}|\{\s*hopital\s*\}/gi, hospitalName || 'SMART-HOSTO');
+}
+
 // Public Download Endpoint for Generated WhatsApp Vocal Notes (Audio)
 // ==========================================
 // WHATSAPP INTERACTIVE BUTTONS & LISTS HELPERS
@@ -4844,21 +5392,92 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
         const contacts = Array.isArray(value?.contacts) ? value.contacts : [];
         const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
 
-        // Track delivery statuses (delivered, read, failed) from Meta Cloud API
+        // Track delivery statuses (delivered, read, failed) from Meta Cloud API in real time
         for (const st of statuses) {
-          const wamid = st.id;
-          const status = st.status; // 'sent' | 'delivered' | 'read' | 'failed'
+          const wamid = String(st.id || '');
+          const status = String(st.status || '') as 'sent' | 'delivered' | 'read' | 'failed';
           const recipientId = st.recipient_id;
           const errors = st.errors || [];
+          const errCode = errors[0]?.code;
+          const errMsg = errors[0]?.message || errors[0]?.title || (status === 'failed' ? 'Échec de distribution' : '');
+
           if (status === 'failed') {
-            const errCode = errors[0]?.code;
-            const errMsg = errors[0]?.message || errors[0]?.title || 'Échec de distribution';
             console.warn(`⚠️ [WhatsApp Webhook Status] Message ${wamid} to +${recipientId} FAILED. Code: ${errCode}, Reason: ${errMsg}`);
             if (errCode === 131047) {
               console.warn(`ℹ️ [WhatsApp Webhook] Code 131047: Le patient +${recipientId} n'a pas envoyé de message au numéro de l'hôpital au cours des dernières 24h. Meta bloque l'envoi de messages libres hors fenêtre de 24h.`);
             }
           } else {
             console.log(`[WhatsApp Webhook Status] Message ${wamid} to +${recipientId} -> ${status}`);
+          }
+
+          // Persist real-time delivery status back to whatsapp_logs & campaign counters
+          if (wamid && ['sent', 'delivered', 'read', 'failed'].includes(status)) {
+            const friendlyError =
+              errCode === 131047
+                ? "Hors fenêtre 24h Meta : utilisez un modèle approuvé pour recontacter ce destinataire."
+                : errMsg;
+
+            let tracked = metaMessageToLogMap.get(wamid);
+            if (!tracked) {
+              try {
+                const logSnap = await withFastTimeout(
+                  getDocs(query(collection(db, 'whatsapp_logs'), where('metaMessageId', '==', wamid), limit(1))),
+                  1200
+                );
+                if (!logSnap.empty) {
+                  const d = logSnap.docs[0];
+                  const ld = d.data() as any;
+                  tracked = { logId: d.id, phone: ld.phone || '', campaignId: ld.campaignId, lastStatus: ld.metaStatus };
+                  metaMessageToLogMap.set(wamid, tracked);
+                }
+              } catch {}
+            }
+
+            if (tracked) {
+              const prevStatus = tracked.lastStatus;
+              const statusRank: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 4 };
+              if (!prevStatus || status === 'failed' || (statusRank[status] || 0) > (statusRank[prevStatus] || 0)) {
+                tracked.lastStatus = status;
+                const updateFields: any = { metaStatus: status, metaStatusUpdatedAt: new Date().toISOString() };
+                if (status === 'failed') {
+                  updateFields.metaError = friendlyError;
+                  updateFields.metaErrorCode = errCode || null;
+                }
+                const memItem = memoryWhatsAppLogs.find(l => l.id === tracked!.logId);
+                if (memItem) Object.assign(memItem, updateFields);
+                updateDoc(doc(db, 'whatsapp_logs', tracked.logId), updateFields).catch(() => {});
+
+                // Also update live campaign delivery/read/failed stats if this message belongs to a campaign
+                if (tracked.campaignId) {
+                  try {
+                    const campRef = doc(db, 'whatsapp_campaigns', tracked.campaignId);
+                    const campSnap = await withFastTimeout(getDoc(campRef), 1200);
+                    if (campSnap.exists()) {
+                      const cData = campSnap.data() as any;
+                      const results = Array.isArray(cData.results) ? [...cData.results] : [];
+                      const idx = results.findIndex((r: any) => r.metaMessageId === wamid);
+                      if (idx !== -1) {
+                        results[idx] = {
+                          ...results[idx],
+                          metaStatus: status,
+                          ...(status === 'failed' ? { status: 'FAILED', error: friendlyError } : {})
+                        };
+                      }
+                      const deliveredCount = results.filter((r: any) => r.metaStatus === 'delivered' || r.metaStatus === 'read').length;
+                      const readCount = results.filter((r: any) => r.metaStatus === 'read').length;
+                      const failedCount = results.filter((r: any) => r.status === 'FAILED' || r.metaStatus === 'failed').length;
+                      updateDoc(campRef, {
+                        results,
+                        deliveredCount,
+                        readCount,
+                        failedCount,
+                        updatedAt: new Date().toISOString()
+                      }).catch(() => {});
+                    }
+                  } catch {}
+                }
+              }
+            }
           }
         }
 
@@ -4868,22 +5487,56 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
           let textBody = '';
           let isVoiceMessage = false;
           let audioPayload: { mimeType: string; base64Data: string } | null = null;
+          let inboundMediaType: 'image' | 'document' | 'audio' | 'video' | undefined;
+          let inboundMediaId: string | undefined;
+          let inboundMediaFilename: string | undefined;
+          let inboundMediaMimeType: string | undefined;
 
           if (msg.type === 'text' && msg.text?.body) {
             textBody = String(msg.text.body).trim();
           } else if (msg.type === 'audio' || msg.type === 'voice') {
             isVoiceMessage = true;
             const audioObj = msg.audio || msg.voice;
+            inboundMediaType = 'audio';
+            inboundMediaId = audioObj?.id;
+            inboundMediaMimeType = audioObj?.mime_type || 'audio/ogg';
             if (audioObj?.id && config.accessToken) {
               const downloaded = await downloadMetaMedia(audioObj.id, config.accessToken);
               if (downloaded) {
+                cacheMediaProxyEntry({
+                  mediaId: String(audioObj.id),
+                  buffer: downloaded.buffer,
+                  mimeType: downloaded.mimeType,
+                  filename: `voice_${audioObj.id}.ogg`,
+                  createdAt: Date.now()
+                });
                 audioPayload = {
                   mimeType: downloaded.mimeType,
                   base64Data: downloaded.buffer.toString('base64')
                 };
                 textBody = `[Note vocale reçue de ${contactName}]`;
+              } else {
+                textBody = '[Note vocale reçue]';
               }
             }
+          } else if (msg.type === 'image' && msg.image?.id) {
+            inboundMediaType = 'image';
+            inboundMediaId = msg.image.id;
+            inboundMediaMimeType = msg.image.mime_type || 'image/jpeg';
+            textBody = msg.image.caption ? String(msg.image.caption).trim() : '[Photo reçue]';
+          } else if (msg.type === 'document' && msg.document?.id) {
+            inboundMediaType = 'document';
+            inboundMediaId = msg.document.id;
+            inboundMediaFilename = msg.document.filename || 'Document';
+            inboundMediaMimeType = msg.document.mime_type || 'application/pdf';
+            textBody = msg.document.caption
+              ? String(msg.document.caption).trim()
+              : `[Document reçu : ${inboundMediaFilename}]`;
+          } else if (msg.type === 'video' && msg.video?.id) {
+            inboundMediaType = 'video';
+            inboundMediaId = msg.video.id;
+            inboundMediaMimeType = msg.video.mime_type || 'video/mp4';
+            textBody = msg.video.caption ? String(msg.video.caption).trim() : '[Vidéo reçue]';
           }
 
           let interactiveId = '';
@@ -4897,7 +5550,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             }
           }
 
-          if (!fromPhone || (!textBody && !audioPayload && !interactiveId)) continue;
+          if (!fromPhone || (!textBody && !audioPayload && !interactiveId && !inboundMediaId)) continue;
 
           let staffDoc = await findStaffByPhoneOrId(fromPhone, undefined);
 
@@ -4909,8 +5562,57 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             phone: fromPhone,
             message: textBody || `[Bouton cliqué: ${interactiveId}]`,
             source: 'META_WEBHOOK',
-            metaMessageId: msg.id
+            metaMessageId: msg.id,
+            mediaType: inboundMediaType,
+            metaMediaId: inboundMediaId,
+            mediaFilename: inboundMediaFilename,
+            mediaMimeType: inboundMediaMimeType
           });
+
+          // Handle campaign opt-out / opt-in keywords cleanly (STOP / REPRENDRE)
+          const normalizedCmd = textBody.trim().toUpperCase();
+          const cleanFrom = normalizePhone(fromPhone);
+          if (['STOP', 'ARRET', 'ARRÊT', 'DESABONNER', 'DÉSABONNER', 'UNSUBSCRIBE'].includes(normalizedCmd)) {
+            await setDoc(
+              doc(db, 'whatsapp_optouts', cleanFrom),
+              { phone: cleanFrom, name: contactName, optedOut: true, updatedAt: new Date().toISOString() },
+              { merge: true }
+            ).catch(() => {});
+            const optOutMsg =
+              "Vous êtes désormais désinscrit(e) de nos campagnes d'information et offres promotionnelles.\n" +
+              "Vous continuerez toutefois à recevoir vos confirmations de rendez-vous et documents médicaux.\n\n" +
+              "Répondez *REPRENDRE* à tout moment pour vous réinscrire.";
+            const r = await sendMetaWhatsAppMessage(cleanFrom, optOutMsg, config);
+            await logWhatsAppMessage({
+              direction: 'OUTBOUND',
+              staffName: contactName,
+              staffRole: 'PATIENT',
+              phone: cleanFrom,
+              message: optOutMsg,
+              source: 'META_WEBHOOK',
+              metaMessageId: r.metaMessageId
+            });
+            continue;
+          }
+          if (['REPRENDRE', 'START', 'SUBSCRIBE', 'REABONNER', 'RÉABONNER'].includes(normalizedCmd)) {
+            await setDoc(
+              doc(db, 'whatsapp_optouts', cleanFrom),
+              { phone: cleanFrom, name: contactName, optedOut: false, updatedAt: new Date().toISOString() },
+              { merge: true }
+            ).catch(() => {});
+            const optInMsg = "Merci ! Vous êtes réinscrit(e) aux campagnes d'information santé de notre établissement.";
+            const r = await sendMetaWhatsAppMessage(cleanFrom, optInMsg, config);
+            await logWhatsAppMessage({
+              direction: 'OUTBOUND',
+              staffName: contactName,
+              staffRole: 'PATIENT',
+              phone: cleanFrom,
+              message: optInMsg,
+              source: 'META_WEBHOOK',
+              metaMessageId: r.metaMessageId
+            });
+            continue;
+          }
 
           // Check if human handover is active for this phone
           const handover = await getHandoverStatus(fromPhone);
@@ -5529,19 +6231,48 @@ app.post(['/api/whatsapp/threads/:phone/mode', '/whatsapp/threads/:phone/mode'],
   }
 });
 
-// 10. Send Human Staff Reply to a WhatsApp Thread
+// 10. Send Human Staff Reply to a WhatsApp Thread (Text OR Approved Meta Template)
 app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'], async (req, res) => {
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
-    const { message, staffName, staffRole, staffId } = req.body || {};
+    const {
+      message,
+      staffName,
+      staffRole,
+      staffId,
+      contactName,
+      templateName,
+      templateLanguage,
+      templateBodyParams
+    } = req.body || {};
 
-    if (!message || !String(message).trim()) {
-      return res.status(400).json({ error: 'EMPTY_MESSAGE', message: 'Le message ne peut être vide' });
+    if (!cleanPhone) {
+      return res.status(400).json({ error: 'PHONE_REQUIRED', message: 'Numéro de téléphone invalide' });
     }
 
     const config = await getWhatsAppConfig();
-    const sendRes = await sendMetaWhatsAppMessage(cleanPhone, String(message).trim(), config);
+    let sendRes: { sent: boolean; metaMessageId?: string; error?: string };
+    let loggedText = String(message || '').trim();
+
+    if (templateName) {
+      const params = Array.isArray(templateBodyParams) ? templateBodyParams.map((p: any) => String(p || '-')) : [];
+      sendRes = await sendMetaWhatsAppTemplateFlexible(
+        cleanPhone,
+        String(templateName).trim(),
+        String(templateLanguage || 'fr'),
+        { bodyParams: params },
+        config
+      );
+      if (!loggedText) {
+        loggedText = `[Modèle Meta: ${templateName}]${params.length ? ' ' + params.join(' • ') : ''}`;
+      }
+    } else {
+      if (!loggedText) {
+        return res.status(400).json({ error: 'EMPTY_MESSAGE', message: 'Le message ne peut être vide' });
+      }
+      sendRes = await sendMetaWhatsAppMessage(cleanPhone, loggedText, config);
+    }
 
     if (!sendRes.sent) {
       return res.status(400).json({
@@ -5554,10 +6285,10 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
     const logEntry = await logWhatsAppMessage({
       direction: 'OUTBOUND',
       staffId: staffId || undefined,
-      staffName: staffName || 'Soignant SMART-HOSTO',
+      staffName: staffName || contactName || 'Soignant SMART-HOSTO',
       staffRole: staffRole || 'STAFF',
       phone: cleanPhone,
-      message: String(message).trim(),
+      message: loggedText,
       source: 'HUMAN_AGENT',
       metaMessageId: sendRes.metaMessageId
     });
@@ -5569,6 +6300,786 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'HUMAN_REPLY_ERROR', message: err?.message });
+  }
+});
+
+// 10b. Secure Media Proxy Endpoint (Streams inbound & outbound WhatsApp images, docs, audio, video to UI)
+app.get(['/api/whatsapp/media/:mediaId', '/whatsapp/media/:mediaId'], async (req, res) => {
+  try {
+    const mediaId = Array.isArray(req.params.mediaId) ? req.params.mediaId[0] : String(req.params.mediaId || '');
+    if (!mediaId) {
+      return res.status(400).json({ error: 'MEDIA_ID_REQUIRED' });
+    }
+
+    const cached = mediaProxyCache.get(mediaId);
+    if (cached) {
+      res.setHeader('Content-Type', cached.mimeType || 'application/octet-stream');
+      res.setHeader('Content-Length', String(cached.buffer.length));
+      if (cached.filename) {
+        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(cached.filename)}"`);
+      }
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.status(200).send(cached.buffer);
+    }
+
+    const config = await getWhatsAppConfig();
+    if (!config.accessToken) {
+      return res.status(503).json({ error: 'META_TOKEN_MISSING' });
+    }
+
+    const downloaded = await downloadMetaMedia(mediaId, config.accessToken);
+    if (!downloaded) {
+      return res.status(404).json({ error: 'MEDIA_NOT_FOUND', message: 'Média expiré ou introuvable chez Meta.' });
+    }
+
+    cacheMediaProxyEntry({
+      mediaId,
+      buffer: downloaded.buffer,
+      mimeType: downloaded.mimeType,
+      createdAt: Date.now()
+    });
+
+    res.setHeader('Content-Type', downloaded.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Length', String(downloaded.buffer.length));
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    return res.status(200).send(downloaded.buffer);
+  } catch (err: any) {
+    return res.status(500).json({ error: 'MEDIA_PROXY_ERROR', message: err?.message });
+  }
+});
+
+// 10c. Send Rich Attachment or Voice Note (Image, Document, Video, Audio/Voice) to a WhatsApp Thread
+app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'], async (req, res) => {
+  try {
+    const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
+    const cleanPhone = normalizePhone(rawPhone);
+    const {
+      mediaBase64,
+      mimeType,
+      filename,
+      mediaType: requestedType,
+      caption,
+      durationSec,
+      staffName,
+      staffRole,
+      staffId,
+      contactName,
+      sendDocumentTemplateCopy
+    } = req.body || {};
+
+    if (!cleanPhone) {
+      return res.status(400).json({ success: false, error: 'PHONE_REQUIRED', message: 'Numéro de téléphone invalide.' });
+    }
+    if (!mediaBase64) {
+      return res.status(400).json({ success: false, error: 'MEDIA_REQUIRED', message: 'Fichier ou enregistrement audio requis.' });
+    }
+
+    const buffer = decodeBase64Payload(mediaBase64);
+    if (!buffer.length) {
+      return res.status(400).json({ success: false, error: 'EMPTY_MEDIA', message: 'Le fichier envoyé est vide.' });
+    }
+
+    const config = await getWhatsAppConfig();
+    const resolvedType: 'image' | 'document' | 'audio' | 'video' =
+      ['image', 'document', 'audio', 'video'].includes(requestedType)
+        ? requestedType
+        : inferWhatsAppMediaType(mimeType, filename);
+
+    // Validate Meta Cloud API size caps
+    const maxBytes =
+      resolvedType === 'image' ? 5 * 1024 * 1024 :
+      resolvedType === 'audio' ? 16 * 1024 * 1024 :
+      resolvedType === 'video' ? 16 * 1024 * 1024 :
+      25 * 1024 * 1024;
+    if (buffer.length > maxBytes) {
+      return res.status(400).json({
+        success: false,
+        error: 'FILE_TOO_LARGE',
+        message: `Fichier trop volumineux pour WhatsApp (limite ${Math.round(maxBytes / (1024 * 1024))} Mo).`
+      });
+    }
+
+    const cleanMime = normalizeMetaMimeType(mimeType, filename, resolvedType);
+    const safeFilename = String(filename || `${resolvedType}_${Date.now()}`).trim();
+
+    const uploadRes = await uploadMediaToMeta(buffer, cleanMime, safeFilename, config);
+    if (!uploadRes.uploaded || !uploadRes.mediaId) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_UPLOAD_ERROR',
+        message: uploadRes.error || 'Échec du téléversement vers Meta Cloud API.'
+      });
+    }
+
+    cacheMediaProxyEntry({
+      mediaId: uploadRes.mediaId,
+      buffer: uploadRes.finalBuffer || buffer,
+      mimeType: uploadRes.cleanMime || cleanMime,
+      filename: uploadRes.finalFilename || safeFilename,
+      createdAt: Date.now()
+    });
+
+    const cleanCaption = String(caption || '').trim();
+    const sendRes = await sendMetaWhatsAppMediaById(
+      cleanPhone,
+      resolvedType,
+      uploadRes.mediaId,
+      { caption: cleanCaption || undefined, filename: safeFilename },
+      config
+    );
+
+    if (!sendRes.sent) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_MEDIA_SEND_ERROR',
+        message: sendRes.error || "Impossible d'envoyer la pièce jointe sur WhatsApp."
+      });
+    }
+
+    // Optional: for documents/files sent outside 24h window, also dispatch approved document template link
+    let templateSent = false;
+    if (sendDocumentTemplateCopy) {
+      const repId = 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      dynamicReportsMap.set(repId, {
+        id: repId,
+        buffer,
+        contentType: uploadRes.cleanMime || cleanMime,
+        filename: safeFilename,
+        createdAt: Date.now()
+      });
+      pruneOldDynamicReports();
+      const nowStr = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+      const tplRes = await sendMetaWhatsAppTemplate(
+        cleanPhone,
+        config.documentTemplateName || 'smarthosto_document_patient',
+        'fr',
+        [contactName || 'Patient', cleanCaption || safeFilename, repId.slice(0, 12).toUpperCase(), nowStr],
+        repId,
+        config
+      );
+      templateSent = tplRes.sent;
+    }
+
+    const fallbackLabel =
+      resolvedType === 'audio' ? `🎤 Note vocale${durationSec ? ` (${Math.round(Number(durationSec))}s)` : ''}` :
+      resolvedType === 'image' ? '🖼️ Photo' :
+      resolvedType === 'video' ? '🎬 Vidéo' :
+      `📄 ${safeFilename}`;
+
+    const logEntry = await logWhatsAppMessage({
+      direction: 'OUTBOUND',
+      staffId: staffId || undefined,
+      staffName: staffName || 'Soignant SMART-HOSTO',
+      staffRole: staffRole || 'STAFF',
+      phone: cleanPhone,
+      message: cleanCaption || fallbackLabel,
+      source: 'HUMAN_AGENT',
+      metaMessageId: sendRes.metaMessageId,
+      mediaType: resolvedType,
+      metaMediaId: uploadRes.mediaId,
+      mediaFilename: safeFilename,
+      mediaMimeType: uploadRes.cleanMime || cleanMime,
+      mediaSize: buffer.length,
+      mediaDurationSec: durationSec ? Number(durationSec) : undefined
+    });
+
+    return res.json({
+      success: true,
+      metaMessageId: sendRes.metaMessageId,
+      mediaId: uploadRes.mediaId,
+      templateSent,
+      log: logEntry
+    });
+  } catch (err: any) {
+    console.error('Error sending WhatsApp media:', err);
+    return res.status(500).json({ success: false, error: 'SEND_MEDIA_ERROR', message: err?.message });
+  }
+});
+
+// 10d. Create New Meta WhatsApp Message Template (Marketing / Advert / Utility)
+app.post(['/api/whatsapp/templates/create', '/whatsapp/templates/create'], async (req, res) => {
+  try {
+    const config = await getWhatsAppConfig(true);
+    const wabaId = config.businessAccountId;
+    if (!config.accessToken || !wabaId) {
+      return res.status(400).json({
+        success: false,
+        error: 'CONFIG_REQUIRED',
+        message: 'Access Token et WABA ID requis pour créer un modèle Meta.'
+      });
+    }
+
+    const {
+      name,
+      category = 'MARKETING',
+      language = 'fr',
+      headerText,
+      bodyText,
+      bodyExamples,
+      footerText,
+      ctaButtonText,
+      ctaButtonUrl,
+      quickReplyLabels
+    } = req.body || {};
+
+    const cleanName = String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 64);
+
+    if (!cleanName || cleanName.length < 3) {
+      return res.status(400).json({
+        success: false,
+        error: 'INVALID_NAME',
+        message: 'Le nom du modèle doit contenir au moins 3 caractères (lettres minuscules, chiffres ou _).'
+      });
+    }
+
+    const cleanBody = String(bodyText || '').trim();
+    if (!cleanBody || cleanBody.length < 10) {
+      return res.status(400).json({
+        success: false,
+        error: 'INVALID_BODY',
+        message: 'Le texte du message modèle doit contenir au moins 10 caractères.'
+      });
+    }
+
+    const components: any[] = [];
+    if (headerText && String(headerText).trim()) {
+      components.push({
+        type: 'HEADER',
+        format: 'TEXT',
+        text: String(headerText).trim().slice(0, 60)
+      });
+    }
+
+    // Detect {{1}}, {{2}}... placeholders and guarantee example values required by Meta
+    const varMatches = Array.from(cleanBody.matchAll(/\{\{(\d+)\}\}/g)).map(m => Number(m[1]));
+    const maxVar = varMatches.length > 0 ? Math.max(...varMatches) : 0;
+    const bodyComponent: any = {
+      type: 'BODY',
+      text: cleanBody.slice(0, 1024)
+    };
+    if (maxVar > 0) {
+      const providedExamples = Array.isArray(bodyExamples) ? bodyExamples : [];
+      const exampleRow = Array.from({ length: maxVar }, (_, i) => {
+        const val = String(providedExamples[i] || '').trim();
+        return val || (i === 0 ? 'Jean Dupont' : i === 1 ? 'Consultation Préventive' : `Info ${i + 1}`);
+      });
+      bodyComponent.example = { body_text: [exampleRow] };
+    }
+    components.push(bodyComponent);
+
+    if (footerText && String(footerText).trim()) {
+      components.push({
+        type: 'FOOTER',
+        text: String(footerText).trim().slice(0, 60)
+      });
+    }
+
+    const buttons: any[] = [];
+    if (ctaButtonText && ctaButtonUrl && String(ctaButtonUrl).trim().startsWith('http')) {
+      buttons.push({
+        type: 'URL',
+        text: String(ctaButtonText).trim().slice(0, 25),
+        url: String(ctaButtonUrl).trim()
+      });
+    }
+    if (Array.isArray(quickReplyLabels)) {
+      for (const lbl of quickReplyLabels.slice(0, 2)) {
+        if (String(lbl || '').trim()) {
+          buttons.push({
+            type: 'QUICK_REPLY',
+            text: String(lbl).trim().slice(0, 25)
+          });
+        }
+      }
+    }
+    if (buttons.length > 0) {
+      components.push({ type: 'BUTTONS', buttons });
+    }
+
+    const metaCategory = ['MARKETING', 'UTILITY'].includes(String(category).toUpperCase())
+      ? String(category).toUpperCase()
+      : 'MARKETING';
+
+    const response = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          category: metaCategory,
+          language: String(language || 'fr'),
+          components
+        })
+      }
+    );
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || data?.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_CREATE_TEMPLATE_ERROR',
+        message: data?.error?.error_user_msg || data?.error?.message || `Erreur Meta (${response.status})`
+      });
+    }
+
+    return res.json({
+      success: true,
+      id: data.id,
+      name: cleanName,
+      status: data.status || 'PENDING',
+      category: data.category || metaCategory,
+      message: `Modèle "${cleanName}" soumis à Meta (${data.status || 'PENDING'}). Validation automatique généralement sous 1 à 5 minutes.`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'CREATE_TEMPLATE_ERROR', message: err?.message });
+  }
+});
+
+// 10e. Delete Meta WhatsApp Template
+app.delete(['/api/whatsapp/templates/:name', '/whatsapp/templates/:name'], async (req, res) => {
+  try {
+    const config = await getWhatsAppConfig(true);
+    const wabaId = config.businessAccountId;
+    const tplName = Array.isArray(req.params.name) ? req.params.name[0] : String(req.params.name || '');
+    if (!config.accessToken || !wabaId || !tplName) {
+      return res.status(400).json({ success: false, message: 'Paramètres insuffisants.' });
+    }
+    const resp = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates?name=${encodeURIComponent(tplName)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${config.accessToken}` }
+      }
+    );
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok || data?.error) {
+      return res.status(400).json({
+        success: false,
+        message: data?.error?.message || `Erreur suppression Meta (${resp.status})`
+      });
+    }
+    return res.json({ success: true, message: `Modèle "${tplName}" supprimé.` });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err?.message });
+  }
+});
+
+// 10f. Mass Distribution / Broadcast Campaigns & Adverts Engine
+app.post(['/api/whatsapp/campaigns/send', '/whatsapp/campaigns/send'], async (req, res) => {
+  try {
+    const {
+      name,
+      category = 'HEALTH_CAMPAIGN', // 'ADVERT' | 'HEALTH_CAMPAIGN' | 'ANNOUNCEMENT' | 'REMINDER'
+      mode = 'DIRECT', // 'TEMPLATE' | 'DIRECT'
+      templateName,
+      templateLanguage = 'fr',
+      templateBodyParams = [],
+      templateHeaderText,
+      templateButtonUrlParam,
+      message = '',
+      media, // optional { base64, mimeType, filename, mediaType, durationSec }
+      autoTemplateFallback = true,
+      recipients = [],
+      createdBy = 'Administrateur',
+      tenantId
+    } = req.body || {};
+
+    if (!Array.isArray(recipients) || recipients.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'NO_RECIPIENTS',
+        message: 'Veuillez sélectionner au moins un destinataire pour la campagne.'
+      });
+    }
+
+    if (mode === 'TEMPLATE' && !templateName) {
+      return res.status(400).json({
+        success: false,
+        error: 'TEMPLATE_REQUIRED',
+        message: 'Veuillez choisir un modèle Meta approuvé.'
+      });
+    }
+
+    if (mode === 'DIRECT' && !String(message || '').trim() && !media?.base64) {
+      return res.status(400).json({
+        success: false,
+        error: 'CONTENT_REQUIRED',
+        message: 'Saisissez un message ou joignez un média (image, document, vidéo ou note vocale).'
+      });
+    }
+
+    const config = await getWhatsAppConfig(true);
+    if (!config.phoneNumberId || !config.accessToken) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_NOT_CONFIGURED',
+        message: 'Connexion Meta Cloud API non configurée.'
+      });
+    }
+
+    const hospCtx = await resolveWhatsAppHospitalContext(config);
+    const resolvedTenant = tenantId || hospCtx.tenantId;
+    const tenantStamp = buildTenantStamp(resolvedTenant);
+
+    // Load opt-out list so unsubscribed contacts are respected automatically
+    const optedOutPhones = new Set<string>();
+    try {
+      const optSnap = await withFastTimeout(getDocs(collection(db, 'whatsapp_optouts')), 2000);
+      optSnap.docs.forEach(d => {
+        const od = d.data() as any;
+        if (od?.optedOut) {
+          const p = normalizePhone(od.phone || d.id);
+          if (p) optedOutPhones.add(p);
+        }
+      });
+    } catch {}
+
+    // Deduplicate & normalize recipients
+    const uniqueMap = new Map<string, { phone: string; name: string; patientId?: string }>();
+    let skippedOptOuts = 0;
+    for (const r of recipients) {
+      const clean = normalizePhone(typeof r === 'string' ? r : r?.phone);
+      if (!clean || clean.length < 8) continue;
+      if (optedOutPhones.has(clean)) {
+        skippedOptOuts += 1;
+        continue;
+      }
+      if (!uniqueMap.has(clean)) {
+        uniqueMap.set(clean, {
+          phone: clean,
+          name: typeof r === 'string' ? '' : String(r?.name || '').trim(),
+          patientId: typeof r === 'string' ? undefined : r?.patientId
+        });
+      }
+    }
+
+    const cleanRecipients = Array.from(uniqueMap.values()).slice(0, 500);
+    if (cleanRecipients.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'NO_VALID_RECIPIENTS',
+        message:
+          skippedOptOuts > 0
+            ? 'Tous les contacts sélectionnés se sont désinscrits (STOP).'
+            : 'Aucun numéro de téléphone valide trouvé dans la sélection.'
+      });
+    }
+
+    // Pre-upload campaign attachment ONCE to Meta Media API to reuse across all recipients
+    let uploadedMediaId: string | undefined;
+    let resolvedMediaType: 'image' | 'document' | 'audio' | 'video' | undefined;
+    let uploadedFilename: string | undefined;
+    let uploadedMimeType: string | undefined;
+    let uploadedSize = 0;
+    let uploadedDurationSec: number | undefined;
+    let publicAttachmentReportId: string | undefined;
+
+    if (media?.base64) {
+      const buf = decodeBase64Payload(media.base64);
+      if (!buf.length) {
+        return res.status(400).json({ success: false, message: 'Pièce jointe de campagne vide.' });
+      }
+      resolvedMediaType = ['image', 'document', 'audio', 'video'].includes(media.mediaType)
+        ? media.mediaType
+        : inferWhatsAppMediaType(media.mimeType, media.filename);
+      uploadedMimeType = normalizeMetaMimeType(media.mimeType, media.filename, resolvedMediaType);
+      uploadedFilename = String(media.filename || `campagne_${Date.now()}`).trim();
+      uploadedSize = buf.length;
+      uploadedDurationSec = media.durationSec ? Number(media.durationSec) : undefined;
+
+      const upRes = await uploadMediaToMeta(buf, uploadedMimeType, uploadedFilename, config);
+      if (!upRes.uploaded || !upRes.mediaId) {
+        return res.status(400).json({
+          success: false,
+          error: 'CAMPAIGN_MEDIA_UPLOAD_ERROR',
+          message: upRes.error || 'Échec du téléversement du média de campagne sur Meta.'
+        });
+      }
+      uploadedMediaId = upRes.mediaId;
+      uploadedMimeType = upRes.cleanMime || uploadedMimeType;
+      const finalCampaignBuf = upRes.finalBuffer || buf;
+      uploadedFilename = upRes.finalFilename || uploadedFilename;
+
+      cacheMediaProxyEntry({
+        mediaId: uploadedMediaId,
+        buffer: finalCampaignBuf,
+        mimeType: uploadedMimeType,
+        filename: uploadedFilename,
+        createdAt: Date.now()
+      });
+
+      // Also cache under dynamicReportsMap so fallback template URL buttons can open this file
+      publicAttachmentReportId = 'cmp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      dynamicReportsMap.set(publicAttachmentReportId, {
+        id: publicAttachmentReportId,
+        buffer: finalCampaignBuf,
+        contentType: uploadedMimeType,
+        filename: uploadedFilename,
+        createdAt: Date.now()
+      });
+      pruneOldDynamicReports();
+    }
+
+    const campaignId = `CMP-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+    const campaignName = String(name || '').trim() || `Campagne ${new Date().toLocaleDateString('fr-FR')}`;
+
+    const initialDoc: any = {
+      id: campaignId,
+      name: campaignName,
+      category,
+      mode,
+      templateName: templateName || null,
+      templateLanguage: templateLanguage || 'fr',
+      messagePreview: String(message || '').trim().slice(0, 280),
+      mediaType: resolvedMediaType || null,
+      mediaFilename: uploadedFilename || null,
+      metaMediaId: uploadedMediaId || null,
+      status: 'RUNNING',
+      totalRecipients: cleanRecipients.length,
+      skippedOptOuts,
+      processedCount: 0,
+      sentCount: 0,
+      deliveredCount: 0,
+      readCount: 0,
+      failedCount: 0,
+      fallbackTemplateCount: 0,
+      createdBy,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      results: [],
+      ...tenantStamp
+    };
+
+    await setDoc(doc(db, 'whatsapp_campaigns', campaignId), initialDoc);
+
+    // Return immediately so large campaigns never time out HTTP; run throttled broadcast in background
+    res.json({
+      success: true,
+      campaignId,
+      totalRecipients: cleanRecipients.length,
+      skippedOptOuts,
+      mediaId: uploadedMediaId || null,
+      message: `Diffusion "${campaignName}" lancée vers ${cleanRecipients.length} destinataire(s). Suivi en temps réel actif.`
+    });
+
+    // Background rate-limited broadcast runner
+    (async () => {
+      const recent24hPhones = await getRecentInboundPhoneSet();
+      const results: Array<any> = [];
+      let sentCount = 0;
+      let failedCount = 0;
+      let fallbackTemplateCount = 0;
+
+      for (let i = 0; i < cleanRecipients.length; i++) {
+        const rec = cleanRecipients[i];
+        const personalizedText = interpolateCampaignText(message, rec, hospCtx.hospitalName).trim();
+        const isIn24h = recent24hPhones.has(rec.phone);
+        let finalSent = false;
+        let metaMessageId: string | undefined;
+        let deliveryMethod = mode;
+        let errorMsg: string | undefined;
+
+        try {
+          if (mode === 'TEMPLATE') {
+            const interpolatedParams = (Array.isArray(templateBodyParams) ? templateBodyParams : []).map((p: any) =>
+              interpolateCampaignText(String(p || ''), rec, hospCtx.hospitalName)
+            );
+            const headerMediaPayload =
+              uploadedMediaId && resolvedMediaType && resolvedMediaType !== 'audio'
+                ? { type: resolvedMediaType, id: uploadedMediaId, filename: uploadedFilename }
+                : undefined;
+
+            const tplRes = await sendMetaWhatsAppTemplateFlexible(
+              rec.phone,
+              String(templateName),
+              String(templateLanguage || 'fr'),
+              {
+                headerText: !headerMediaPayload && templateHeaderText
+                  ? interpolateCampaignText(String(templateHeaderText), rec, hospCtx.hospitalName)
+                  : undefined,
+                headerMedia: headerMediaPayload,
+                bodyParams: interpolatedParams,
+                buttonUrlParam: templateButtonUrlParam || publicAttachmentReportId || undefined
+              },
+              config
+            );
+
+            finalSent = tplRes.sent;
+            metaMessageId = tplRes.metaMessageId;
+            errorMsg = tplRes.error;
+            deliveryMethod = 'TEMPLATE';
+
+            // If audio/voice note was also attached and recipient is in 24h window, deliver it right after
+            if (finalSent && uploadedMediaId && resolvedMediaType === 'audio' && isIn24h) {
+              await sendMetaWhatsAppMediaById(rec.phone, 'audio', uploadedMediaId, {}, config);
+            }
+          } else {
+            // DIRECT mode: Image, Document, Video, Voice Note, or Text
+            if (isIn24h || !autoTemplateFallback) {
+              if (uploadedMediaId && resolvedMediaType) {
+                const mRes = await sendMetaWhatsAppMediaById(
+                  rec.phone,
+                  resolvedMediaType,
+                  uploadedMediaId,
+                  {
+                    caption: resolvedMediaType !== 'audio' && personalizedText ? personalizedText : undefined,
+                    filename: uploadedFilename
+                  },
+                  config
+                );
+                finalSent = mRes.sent;
+                metaMessageId = mRes.metaMessageId;
+                errorMsg = mRes.error;
+                deliveryMethod = `DIRECT_${resolvedMediaType.toUpperCase()}`;
+
+                // For voice notes accompanied by text, also send the accompanying caption text
+                if (finalSent && resolvedMediaType === 'audio' && personalizedText) {
+                  await sendMetaWhatsAppMessage(rec.phone, personalizedText, config);
+                }
+              } else if (personalizedText) {
+                const tRes = await sendMetaWhatsAppMessage(rec.phone, personalizedText, config);
+                finalSent = tRes.sent;
+                metaMessageId = tRes.metaMessageId;
+                errorMsg = tRes.error;
+                deliveryMethod = 'DIRECT_TEXT';
+              }
+            } else {
+              // Recipient outside 24h session window & autoTemplateFallback is ON -> use approved Meta template
+              const nowDateStr = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+              if (publicAttachmentReportId) {
+                const docTplRes = await sendMetaWhatsAppTemplate(
+                  rec.phone,
+                  config.documentTemplateName || 'smarthosto_document_patient',
+                  'fr',
+                  [
+                    rec.name || 'Patient',
+                    (personalizedText || campaignName).slice(0, 120),
+                    campaignId.slice(0, 14),
+                    nowDateStr
+                  ],
+                  publicAttachmentReportId,
+                  config
+                );
+                finalSent = docTplRes.sent;
+                metaMessageId = docTplRes.metaMessageId;
+                errorMsg = docTplRes.error;
+                deliveryMethod = 'TEMPLATE_DOC_FALLBACK';
+              } else {
+                const notifTplRes = await sendMetaWhatsAppTemplate(
+                  rec.phone,
+                  config.notificationTemplateName || 'smarthosto_notification',
+                  'fr',
+                  [
+                    rec.name || 'Patient',
+                    (personalizedText || campaignName).slice(0, 140),
+                    campaignId.slice(0, 14)
+                  ],
+                  undefined,
+                  config
+                );
+                finalSent = notifTplRes.sent;
+                metaMessageId = notifTplRes.metaMessageId;
+                errorMsg = notifTplRes.error;
+                deliveryMethod = 'TEMPLATE_NOTIF_FALLBACK';
+              }
+              if (finalSent) fallbackTemplateCount += 1;
+            }
+          }
+        } catch (sendErr: any) {
+          finalSent = false;
+          errorMsg = sendErr?.message || 'Erreur inattendue';
+        }
+
+        if (finalSent) {
+          sentCount += 1;
+          await logWhatsAppMessage({
+            direction: 'OUTBOUND',
+            staffName: rec.name || `+${rec.phone}`,
+            staffRole: 'PATIENT',
+            phone: rec.phone,
+            message:
+              personalizedText ||
+              (mode === 'TEMPLATE' ? `[Campagne: ${campaignName} • Modèle ${templateName}]` : `[Campagne: ${campaignName}]`),
+            source: 'CAMPAIGN',
+            campaignId,
+            metaMessageId,
+            mediaType: deliveryMethod.startsWith('DIRECT_') ? resolvedMediaType : undefined,
+            metaMediaId: deliveryMethod.startsWith('DIRECT_') ? uploadedMediaId : undefined,
+            mediaFilename: uploadedFilename,
+            mediaMimeType: uploadedMimeType,
+            mediaSize: uploadedSize || undefined,
+            mediaDurationSec: uploadedDurationSec
+          });
+        } else {
+          failedCount += 1;
+        }
+
+        results.push({
+          phone: rec.phone,
+          name: rec.name || `+${rec.phone}`,
+          status: finalSent ? 'SENT' : 'FAILED',
+          metaStatus: finalSent ? 'sent' : 'failed',
+          deliveryMethod,
+          metaMessageId: metaMessageId || null,
+          error: errorMsg || null,
+          sentAt: new Date().toISOString()
+        });
+
+        // Flush live progress to Firestore every 3 recipients or at the end
+        if ((i + 1) % 3 === 0 || i === cleanRecipients.length - 1) {
+          const isDone = i === cleanRecipients.length - 1;
+          await updateDoc(doc(db, 'whatsapp_campaigns', campaignId), {
+            processedCount: i + 1,
+            sentCount,
+            failedCount,
+            fallbackTemplateCount,
+            status: isDone ? (failedCount === cleanRecipients.length ? 'FAILED' : 'COMPLETED') : 'RUNNING',
+            results: results.slice(0, 200),
+            updatedAt: new Date().toISOString(),
+            ...(isDone ? { completedAt: new Date().toISOString() } : {})
+          }).catch(() => {});
+        }
+
+        // Gentle throttle to respect Meta Graph API rate limits
+        if (i < cleanRecipients.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, 180));
+        }
+      }
+    })().catch(bgErr => {
+      console.error('[WhatsApp Campaign Background Error]:', bgErr);
+      updateDoc(doc(db, 'whatsapp_campaigns', campaignId), {
+        status: 'FAILED',
+        error: bgErr?.message || 'Erreur interne campagne',
+        updatedAt: new Date().toISOString()
+      }).catch(() => {});
+    });
+  } catch (err: any) {
+    console.error('Campaign endpoint error:', err);
+    return res.status(500).json({ success: false, error: 'CAMPAIGN_ERROR', message: err?.message });
+  }
+});
+
+// 10g. List Recent WhatsApp Broadcast Campaigns
+app.get(['/api/whatsapp/campaigns', '/whatsapp/campaigns'], async (_req, res) => {
+  try {
+    const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_campaigns'), limit(40))), 2000);
+    const campaigns = snap.docs
+      .map(d => ({ id: d.id, ...(d.data() as any) }))
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return res.json({ success: true, campaigns });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'CAMPAIGNS_LIST_ERROR', message: err?.message });
   }
 });
 
