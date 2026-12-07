@@ -2286,6 +2286,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                 type="text"
                 value={hospSearchQuery}
                 onChange={(e) => setHospSearchQuery(e.target.value)}
+                data-guide-title="Recherche Patient / Lit"
+                data-guide-desc="Filtre instantanément les cartes de soins infirmiers par nom de patient, N° DME, chambre ou numéro de lit."
                 placeholder="Rechercher Patient, DME, Chambre ou Lit..."
                 className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
               />
@@ -2301,7 +2303,11 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             </div>
 
             {/* Dynamic Origin Filter Pills */}
-            <div className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2">
+            <div
+              data-guide-title="Filtre par Service d'Origine"
+              data-guide-desc="Isole les soins prescrits provenant de l'Hospitalisation, des Urgences ou de la Consultation / Accueil dans une vue unifiée."
+              className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2"
+            >
               {[
                 { id: 'ALL' as const, label: 'Tous', count: groupedHospitalisationPatients.length },
                 { id: 'HOSPITALISATION' as const, label: '🛏️ Hospitalisation', count: groupedHospitalisationPatients.filter(g => g.origins.has('HOSPITALISATION')).length },
@@ -2324,7 +2330,11 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
             </div>
 
             {/* SLA / Status Filter Pills */}
-            <div className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2">
+            <div
+              data-guide-title="Filtres SLA & Retard"
+              data-guide-desc="Priorise les soins en retard (rouge), imminents (jaune), à venir ou déjà exécutés. Un soin validé en retard recalcule automatiquement les étapes suivantes."
+              className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2"
+            >
               {[
                 { id: 'ALL' as const, label: 'Tout', activeCls: 'bg-slate-900 text-white border-slate-900', idleCls: 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100' },
                 { id: 'OVERDUE' as const, label: `🔴 Retard (${groupedHospitalisationPatients.filter(g => g.overdueCount > 0).length})`, activeCls: 'bg-rose-600 text-white border-rose-600', idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50' },

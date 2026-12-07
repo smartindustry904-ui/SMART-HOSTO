@@ -95,12 +95,18 @@ export const PatientsListTab: React.FC<PatientsListTabProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            data-guide-title="Recherche Patient Urgences"
+            data-guide-desc="Filtre en temps réel les dossiers actifs aux urgences par nom, N° DME ou motif d'arrivée."
             placeholder="Rechercher par patient, N° dossier, motif..."
             className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium outline-none focus:border-blue-500 transition-all"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          data-guide-title="Filtres d'État Urgences"
+          data-guide-desc="Segmente la file active entre les patients en attente de triage, pris en charge en box ou en cours de surveillance."
+          className="flex flex-wrap items-center gap-2"
+        >
           {(['ALL', 'En attente', 'Pris en charge', 'En cours de suivi'] as const).map((st) => {
             const count = st === 'ALL' 
               ? activePatients.length 

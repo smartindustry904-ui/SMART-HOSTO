@@ -392,6 +392,8 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                 } catch {}
                 setShowHospitalisationModal(true);
               }}
+              data-guide-title="Hospitaliser le Patient"
+              data-guide-desc="Transfère le patient des Urgences vers un lit d'hospitalisation libre en conservant son cycle de visite et sa facturation."
               className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Bed size={14} />
@@ -417,7 +419,11 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
       )}
 
       {/* Tabs Header */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-1">
+      <div
+        data-guide-title="Volets Cliniques Urgences"
+        data-guide-desc="Accède aux paramètres vitaux, exécution de soins, prescriptions Labo/Pharmacie isolées, résultats Labo temps réel, suivi et sortie."
+        className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-1"
+      >
         {[
           { id: 'resume', label: 'Résumé', count: null },
           { id: 'parametres', label: 'Paramètres', count: encounter.vitals?.length || 0 },
