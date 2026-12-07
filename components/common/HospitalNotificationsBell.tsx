@@ -77,10 +77,15 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
   const navigateForNotification = (n: any, target?: 'RECEPTION' | 'DOCTOR') => {
     markRead(n.id);
     setOpen(false);
+    const needsAccueilValidation = n.type === 'WHATSAPP_RDV_REQUEST' || Boolean(n.requiresAccueilValidation);
     const userRole = String(user?.role || '').toUpperCase();
     const chosen =
       target ||
-      (userRole.includes('MEDECIN') || userRole.includes('DOCTOR') ? 'DOCTOR' : 'RECEPTION');
+      (needsAccueilValidation
+        ? 'RECEPTION'
+        : userRole.includes('MEDECIN') || userRole.includes('DOCTOR')
+        ? 'DOCTOR'
+        : 'RECEPTION');
 
     if (chosen === 'DOCTOR') {
       window.dispatchEvent(
@@ -96,8 +101,12 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
         })
       );
       setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('open-reception-rdv'));
-      }, 80);
+        window.dispatchEvent(
+          new CustomEvent('open-reception-rdv', {
+            detail: needsAccueilValidation ? { filter: 'TO_VALIDATE' } : undefined
+          })
+        );
+      }, 90);
     }
   };
 
@@ -193,7 +202,9 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
               ) : (
                 items.map(n => {
                   const isUnread = n.read !== true;
+                  const needsValidation = n.type === 'WHATSAPP_RDV_REQUEST' || Boolean(n.requiresAccueilValidation);
                   const isWhatsAppRdv =
+                    needsValidation ||
                     n.type === 'WHATSAPP_RDV' ||
                     n.type === 'WHATSAPP_RDV_CANCELLED' ||
                     n.source === 'WHATSAPP_INTERACTIVE' ||
@@ -206,7 +217,11 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
                       onClick={() => (isAppointmentNotif ? navigateForNotification(n) : markRead(n.id))}
                       className={`p-3.5 transition-colors cursor-pointer ${
                         isUnread
-                          ? isDark
+                          ? needsValidation
+                            ? isDark
+                              ? 'bg-amber-950/25 hover:bg-amber-950/40'
+                              : 'bg-amber-50/70 hover:bg-amber-50'
+                            : isDark
                             ? 'bg-emerald-950/25 hover:bg-emerald-950/40'
                             : 'bg-emerald-50/50 hover:bg-emerald-50'
                           : isDark
@@ -217,7 +232,9 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
                       <div className="flex items-start gap-3">
                         <div
                           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                            isWhatsAppRdv
+                            needsValidation
+                              ? 'bg-amber-500 text-white'
+                              : isWhatsAppRdv
                               ? 'bg-emerald-600 text-white'
                               : isAppointmentNotif
                               ? 'bg-blue-600 text-white'
@@ -234,8 +251,18 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                              {isWhatsAppRdv ? 'WhatsApp RDV' : n.module || 'Système'}
+                            <span
+                              className={`text-[10px] font-black uppercase tracking-wider ${
+                                needsValidation
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {needsValidation
+                                ? 'À valider (Accueil)'
+                                : isWhatsAppRdv
+                                ? 'WhatsApp RDV'
+                                : n.module || 'Système'}
                             </span>
                             <span className="text-[10px] text-slate-400">{formatTime(n.createdAt)}</span>
                           </div>
@@ -243,30 +270,47 @@ export const HospitalNotificationsBell: React.FC<HospitalNotificationsBellProps>
 
                           {isAppointmentNotif && (
                             <div className="flex items-center gap-2 mt-2">
-                              <button
-                                type="button"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  navigateForNotification(n, 'RECEPTION');
-                                }}
-                                className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
-                              >
-                                <UserCheck size={11} />
-                                <span>Accueil</span>
-                                <ArrowUpRight size={10} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  navigateForNotification(n, 'DOCTOR');
-                                }}
-                                className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
-                              >
-                                <Stethoscope size={11} />
-                                <span>Médecin</span>
-                                <ArrowUpRight size={10} />
-                              </button>
+                              {needsValidation ? (
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    navigateForNotification(n, 'RECEPTION');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                                >
+                                  <UserCheck size={11} />
+                                  <span>Valider & Confirmer à l'Accueil</span>
+                                  <ArrowUpRight size={10} />
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      navigateForNotification(n, 'RECEPTION');
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <UserCheck size={11} />
+                                    <span>Accueil</span>
+                                    <ArrowUpRight size={10} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      navigateForNotification(n, 'DOCTOR');
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Stethoscope size={11} />
+                                    <span>Médecin</span>
+                                    <ArrowUpRight size={10} />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>

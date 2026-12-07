@@ -2854,7 +2854,7 @@ const Consultation: React.FC<ConsultationProps> = ({
               {[
                 { id: 'dashboard', label: 'Dashboard' },
                 { id: 'WAITING_ROOM', label: `Attente (${consultationWaitingQueue.length})` },
-                { id: 'APPOINTMENTS', label: `RDV (${appointments.filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && (!a.date || a.date >= new Date().toISOString().split('T')[0] || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS')).length})` },
+                { id: 'APPOINTMENTS', label: `RDV (${appointments.filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && a.status !== 'AWAITING_VALIDATION' && (!a.date || a.date >= new Date().toISOString().split('T')[0] || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS')).length})` },
                 { id: 'HISTORY', label: 'Archives & Historique' }
               ].map(tab => (
                 <button
@@ -2881,7 +2881,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             <ConsultationDashboard 
               theme={theme} 
               waitingQueue={consultationWaitingQueue} 
-              appointments={appointments.filter(a => a.status !== 'CANCELLED')} 
+              appointments={appointments.filter(a => a.status !== 'CANCELLED' && a.status !== 'AWAITING_VALIDATION')} 
               hospitalizedCount={hospitalizedPatients.length}
               paymentRequests={paymentRequests}
               onNavigateMenu={(menu) => setActiveMenu(menu as any)}

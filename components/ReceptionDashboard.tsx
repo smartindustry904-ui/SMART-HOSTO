@@ -10,7 +10,7 @@ interface ReceptionDashboardProps {
   patientsToDischarge: any[];
   paymentRequests?: any[];
   appointments?: any[];
-  onOpenRdv?: (filter?: 'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL') => void;
+  onOpenRdv?: (filter?: 'TO_VALIDATE' | 'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL') => void;
   children?: React.ReactNode;
   onFilterClick?: (filterType: string) => void;
   activeFilter?: string;
@@ -30,15 +30,22 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
 }) => {
   const rdvSummary = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
+    const toValidate = (appointments || [])
+      .filter(a => a.status === 'AWAITING_VALIDATION')
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     const upcoming = (appointments || [])
-      .filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && (!a.date || a.date >= today))
-      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || '')));
+      .filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && (!a.date || a.date >= today || a.status === 'AWAITING_VALIDATION'))
+      .sort((a, b) => {
+        if (a.status === 'AWAITING_VALIDATION' && b.status !== 'AWAITING_VALIDATION') return -1;
+        if (a.status !== 'AWAITING_VALIDATION' && b.status === 'AWAITING_VALIDATION') return 1;
+        return String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || ''));
+      });
     const waPending = upcoming.filter(
       a =>
         (a.source === 'WHATSAPP_INTERACTIVE' || a.source === 'WHATSAPP' || a.channel === 'WHATSAPP') &&
-        (a.status === 'PENDING' || a.status === 'SCHEDULED')
+        (a.status === 'PENDING' || a.status === 'SCHEDULED' || a.status === 'AWAITING_VALIDATION')
     );
-    return { upcoming, waPending };
+    return { toValidate, upcoming, waPending };
   }, [appointments]);
 
   const stats = useMemo(() => {
@@ -134,7 +141,17 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {rdvSummary.waPending.length > 0 && onOpenRdv && (
+              {rdvSummary.toValidate.length > 0 && onOpenRdv && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRdv('TO_VALIDATE')}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs animate-pulse"
+                >
+                  <MessageSquare size={12} />
+                  <span>Valider ({rdvSummary.toValidate.length})</span>
+                </button>
+              )}
+              {rdvSummary.waPending.length > 0 && rdvSummary.toValidate.length === 0 && onOpenRdv && (
                 <button
                   type="button"
                   onClick={() => onOpenRdv('WHATSAPP')}
@@ -160,12 +177,17 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {rdvSummary.upcoming.slice(0, 4).map((rdv: any) => {
               const isWa = rdv.source === 'WHATSAPP_INTERACTIVE' || rdv.source === 'WHATSAPP' || rdv.channel === 'WHATSAPP';
+              const needsVal = rdv.status === 'AWAITING_VALIDATION';
               return (
                 <div
                   key={rdv.id}
-                  onClick={() => onOpenRdv?.(isWa ? 'WHATSAPP' : 'UPCOMING')}
+                  onClick={() => onOpenRdv?.(needsVal ? 'TO_VALIDATE' : isWa ? 'WHATSAPP' : 'UPCOMING')}
                   className={`p-3 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] ${
-                    isWa
+                    needsVal
+                      ? theme === 'dark'
+                        ? 'bg-amber-950/25 border-amber-500/40 hover:border-amber-400'
+                        : 'bg-amber-50/70 border-amber-300 hover:border-amber-500'
+                      : isWa
                       ? theme === 'dark'
                         ? 'bg-emerald-950/20 border-emerald-800/60 hover:border-emerald-500'
                         : 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-400'
@@ -178,11 +200,15 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
                     <span className="text-[10px] font-black font-mono text-slate-500">
                       {rdv.date} • {rdv.time || '--:--'}
                     </span>
-                    {isWa && (
+                    {needsVal ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black uppercase">
+                        À valider
+                      </span>
+                    ) : isWa ? (
                       <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase">
                         WhatsApp
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className={`text-xs font-black truncate ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                     {rdv.patient}

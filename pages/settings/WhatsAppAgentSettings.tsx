@@ -2,37 +2,32 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   MessageSquare,
   Send,
-  Key,
-  CheckCircle2,
-  AlertCircle,
-  Copy,
-  RefreshCw,
-  Smartphone,
-  Sparkles,
-  Shield,
-  Users,
-  Terminal,
-  Save,
-  ExternalLink,
-  Bot,
-  Phone,
-  Volume2,
-  Calendar,
-  FileText,
-  Clock,
+  Settings,
+  CheckCheck,
   Search,
-  Building2,
-  Bell,
+  Users,
+  Calendar,
+  Bot,
+  UserCheck,
+  Phone,
   X,
+  RefreshCw,
+  ExternalLink,
+  Smartphone,
+  Save,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   Check,
-  XCircle,
-  ArrowUpRight,
-  Radio
+  ArrowLeft,
+  Sparkles,
+  FileText,
+  ArrowUpRight
 } from 'lucide-react';
-import { User, EstablishmentConfig } from '../../types';
+import { User, EstablishmentConfig, Role } from '../../types';
 import { db, sanitizeData } from '../../src/firebase';
 import { getApiUrl, BACKEND_URL } from '../../src/utils/apiConfig';
-import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
+import { getActiveTenantId } from '../../src/utils/tenant';
 import {
   doc,
   setDoc,
@@ -53,45 +48,34 @@ interface WhatsAppAgentSettingsProps {
   onUserPhoneUpdated?: (newPhone: string) => void;
 }
 
-interface MetaLiveStatus {
-  connected: boolean;
-  reason?: string;
-  phone?: {
-    id: string;
-    displayPhoneNumber: string;
-    verifiedName: string;
-    qualityRating: string;
-    messagingLimitTier: string;
-    codeVerificationStatus: string;
-  };
-  waba?: {
-    id: string;
-    name: string;
-    accountReviewStatus: string;
-    businessVerificationStatus: string;
-  } | null;
-}
-
-interface MetaTemplateItem {
-  id: string;
-  name: string;
-  status: string;
-  category: string;
-  language: string;
-  rejected_reason?: string;
-  components?: Array<any>;
-}
-
 const DEFAULT_SYSTEM_PROMPT = `Tu es l'Assistant Hospitalier Officiel sur WhatsApp pour la plateforme hospitalière SMART-HOSTO.
 Tu t'adresses aux praticiens, cadres de santé, infirmiers et directeurs administratifs de l'établissement.
+Utilise un formatage Markdown WhatsApp fluide (*gras*, _italique_, puces simples, sans cadres ASCII), en FCFA, avec respect strict du cloisonnement RBAC.`;
 
-DIRECTIVES DE STYLE & MISE EN FORME :
-1. Formatage Markdown WhatsApp naturel, fluide et lisible (*Gras* pour titres/montants/statuts, _Italique_ pour sous-titres et dates, listes à puces simples sans cadres ASCII).
-2. Salutation professionnelle selon le rôle ("Bonjour Dr [Nom]" pour médecins, "Bonjour [Nom]" pour cadres/direction).
-3. Devise obligatoire : FCFA.
-4. Confidentialité RBAC : les praticiens n'accèdent qu'à leurs propres honoraires et actes clôturés ; seuls les ADMIN accèdent aux caisses globales.
-5. Livraison de documents officiels (PDF / Excel) : si demandé, résume les indicateurs majeurs et confirme l'envoi immédiat du document certifié ci-joint.
-6. Continuité conversationnelle : exploite l'historique récent des échanges pour répondre avec précision sans faire répéter le demandeur.`;
+const AVATAR_TONES = [
+  'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300',
+  'bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300',
+  'bg-sky-100 text-sky-700 dark:bg-sky-900/50 dark:text-sky-300',
+  'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300',
+  'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300',
+  'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'
+];
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % AVATAR_TONES.length;
+  }
+  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
+}
+
+function getInitials(name: string): string {
+  const clean = String(name || '').replace(/^\+/, '').trim();
+  if (!clean) return 'P';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
 
 function normalizePhoneDigits(phone?: string): string {
   return String(phone || '').replace(/[^0-9]/g, '');
@@ -121,6 +105,65 @@ async function safeParseJson(res: Response): Promise<any | null> {
   }
 }
 
+// Render authentic WhatsApp inline formatting (*bold*, _italic_) softly
+function renderWhatsAppFormattedText(text: string): React.ReactNode {
+  if (!text) return null;
+  const lines = text.split('\n');
+  return lines.map((line, lineIdx) => {
+    const tokens = line.split(/(\*[^*]+\*|_[^_]+_)/g);
+    return (
+      <React.Fragment key={lineIdx}>
+        {tokens.map((tok, i) => {
+          if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+            return (
+              <strong key={i} className="font-semibold">
+                {tok.slice(1, -1)}
+              </strong>
+            );
+          }
+          if (tok.startsWith('_') && tok.endsWith('_') && tok.length > 2) {
+            return (
+              <em key={i} className="italic opacity-90">
+                {tok.slice(1, -1)}
+              </em>
+            );
+          }
+          return <React.Fragment key={i}>{tok}</React.Fragment>;
+        })}
+        {lineIdx < lines.length - 1 && <br />}
+      </React.Fragment>
+    );
+  });
+}
+
+function formatDayChip(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const today = new Date();
+  const yest = new Date(Date.now() - 86400000);
+  if (d.toDateString() === today.toDateString()) return "Aujourd'hui";
+  if (d.toDateString() === yest.toDateString()) return 'Hier';
+  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function formatContactTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) {
+    return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+  const yest = new Date(Date.now() - 86400000);
+  if (d.toDateString() === yest.toDateString()) return 'Hier';
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+}
+
+// Subtle WhatsApp Web wallpaper SVG pattern
+const WHATSAPP_WALLPAPER_LIGHT = `url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%238c7e6a' fill-opacity='0.065'%3E%3Cpath d='M20 20c0-2.2 1.8-4 4-4s4 1.8 4 4-1.8 4-4 4-4-1.8-4-4zm36 28c0-2.2 1.8-4 4-4s4 1.8 4 4-1.8 4-4 4-4-1.8-4-4zM14 58l6-6 6 6-6 6-6-6zm42-42l5-5 5 5-5 5-5-5z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`;
+const WHATSAPP_WALLPAPER_DARK = `url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.035'%3E%3Cpath d='M20 20c0-2.2 1.8-4 4-4s4 1.8 4 4-1.8 4-4 4-4-1.8-4-4zm36 28c0-2.2 1.8-4 4-4s4 1.8 4 4-1.8 4-4 4-4-1.8-4-4zM14 58l6-6 6 6-6 6-6-6zm42-42l5-5 5 5-5 5-5-5z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`;
+
 export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   currentUser,
   usersList = [],
@@ -135,9 +178,14 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     [currentUser, establishment]
   );
 
-  const [subTab, setSubTab] = useState<'LIVE_CHATS' | 'WHATSAPP_RDV' | 'TEMPLATES' | 'CONFIG' | 'DIRECTORY' | 'LOGS'>('LIVE_CHATS');
+  // Clean sidebar view: CHATS (default WhatsApp Web) or CONTACTS (Staff phone linker)
+  const [sidebarView, setSidebarView] = useState<'CHATS' | 'CONTACTS'>('CHATS');
 
-  // Production configuration loaded directly from Firestore
+  // Discreet Settings Modal (no technical clutter on main canvas)
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAdvancedTech, setShowAdvancedTech] = useState(false);
+
+  // Configuration state
   const [config, setConfig] = useState({
     enabled: true,
     patientBookingEnabled: true,
@@ -157,39 +205,33 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     emergencyPhone: '',
     systemPrompt: DEFAULT_SYSTEM_PROMPT
   });
-  const [isLoadingConfig, setIsLoadingConfig] = useState(true);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
-  const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
-
-  // Live Meta status & templates
-  const [metaStatus, setMetaStatus] = useState<MetaLiveStatus | null>(null);
-  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
-  const [templates, setTemplates] = useState<MetaTemplateItem[]>([]);
-  const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
-  const [templatesError, setTemplatesError] = useState('');
-
-  // Available hospital establishments (for tenant binding)
   const [hospitalTenants, setHospitalTenants] = useState<Array<{ tenantId: string; name: string; phone?: string; address?: string }>>([]);
 
-  // Real-time Firestore data: logs, handovers, WhatsApp appointments
+  // Connection status (minimal & subtle)
+  const [metaConnected, setMetaConnected] = useState<boolean | null>(null);
+  const [officialPhone, setOfficialPhone] = useState('');
+  const [approvedTemplates, setApprovedTemplates] = useState<Array<{ id: string; name: string; language: string }>>([]);
+
+  // Real-time Firestore data
   const [rawLogs, setRawLogs] = useState<Array<any>>([]);
   const [handoversMap, setHandoversMap] = useState<Record<string, any>>({});
-  const [whatsappAppointments, setWhatsappAppointments] = useState<Array<any>>([]);
 
-  // Live Inbox state
-  const [selectedThreadPhone, setSelectedThreadPhone] = useState<string | null>(null);
-  const [threadFilter, setThreadFilter] = useState<'ALL' | 'PATIENT' | 'STAFF' | 'HUMAN'>('ALL');
-  const [threadSearch, setThreadSearch] = useState('');
-  const [humanReplyText, setHumanReplyText] = useState('');
-  const [isSendingHumanReply, setIsSendingHumanReply] = useState(false);
+  // WhatsApp Web inbox state
+  const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
+  const [chatFilter, setChatFilter] = useState<'ALL' | 'UNREAD' | 'PATIENT' | 'STAFF' | 'HUMAN'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [replyText, setReplyText] = useState('');
+  const [isSendingReply, setIsSendingReply] = useState(false);
   const [isTogglingMode, setIsTogglingMode] = useState(false);
-  const threadEndRef = useRef<HTMLDivElement>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
-  // WhatsApp RDV tab state
-  const [rdvFilter, setRdvFilter] = useState<'ALL' | 'PENDING' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED'>('ALL');
-  const [rdvSearch, setRdvSearch] = useState('');
-  const [processingRdvId, setProcessingRdvId] = useState<string | null>(null);
+  // Staff directory inline phone editor
+  const [personalPhone, setPersonalPhone] = useState(currentUser?.phone || '');
+  const [isSavingPhone, setIsSavingPhone] = useState(false);
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [editingStaffPhone, setEditingStaffPhone] = useState('');
 
   // Invite Patient RDV modal
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -197,174 +239,104 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   const [invitePatientName, setInvitePatientName] = useState('');
   const [isSendingInvite, setIsSendingInvite] = useState(false);
 
-  // Staff Direct Message modal (replaces legacy test notification button)
-  const [messageStaffTarget, setMessageStaffTarget] = useState<User | null>(null);
-  const [staffDirectMessage, setStaffDirectMessage] = useState('');
-  const [isSendingStaffMessage, setIsSendingStaffMessage] = useState(false);
-
-  // Staff phone linking
-  const [personalPhone, setPersonalPhone] = useState(currentUser?.phone || '');
-  const [isSavingPhone, setIsSavingPhone] = useState(false);
-  const [editingStaffPhoneId, setEditingStaffPhoneId] = useState<string | null>(null);
-  const [editingStaffPhoneValue, setEditingStaffPhoneValue] = useState('');
-  const [directorySearch, setDirectorySearch] = useState('');
-
-  // Audit logs filters
-  const [logDirectionFilter, setLogDirectionFilter] = useState<'ALL' | 'INBOUND' | 'OUTBOUND'>('ALL');
-  const [logSourceFilter, setLogSourceFilter] = useState<string>('ALL');
-  const [logSearch, setLogSearch] = useState('');
-
-  // Canonical Production Webhook URL pointing to the actual Express backend
   const webhookUrl = useMemo(() => {
     const base = BACKEND_URL || (typeof window !== 'undefined' ? window.location.origin : '');
     return `${base}/api/whatsapp/webhook`;
   }, []);
 
   useEffect(() => {
-    if (currentUser?.phone) {
-      setPersonalPhone(currentUser.phone);
-    }
+    if (currentUser?.phone) setPersonalPhone(currentUser.phone);
   }, [currentUser]);
 
-  const showBanner = (type: 'success' | 'error' | 'info', text: string) => {
-    setBanner({ type, text });
-    window.dispatchEvent(
-      new CustomEvent('app-notification', {
-        detail: { message: text, type }
-      })
-    );
+  const notifyToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    window.dispatchEvent(new CustomEvent('app-notification', { detail: { message, type } }));
   };
 
-  // Load config & hospital tenants
-  const fetchConfig = async () => {
-    setIsLoadingConfig(true);
-    try {
-      const snap = await getDoc(doc(db, 'whatsapp_config', 'settings'));
-      if (snap.exists()) {
-        const data = snap.data() as any;
-        setConfig(prev => ({
-          ...prev,
-          enabled: data.enabled ?? true,
-          patientBookingEnabled: data.patientBookingEnabled !== undefined ? Boolean(data.patientBookingEnabled) : true,
-          phoneNumberId: data.phoneNumberId || '',
-          businessAccountId: data.businessAccountId || '',
-          accessToken: data.accessToken || '',
-          verifyToken: data.verifyToken || '',
-          geminiApiKey: data.geminiApiKey || '',
-          geminiModel: data.geminiModel || 'gemini-3.5-flash',
-          voiceEnabled: data.voiceEnabled !== undefined ? Boolean(data.voiceEnabled) : true,
-          voiceName: data.voiceName || 'Aoede',
-          documentTemplateName: data.documentTemplateName || 'smarthosto_document_patient',
-          notificationTemplateName: data.notificationTemplateName || 'smarthosto_notification',
-          tenantId: data.tenantId || (activeTenantId !== 'ALL' ? activeTenantId : ''),
-          hospitalName: data.hospitalName || establishment?.name || '',
-          hospitalAddress: data.hospitalAddress || establishment?.address || '',
-          emergencyPhone: data.emergencyPhone || establishment?.phone || '',
-          systemPrompt: data.systemPrompt || DEFAULT_SYSTEM_PROMPT
-        }));
-      } else {
-        setConfig(prev => ({
-          ...prev,
-          tenantId: activeTenantId !== 'ALL' ? activeTenantId : '',
-          hospitalName: establishment?.name || '',
-          hospitalAddress: establishment?.address || '',
-          emergencyPhone: establishment?.phone || ''
-        }));
-      }
-    } catch (err) {
-      console.warn('Erreur chargement configuration WhatsApp:', err);
-    } finally {
-      setIsLoadingConfig(false);
-    }
-  };
-
-  const fetchHospitalTenants = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, 'hospital_config'), limit(30)));
-      const map = new Map<string, { tenantId: string; name: string; phone?: string; address?: string }>();
-      snap.docs.forEach(d => {
-        const data = d.data() as any;
-        const tid = String(data.tenantId || data.clinicId || data.hospital_id || '').trim();
-        if (tid && !map.has(tid)) {
-          map.set(tid, {
-            tenantId: tid,
-            name: data.name || tid,
-            phone: data.phone || data.telephone || '',
-            address: data.address || data.adresse || ''
-          });
-        }
-      });
-      if (activeTenantId && activeTenantId !== 'ALL' && !map.has(activeTenantId)) {
-        map.set(activeTenantId, {
-          tenantId: activeTenantId,
-          name: establishment?.name || activeTenantId,
-          phone: establishment?.phone || '',
-          address: establishment?.address || ''
-        });
-      }
-      setHospitalTenants(Array.from(map.values()));
-    } catch {}
-  };
-
-  const fetchMetaStatus = async () => {
-    setIsCheckingStatus(true);
-    try {
-      const res = await fetch(getApiUrl('/api/whatsapp/status'));
-      const data = await safeParseJson(res);
-      if (data) {
-        setMetaStatus({
-          connected: Boolean(data.connected),
-          reason: data.reason || data.error,
-          phone: data.phone,
-          waba: data.waba
-        });
-      }
-    } catch (err: any) {
-      setMetaStatus({ connected: false, reason: err?.message || 'Serveur WhatsApp injoignable' });
-    } finally {
-      setIsCheckingStatus(false);
-    }
-  };
-
-  const fetchTemplates = async () => {
-    setIsLoadingTemplates(true);
-    setTemplatesError('');
-    try {
-      const res = await fetch(getApiUrl('/api/whatsapp/templates'));
-      const data = await safeParseJson(res);
-      if (res.ok && data?.success) {
-        setTemplates(Array.isArray(data.templates) ? data.templates : []);
-      } else {
-        setTemplatesError(data?.message || 'Impossible de charger les modèles Meta.');
-      }
-    } catch (err: any) {
-      setTemplatesError(err?.message || 'Erreur réseau lors du chargement des modèles Meta.');
-    } finally {
-      setIsLoadingTemplates(false);
-    }
-  };
-
+  // Initial load: config + live Meta status + tenants
   useEffect(() => {
-    fetchConfig();
-    fetchMetaStatus();
-    if (!staffOnlyMode) {
-      fetchHospitalTenants();
-      fetchTemplates();
-    }
+    const init = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'whatsapp_config', 'settings'));
+        if (snap.exists()) {
+          const data = snap.data() as any;
+          setConfig(prev => ({
+            ...prev,
+            enabled: data.enabled ?? true,
+            patientBookingEnabled: data.patientBookingEnabled !== undefined ? Boolean(data.patientBookingEnabled) : true,
+            phoneNumberId: data.phoneNumberId || '',
+            businessAccountId: data.businessAccountId || '',
+            accessToken: data.accessToken || '',
+            verifyToken: data.verifyToken || '',
+            geminiApiKey: data.geminiApiKey || '',
+            geminiModel: data.geminiModel || 'gemini-3.5-flash',
+            voiceEnabled: data.voiceEnabled !== undefined ? Boolean(data.voiceEnabled) : true,
+            voiceName: data.voiceName || 'Aoede',
+            documentTemplateName: data.documentTemplateName || 'smarthosto_document_patient',
+            notificationTemplateName: data.notificationTemplateName || 'smarthosto_notification',
+            tenantId: data.tenantId || (activeTenantId !== 'ALL' ? activeTenantId : ''),
+            hospitalName: data.hospitalName || establishment?.name || '',
+            hospitalAddress: data.hospitalAddress || establishment?.address || '',
+            emergencyPhone: data.emergencyPhone || establishment?.phone || '',
+            systemPrompt: data.systemPrompt || DEFAULT_SYSTEM_PROMPT
+          }));
+        }
+      } catch {}
+
+      try {
+        const res = await fetch(getApiUrl('/api/whatsapp/status'));
+        const data = await safeParseJson(res);
+        if (data) {
+          setMetaConnected(Boolean(data.connected));
+          if (data.phone?.displayPhoneNumber) {
+            setOfficialPhone(data.phone.displayPhoneNumber);
+          }
+        }
+      } catch {
+        setMetaConnected(false);
+      }
+
+      if (!staffOnlyMode) {
+        try {
+          const hSnap = await getDocs(query(collection(db, 'hospital_config'), limit(25)));
+          const map = new Map<string, { tenantId: string; name: string; phone?: string; address?: string }>();
+          hSnap.docs.forEach(d => {
+            const hd = d.data() as any;
+            const tid = String(hd.tenantId || hd.clinicId || hd.hospital_id || '').trim();
+            if (tid && !map.has(tid)) {
+              map.set(tid, { tenantId: tid, name: hd.name || tid, phone: hd.phone || '', address: hd.address || '' });
+            }
+          });
+          setHospitalTenants(Array.from(map.values()));
+        } catch {}
+
+        try {
+          const tRes = await fetch(getApiUrl('/api/whatsapp/templates'));
+          const tData = await safeParseJson(tRes);
+          if (tData?.success && Array.isArray(tData.templates)) {
+            setApprovedTemplates(
+              tData.templates
+                .filter((t: any) => t.status === 'APPROVED')
+                .map((t: any) => ({ id: t.id, name: t.name, language: t.language }))
+            );
+          }
+        } catch {}
+      }
+    };
+    init();
   }, [staffOnlyMode, activeTenantId]);
 
-  // Real-time Firestore listener for production WhatsApp logs (excluding legacy SIMULATOR records)
+  // Real-time Firestore subscriptions for conversations & handover state
   useEffect(() => {
     const unsubLogs = onSnapshot(
       collection(db, 'whatsapp_logs'),
       snap => {
-        const items = snap.docs
+        const list = snap.docs
           .map(d => ({ id: d.id, ...(d.data() as any) }))
           .filter(item => item.source !== 'SIMULATOR' && normalizePhoneDigits(item.phone) !== '237600000000')
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-        setRawLogs(items);
+        setRawLogs(list);
       },
-      err => console.warn('whatsapp_logs listener error:', err)
+      () => {}
     );
 
     const unsubHandovers = onSnapshot(
@@ -385,30 +357,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     };
   }, []);
 
-  // Real-time Firestore listener for WhatsApp Appointments (filtered to active tenant)
-  useEffect(() => {
-    if (staffOnlyMode) return;
-    const unsubApps = onSnapshot(
-      collection(db, 'appointments'),
-      snap => {
-        const list = snap.docs
-          .map(d => ({ id: d.id, ...(d.data() as any) }))
-          .filter(a => {
-            const isWa =
-              a.source === 'WHATSAPP_INTERACTIVE' ||
-              a.source === 'WHATSAPP' ||
-              a.channel === 'WHATSAPP';
-            return isWa && belongsToTenant(a, activeTenantId);
-          })
-          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-        setWhatsappAppointments(list);
-      },
-      () => {}
-    );
-    return () => unsubApps();
-  }, [staffOnlyMode, activeTenantId]);
-
-  // Derive live threads directly from real-time logs + handovers
+  // Build WhatsApp Web contact threads
   const threads = useMemo(() => {
     const map = new Map<string, any>();
     for (const log of rawLogs) {
@@ -417,22 +366,21 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
       if (!map.has(phone)) {
         const ho = handoversMap[phone] || { mode: 'AI' };
         const matchedStaff = usersList.find(u => u.phone && phonesMatchClient(u.phone, phone));
-        const isStaff = Boolean(matchedStaff) || (log.staffRole && !['PATIENT', 'UNLINKED'].includes(String(log.staffRole).toUpperCase()));
+        const isStaff =
+          Boolean(matchedStaff) ||
+          (log.staffRole && !['PATIENT', 'UNLINKED'].includes(String(log.staffRole).toUpperCase()));
         map.set(phone, {
           phone,
           contactName: matchedStaff?.name || log.staffName || `+${phone}`,
-          staffRole: matchedStaff?.role || (isStaff ? log.staffRole : 'PATIENT'),
           isStaff,
+          staffRole: matchedStaff?.role || (isStaff ? log.staffRole : 'Patient'),
           lastMessage: log.message || '',
           lastDirection: log.direction,
           lastTimestamp: log.createdAt,
-          messageCount: 1,
           mode: ho.mode || 'AI',
           assignedStaffName: ho.assignedStaffName,
           unread: log.direction === 'INBOUND'
         });
-      } else {
-        map.get(phone).messageCount += 1;
       }
     }
     return Array.from(map.values()).sort(
@@ -442,41 +390,50 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
 
   const filteredThreads = useMemo(() => {
     return threads.filter(t => {
-      if (threadFilter === 'PATIENT' && t.isStaff) return false;
-      if (threadFilter === 'STAFF' && !t.isStaff) return false;
-      if (threadFilter === 'HUMAN' && t.mode !== 'HUMAN') return false;
-      if (threadSearch.trim()) {
-        const q = threadSearch.toLowerCase().trim();
+      if (chatFilter === 'UNREAD' && !t.unread) return false;
+      if (chatFilter === 'PATIENT' && t.isStaff) return false;
+      if (chatFilter === 'STAFF' && !t.isStaff) return false;
+      if (chatFilter === 'HUMAN' && t.mode !== 'HUMAN') return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
         return (
           String(t.contactName || '').toLowerCase().includes(q) ||
-          String(t.phone || '').includes(q)
+          String(t.phone || '').includes(q) ||
+          String(t.lastMessage || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [threads, threadFilter, threadSearch]);
+  }, [threads, chatFilter, searchQuery]);
 
-  useEffect(() => {
-    if (!selectedThreadPhone && filteredThreads.length > 0) {
-      setSelectedThreadPhone(filteredThreads[0].phone);
-    }
-  }, [filteredThreads, selectedThreadPhone]);
+  const activeThread = useMemo(() => {
+    if (!selectedPhone) return null;
+    const found = threads.find(t => t.phone === selectedPhone);
+    if (found) return found;
+    const staffMatch = usersList.find(u => u.phone && phonesMatchClient(u.phone, selectedPhone));
+    const ho = handoversMap[selectedPhone] || { mode: 'AI' };
+    return {
+      phone: selectedPhone,
+      contactName: staffMatch?.name || `+${selectedPhone}`,
+      isStaff: Boolean(staffMatch),
+      staffRole: staffMatch?.role || 'Patient',
+      mode: ho.mode || 'AI',
+      assignedStaffName: ho.assignedStaffName
+    };
+  }, [selectedPhone, threads, usersList, handoversMap]);
 
-  const selectedThreadMessages = useMemo(() => {
-    if (!selectedThreadPhone) return [];
+  const activeMessages = useMemo(() => {
+    if (!selectedPhone) return [];
     return rawLogs
-      .filter(l => phonesMatchClient(l.phone, selectedThreadPhone))
-      .slice(0, 120)
+      .filter(l => phonesMatchClient(l.phone, selectedPhone))
+      .slice(0, 150)
       .reverse();
-  }, [rawLogs, selectedThreadPhone]);
+  }, [rawLogs, selectedPhone]);
 
   useEffect(() => {
-    if (subTab === 'LIVE_CHATS') {
-      threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [selectedThreadMessages.length, subTab]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeMessages.length, selectedPhone]);
 
-  // Personal staff logs (for staffOnlyMode)
   const personalStaffLogs = useMemo(() => {
     if (!currentUser) return [];
     return rawLogs
@@ -485,153 +442,12 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
         if (personalPhone && phonesMatchClient(l.phone, personalPhone)) return true;
         return false;
       })
-      .slice(0, 25);
+      .slice(0, 40)
+      .reverse();
   }, [rawLogs, currentUser, personalPhone]);
 
-  // Filtered WhatsApp appointments
-  const filteredWaRdvs = useMemo(() => {
-    return whatsappAppointments.filter(a => {
-      if (rdvFilter === 'PENDING' && a.status !== 'PENDING' && a.status !== 'SCHEDULED') return false;
-      if (rdvFilter === 'CHECKED_IN' && a.status !== 'CHECKED_IN') return false;
-      if (rdvFilter === 'IN_PROGRESS' && a.status !== 'IN_PROGRESS') return false;
-      if (rdvFilter === 'COMPLETED' && a.status !== 'COMPLETED') return false;
-      if (rdvSearch.trim()) {
-        const q = rdvSearch.toLowerCase().trim();
-        return (
-          String(a.patient || '').toLowerCase().includes(q) ||
-          String(a.id || '').toLowerCase().includes(q) ||
-          String(a.department || a.speciality || '').toLowerCase().includes(q) ||
-          String(a.phone || '').includes(q)
-        );
-      }
-      return true;
-    });
-  }, [whatsappAppointments, rdvFilter, rdvSearch]);
-
-  const pendingWaRdvCount = useMemo(
-    () => whatsappAppointments.filter(a => a.status === 'PENDING' || a.status === 'SCHEDULED').length,
-    [whatsappAppointments]
-  );
-
-  const approvedTemplates = useMemo(
-    () => templates.filter(t => t.status === 'APPROVED'),
-    [templates]
-  );
-
-  // Filtered audit logs
-  const filteredAuditLogs = useMemo(() => {
-    return rawLogs
-      .filter(item => {
-        if (logDirectionFilter !== 'ALL' && item.direction !== logDirectionFilter) return false;
-        if (logSourceFilter !== 'ALL' && item.source !== logSourceFilter) return false;
-        if (logSearch.trim()) {
-          const q = logSearch.toLowerCase().trim();
-          return (
-            String(item.staffName || '').toLowerCase().includes(q) ||
-            String(item.phone || '').includes(q) ||
-            String(item.message || '').toLowerCase().includes(q)
-          );
-        }
-        return true;
-      })
-      .slice(0, 80);
-  }, [rawLogs, logDirectionFilter, logSourceFilter, logSearch]);
-
-  // Handlers
-  const handleCopy = (value: string, label: string) => {
-    if (!value) return;
-    navigator.clipboard.writeText(value);
-    setCopiedField(label);
-    setTimeout(() => setCopiedField(null), 2000);
-  };
-
-  const handleSaveConfig = async (e?: React.FormEvent, overrides?: Partial<typeof config>) => {
-    if (e) e.preventDefault();
-    setIsSavingConfig(true);
-    setBanner(null);
-    try {
-      const merged = {
-        ...config,
-        ...(overrides || {}),
-        allowUnregisteredPreview: false,
-        updatedAt: new Date().toISOString()
-      };
-
-      await setDoc(doc(db, 'whatsapp_config', 'settings'), sanitizeData(merged), { merge: true });
-
-      const resp = await fetch(getApiUrl('/api/whatsapp/config'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(merged)
-      }).catch(() => null);
-
-      if (overrides) {
-        setConfig(prev => ({ ...prev, ...overrides }));
-      }
-
-      if (resp && !resp.ok) {
-        const d = await safeParseJson(resp);
-        throw new Error(d?.message || 'Configuration sauvegardée dans Firestore mais synchronisation serveur en attente.');
-      }
-
-      showBanner('success', 'Configuration WhatsApp Production enregistrée et synchronisée.');
-      fetchMetaStatus();
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Impossible de sauvegarder la configuration.');
-    } finally {
-      setIsSavingConfig(false);
-    }
-  };
-
-  const handleSavePersonalPhone = async () => {
-    if (!currentUser?.id) return;
-    const clean = personalPhone.trim();
-    if (!clean) {
-      showBanner('error', 'Veuillez saisir un numéro WhatsApp valide avec indicatif pays.');
-      return;
-    }
-    setIsSavingPhone(true);
-    try {
-      await setDoc(
-        doc(db, 'hospital_users', currentUser.id),
-        sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }),
-        { merge: true }
-      );
-      await setDoc(
-        doc(db, 'users', currentUser.id),
-        sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }),
-        { merge: true }
-      );
-      if (onUserPhoneUpdated) onUserPhoneUpdated(clean);
-      showBanner('success', `Numéro WhatsApp (${clean}) associé à votre profil.`);
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Erreur lors de la mise à jour du numéro WhatsApp.');
-    } finally {
-      setIsSavingPhone(false);
-    }
-  };
-
-  const handleSaveDirectoryStaffPhone = async (staffId: string) => {
-    const clean = editingStaffPhoneValue.trim();
-    try {
-      await setDoc(
-        doc(db, 'hospital_users', staffId),
-        sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }),
-        { merge: true }
-      );
-      await setDoc(
-        doc(db, 'users', staffId),
-        sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }),
-        { merge: true }
-      );
-      setEditingStaffPhoneId(null);
-      showBanner('success', 'Numéro WhatsApp du collaborateur mis à jour.');
-    } catch {
-      showBanner('error', 'Erreur lors de la mise à jour du numéro.');
-    }
-  };
-
-  const handleToggleHandoverMode = async (phone: string, targetMode: 'AI' | 'HUMAN') => {
+  // Actions
+  const handleToggleHandover = async (phone: string, targetMode: 'AI' | 'HUMAN') => {
     setIsTogglingMode(true);
     try {
       const res = await fetch(getApiUrl(`/api/whatsapp/threads/${encodeURIComponent(phone)}/mode`), {
@@ -645,59 +461,54 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
       });
       const data = await safeParseJson(res);
       if (res.ok && data?.success) {
-        showBanner(
-          'info',
+        notifyToast(
           targetMode === 'HUMAN'
-            ? `Mode intervention humaine activé pour +${phone} (IA en pause).`
-            : `Réponse IA automatique réactivée pour +${phone}.`
+            ? 'Prise en main activée — réponses automatiques en pause pour cette discussion.'
+            : 'Assistant automatique réactivé pour cette discussion.',
+          'info'
         );
       } else {
-        throw new Error(data?.message || 'Impossible de modifier le mode de réponse.');
+        notifyToast(data?.message || 'Impossible de modifier le mode.', 'error');
       }
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Erreur lors du changement de mode.');
+    } catch {
+      notifyToast('Erreur réseau.', 'error');
     } finally {
       setIsTogglingMode(false);
     }
   };
 
-  const handleSendHumanReply = async () => {
-    if (!selectedThreadPhone || !humanReplyText.trim()) return;
-    setIsSendingHumanReply(true);
-    const textToSend = humanReplyText.trim();
+  const handleSendReply = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!selectedPhone || !replyText.trim() || isSendingReply) return;
+    setIsSendingReply(true);
+    const msg = replyText.trim();
     try {
-      const res = await fetch(
-        getApiUrl(`/api/whatsapp/threads/${encodeURIComponent(selectedThreadPhone)}/reply`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: textToSend,
-            staffName: currentUser?.name || 'Soignant',
-            staffRole: currentUser?.role || 'STAFF',
-            staffId: currentUser?.id
-          })
-        }
-      );
+      const res = await fetch(getApiUrl(`/api/whatsapp/threads/${encodeURIComponent(selectedPhone)}/reply`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: msg,
+          staffName: currentUser?.name || 'Soignant',
+          staffRole: currentUser?.role || 'STAFF',
+          staffId: currentUser?.id
+        })
+      });
       const data = await safeParseJson(res);
       if (res.ok && data?.success) {
-        setHumanReplyText('');
+        setReplyText('');
       } else {
-        showBanner('error', data?.message || 'Échec d’envoi du message WhatsApp.');
+        notifyToast(data?.message || "Impossible d'envoyer le message.", 'error');
       }
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Erreur réseau lors de l’envoi.');
+    } catch {
+      notifyToast("Erreur réseau lors de l'envoi.", 'error');
     } finally {
-      setIsSendingHumanReply(false);
+      setIsSendingReply(false);
     }
   };
 
-  const handleSendBookingInvite = async (e: React.FormEvent) => {
+  const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!invitePhone.trim()) {
-      showBanner('error', 'Le numéro WhatsApp du patient est obligatoire.');
-      return;
-    }
+    if (!invitePhone.trim()) return;
     setIsSendingInvite(true);
     try {
       const res = await fetch(getApiUrl('/api/whatsapp/send-booking-invitation'), {
@@ -710,1534 +521,455 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
         })
       });
       const data = await safeParseJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Échec de l’envoi de l’invitation WhatsApp.');
+      if (res.ok && data?.success) {
+        notifyToast(data.message || 'Invitation RDV envoyée sur WhatsApp.');
+        setShowInviteModal(false);
+        setInvitePhone('');
+        setInvitePatientName('');
+      } else {
+        notifyToast(data?.message || "Échec de l'envoi de l'invitation.", 'error');
       }
-      showBanner('success', data.message || `Invitation RDV envoyée à ${invitePhone.trim()}.`);
-      setShowInviteModal(false);
-      setInvitePhone('');
-      setInvitePatientName('');
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Impossible d’envoyer l’invitation.');
+    } catch {
+      notifyToast('Erreur réseau.', 'error');
     } finally {
       setIsSendingInvite(false);
     }
   };
 
-  const handleSendStaffDirectMessage = async (e: React.FormEvent) => {
+  const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!messageStaffTarget?.phone || !staffDirectMessage.trim()) return;
-    setIsSendingStaffMessage(true);
+    setIsSavingConfig(true);
     try {
-      const res = await fetch(getApiUrl('/api/whatsapp/send-notification'), {
+      const payload = {
+        ...config,
+        allowUnregisteredPreview: false,
+        updatedAt: new Date().toISOString()
+      };
+      await setDoc(doc(db, 'whatsapp_config', 'settings'), sanitizeData(payload), { merge: true });
+      await fetch(getApiUrl('/api/whatsapp/config'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: messageStaffTarget.phone,
-          staffId: messageStaffTarget.id,
-          message: staffDirectMessage.trim()
-        })
-      });
-      const data = await safeParseJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Erreur lors de l’envoi via Meta Cloud API.');
-      }
-      showBanner('success', `Message envoyé à ${messageStaffTarget.name} (${messageStaffTarget.phone}).`);
-      setMessageStaffTarget(null);
-      setStaffDirectMessage('');
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Échec de l’envoi.');
+        body: JSON.stringify(payload)
+      }).catch(() => {});
+      notifyToast('Paramètres WhatsApp enregistrés.');
+      setShowSettingsModal(false);
+    } catch {
+      notifyToast("Erreur lors de l'enregistrement.", 'error');
     } finally {
-      setIsSendingStaffMessage(false);
+      setIsSavingConfig(false);
     }
   };
 
-  const handleRdvQuickAction = async (
-    rdv: any,
-    action: 'REMINDER' | 'CONFIRMED' | 'CANCELLED'
-  ) => {
-    setProcessingRdvId(rdv.id);
+  const handleSavePersonalPhone = async () => {
+    if (!currentUser?.id || !personalPhone.trim()) return;
+    setIsSavingPhone(true);
     try {
-      if (action === 'CANCELLED') {
-        await setDoc(
-          doc(db, 'appointments', rdv.id),
-          {
-            status: 'CANCELLED',
-            cancelledBy: currentUser?.name || 'Administration',
-            cancelledAt: new Date().toISOString()
-          },
-          { merge: true }
-        );
-      }
-
-      if (rdv.phone || rdv.contact) {
-        const res = await fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            phone: rdv.phone || rdv.contact,
-            patientName: rdv.patient,
-            rdvId: rdv.id,
-            eventType: action,
-            date: rdv.date,
-            time: rdv.time,
-            department: rdv.department || rdv.speciality || 'Consultation',
-            doctor: rdv.doctor
-          })
-        });
-        const data = await safeParseJson(res);
-        if (res.ok && data?.success) {
-          showBanner(
-            'success',
-            action === 'REMINDER'
-              ? `Rappel WhatsApp envoyé à ${rdv.patient} (${data.deliveryMode === 'TEMPLATE' ? 'Modèle Meta' : 'Message interactif'}).`
-              : action === 'CONFIRMED'
-              ? `Confirmation WhatsApp transmise à ${rdv.patient}.`
-              : `RDV ${rdv.id} annulé et patient notifié sur WhatsApp.`
-          );
-        } else {
-          showBanner('error', data?.message || 'Mise à jour effectuée mais notification WhatsApp non délivrée.');
-        }
-      }
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Erreur lors de l’action sur le rendez-vous.');
+      const clean = personalPhone.trim();
+      await Promise.all([
+        setDoc(doc(db, 'hospital_users', currentUser.id), sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }), { merge: true }),
+        setDoc(doc(db, 'users', currentUser.id), sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }), { merge: true })
+      ]);
+      onUserPhoneUpdated?.(clean);
+      notifyToast('Numéro WhatsApp enregistré sur votre profil.');
+    } catch {
+      notifyToast('Erreur lors de la sauvegarde du numéro.', 'error');
     } finally {
-      setProcessingRdvId(null);
+      setIsSavingPhone(false);
     }
   };
 
-  const officialDisplayNumber = metaStatus?.phone?.displayPhoneNumber || '';
-  const officialWaMeLink = officialDisplayNumber
-    ? `https://wa.me/${normalizePhoneDigits(officialDisplayNumber)}`
-    : '';
+  const handleSaveStaffPhone = async (staffId: string) => {
+    const clean = editingStaffPhone.trim();
+    try {
+      await Promise.all([
+        setDoc(doc(db, 'hospital_users', staffId), sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }), { merge: true }),
+        setDoc(doc(db, 'users', staffId), sanitizeData({ phone: clean, updatedAt: new Date().toISOString() }), { merge: true })
+      ]);
+      setEditingStaffId(null);
+      notifyToast('Numéro WhatsApp mis à jour.');
+    } catch {
+      notifyToast('Erreur lors de la mise à jour.', 'error');
+    }
+  };
+
+  const handleCopy = (val: string, key: string) => {
+    navigator.clipboard.writeText(val);
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
 
   // =========================================================
-  // STAFF-ONLY VIEW (Mon Profil -> WhatsApp)
+  // STAFF-ONLY SOFT VIEW (Mon Profil -> WhatsApp)
   // =========================================================
   if (staffOnlyMode) {
+    const waLink = officialPhone ? `https://wa.me/${normalizePhoneDigits(officialPhone)}` : '';
     return (
-      <div className="space-y-5">
-        {banner && (
-          <div
-            className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 ${
-              banner.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                : banner.type === 'info'
-                ? 'bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400'
-                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {banner.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
-              <span>{banner.text}</span>
-            </div>
-            <button onClick={() => setBanner(null)} className="text-[11px] underline cursor-pointer">
-              Fermer
-            </button>
-          </div>
-        )}
-
-        {/* Personal WhatsApp Number Binding */}
+      <div className="space-y-4">
+        {/* Soft Personal Phone Card */}
         <div
-          className={`p-5 rounded-3xl border space-y-4 ${
-            isDark ? 'bg-zinc-900/60 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
+          className={`p-5 rounded-2xl border ${
+            isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E9EDEF]'
           }`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-600/20">
-                <Smartphone size={22} />
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full bg-[#00A884]/15 text-[#00A884] flex items-center justify-center shrink-0">
+                <Smartphone size={20} />
               </div>
               <div>
-                <h4 className={`text-sm font-black uppercase tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  Mon Numéro WhatsApp Professionnel
+                <h4 className={`text-sm font-semibold ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
+                  Mon WhatsApp Professionnel
                 </h4>
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  Associez votre numéro avec indicatif pays afin que l’assistant WhatsApp hospitalier reconnaisse votre profil RBAC.
+                <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                  Liez votre numéro pour échanger directement avec l'assistant SMART-HOSTO depuis votre téléphone.
                 </p>
               </div>
             </div>
-
             <div className="flex items-center gap-2">
               <input
                 type="tel"
                 value={personalPhone}
                 onChange={e => setPersonalPhone(e.target.value)}
                 placeholder="Indicatif + numéro"
-                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold outline-none w-48 ${
+                className={`px-3.5 py-2 rounded-full text-xs outline-none w-44 border ${
                   isDark
-                    ? 'bg-zinc-950 border-zinc-800 text-white focus:border-emerald-500'
-                    : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-emerald-600'
+                    ? 'bg-[#202C33] border-[#2A3942] text-[#E9EDEF]'
+                    : 'bg-[#F0F2F5] border-transparent text-[#111B21] focus:border-[#00A884]'
                 }`}
               />
               <button
                 type="button"
                 onClick={handleSavePersonalPhone}
                 disabled={isSavingPhone}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                className="px-4 py-2 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
               >
-                <Save size={14} />
-                <span>{isSavingPhone ? 'Enregistrement...' : 'Enregistrer'}</span>
+                <Save size={13} />
+                <span>{isSavingPhone ? '...' : 'Enregistrer'}</span>
               </button>
             </div>
           </div>
 
-          {/* Connected Official Hospital WhatsApp Line */}
-          <div
-            className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-              isDark ? 'bg-zinc-950/70 border-zinc-800' : 'bg-emerald-50/60 border-emerald-200/70'
-            }`}
-          >
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${metaStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-                <span className="text-xs font-black text-slate-800 dark:text-zinc-100">
-                  Ligne Officielle WhatsApp : {officialDisplayNumber || (isCheckingStatus ? 'Vérification...' : 'Non configurée')}
-                </span>
+          {waLink && (
+            <div className={`mt-4 pt-4 border-t flex flex-wrap items-center justify-between gap-3 ${isDark ? 'border-[#222E35]' : 'border-[#E9EDEF]'}`}>
+              <div className="flex items-center gap-2 text-xs text-[#667781] dark:text-[#8696A0]">
+                <span className="w-2 h-2 rounded-full bg-[#25D366]" />
+                <span>Ligne hôpital :</span>
+                <strong className={isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}>{officialPhone}</strong>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                Envoyez un message texte ou vocal depuis votre téléphone pour consulter vos commissions, la file d’attente, le stock pharmacie ou exporter un bilan PDF/Excel.
-              </p>
-            </div>
-            {officialWaMeLink && (
               <a
-                href={officialWaMeLink}
+                href={waLink}
                 target="_blank"
                 rel="noreferrer"
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shrink-0 transition-all"
+                className="px-4 py-1.5 rounded-full bg-[#E7FCE3] text-[#008069] hover:bg-[#D9FDD3] dark:bg-[#005C4B] dark:text-[#E9EDEF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
-                <MessageSquare size={14} />
+                <MessageSquare size={13} />
                 <span>Ouvrir WhatsApp</span>
                 <ExternalLink size={12} />
               </a>
-            )}
-          </div>
-        </div>
-
-        {/* Personal Live Exchanges History */}
-        <div
-          className={`p-5 rounded-3xl border space-y-3 ${
-            isDark ? 'bg-zinc-900/60 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 flex items-center gap-2">
-              <Terminal size={14} className="text-emerald-600" />
-              <span>Mes derniers échanges WhatsApp ({personalStaffLogs.length})</span>
-            </h4>
-          </div>
-          {personalStaffLogs.length === 0 ? (
-            <p className="text-xs text-slate-400 py-6 text-center">
-              Aucun échange WhatsApp enregistré pour votre numéro pour le moment.
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
-              {personalStaffLogs.map(item => (
-                <div
-                  key={item.id}
-                  className={`p-3 rounded-2xl border text-xs ${
-                    isDark ? 'bg-zinc-950/60 border-zinc-800' : 'bg-slate-50 border-slate-200/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
-                        item.direction === 'INBOUND'
-                          ? 'bg-blue-500/10 text-blue-600'
-                          : 'bg-emerald-500/10 text-emerald-600'
-                      }`}
-                    >
-                      {item.direction === 'INBOUND' ? 'Envoyé par vous' : 'Réponse Assistant'}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {item.createdAt ? new Date(item.createdAt).toLocaleString('fr-FR') : ''}
-                    </span>
-                  </div>
-                  <p className="text-slate-700 dark:text-zinc-300 whitespace-pre-wrap line-clamp-3">{item.message}</p>
-                </div>
-              ))}
             </div>
           )}
+        </div>
+
+        {/* Soft WhatsApp Bubble Preview of Personal History */}
+        <div
+          className={`rounded-2xl border overflow-hidden ${isDark ? 'border-[#222E35]' : 'border-[#E9EDEF]'}`}
+        >
+          <div className={`px-4 py-3 text-xs font-semibold flex items-center justify-between ${isDark ? 'bg-[#202C33] text-[#E9EDEF]' : 'bg-[#F0F2F5] text-[#111B21]'}`}>
+            <span>Vos échanges récents</span>
+            <span className="text-[11px] font-normal text-[#667781] dark:text-[#8696A0]">{personalStaffLogs.length} messages</span>
+          </div>
+          <div
+            className="p-4 space-y-2 max-h-[320px] overflow-y-auto"
+            style={{
+              backgroundColor: isDark ? '#0B141A' : '#EFEAE2',
+              backgroundImage: isDark ? WHATSAPP_WALLPAPER_DARK : WHATSAPP_WALLPAPER_LIGHT
+            }}
+          >
+            {personalStaffLogs.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#667781] dark:text-[#8696A0]">
+                Aucun échange enregistré pour votre numéro pour le moment.
+              </div>
+            ) : (
+              personalStaffLogs.map(m => {
+                const isMine = m.direction === 'INBOUND';
+                return (
+                  <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[82%] px-3.5 py-2 rounded-[14px] text-[12.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
+                        isMine
+                          ? 'bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-tr-[4px]'
+                          : 'bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-tl-[4px]'
+                      }`}
+                    >
+                      <div className="break-words">{renderWhatsAppFormattedText(m.message)}</div>
+                      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-[#667781] dark:text-[#8696A0]">
+                        <span>
+                          {m.createdAt ? new Date(m.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}
+                        </span>
+                        {isMine && <CheckCheck size={13} className="text-[#53BDEB]" />}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
   // =========================================================
-  // ADMIN FULL PRODUCTION VIEW (Paramètres -> WhatsApp)
+  // MAIN AUTHENTIC SOFT WHATSAPP WEB INTERFACE
   // =========================================================
   return (
-    <div className="space-y-6">
-      {/* Top Production Header & Live Meta Health Bar */}
+    <div className="relative">
       <div
-        className={`p-5 rounded-3xl border space-y-4 ${
-          isDark
-            ? 'bg-gradient-to-r from-emerald-950/40 via-zinc-900 to-zinc-900 border-emerald-500/20'
-            : 'bg-gradient-to-r from-emerald-50/80 via-white to-teal-50/30 border-emerald-200/80 shadow-sm'
+        className={`rounded-2xl overflow-hidden border shadow-[0_2px_16px_rgba(11,20,26,0.06)] flex h-[calc(100vh-148px)] min-h-[600px] ${
+          isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/25 shrink-0">
-              <MessageSquare size={24} />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className={`text-lg font-black uppercase tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  WhatsApp Business — Production
-                </h2>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border flex items-center gap-1.5 ${
-                    metaStatus?.connected
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
-                      : isCheckingStatus
-                      ? 'bg-slate-500/10 text-slate-500 border-slate-300'
-                      : 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30'
-                  }`}
-                >
-                  <Radio size={11} className={metaStatus?.connected ? 'animate-pulse' : ''} />
-                  {metaStatus?.connected
-                    ? `Connecté • ${metaStatus.phone?.displayPhoneNumber || 'Meta Cloud API'}`
-                    : isCheckingStatus
-                    ? 'Vérification Meta...'
-                    : 'Hors connexion Meta'}
-                </span>
-                {metaStatus?.phone?.qualityRating && (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                    Qualité : {metaStatus.phone.qualityRating}
-                  </span>
-                )}
-              </div>
-              <p className={`text-xs mt-1 ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-                Portail patient temps réel (prise de RDV, suivi, documents PDF certifiés) et assistant personnel soignant sur Meta Cloud API.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setInvitePhone('');
-                setInvitePatientName('');
-                setShowInviteModal(true);
-              }}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
-            >
-              <Calendar size={14} />
-              <span>Inviter un patient (RDV)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                fetchMetaStatus();
-                fetchTemplates();
-              }}
-              disabled={isCheckingStatus}
-              className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                isDark
-                  ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <RefreshCw size={13} className={isCheckingStatus ? 'animate-spin' : ''} />
-              <span>Actualiser</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Navigation Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-slate-900/5 dark:bg-zinc-950/60 p-1.5 rounded-2xl">
-          {[
-            { id: 'LIVE_CHATS', label: 'Discussions Live', icon: MessageSquare, badge: threads.filter(t => t.unread).length },
-            { id: 'WHATSAPP_RDV', label: 'RDV WhatsApp', icon: Calendar, badge: pendingWaRdvCount },
-            { id: 'TEMPLATES', label: 'Modèles Meta', icon: FileText, badge: approvedTemplates.length },
-            { id: 'CONFIG', label: 'Configuration', icon: Key, badge: 0 },
-            { id: 'DIRECTORY', label: 'Annuaire Personnel', icon: Users, badge: 0 },
-            { id: 'LOGS', label: "Journal d'Audit", icon: Terminal, badge: 0 }
-          ].map(t => {
-            const Icon = t.icon;
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id as any)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
-                  active
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : isDark
-                    ? 'text-zinc-400 hover:text-white hover:bg-zinc-800'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <Icon size={14} />
-                <span>{t.label}</span>
-                {t.badge > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                      active ? 'bg-white/25 text-white' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                    }`}
-                  >
-                    {t.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {banner && (
-        <div
-          className={`p-4 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 ${
-            banner.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-              : banner.type === 'info'
-              ? 'bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
-          }`}
+        {/* =====================================================
+            LEFT PANE: CONTACTS & CHATS SIDEBAR (WHATSAPP WEB)
+        ===================================================== */}
+        <aside
+          className={`w-full md:w-[340px] lg:w-[375px] flex flex-col border-r shrink-0 ${
+            selectedPhone ? 'hidden md:flex' : 'flex'
+          } ${isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E9EDEF]'}`}
         >
-          <div className="flex items-center gap-2">
-            {banner.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-            <span>{banner.text}</span>
-          </div>
-          <button onClick={() => setBanner(null)} className="text-[11px] underline cursor-pointer">
-            Fermer
-          </button>
-        </div>
-      )}
-
-      {/* =========================================================
-          TAB 1: LIVE CONVERSATIONS & HUMAN HANDOVER INBOX (REALTIME)
-      ========================================================= */}
-      {subTab === 'LIVE_CHATS' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Threads List */}
-          <div className="lg:col-span-4 space-y-3">
-            <div
-              className={`p-4 rounded-3xl border space-y-3 ${
-                isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-zinc-200">
-                    Boîte de Réception Live
-                  </h3>
-                  <p className="text-[10px] text-slate-500">
-                    {filteredThreads.length} discussion{filteredThreads.length > 1 ? 's' : ''} en temps réel
-                  </p>
-                </div>
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-500/10 text-emerald-600 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Temps réel
-                </span>
-              </div>
-
-              <div className="relative">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={threadSearch}
-                  onChange={e => setThreadSearch(e.target.value)}
-                  placeholder="Rechercher nom ou numéro..."
-                  className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
-                    isDark
-                      ? 'bg-zinc-950 border-zinc-800 text-white'
-                      : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-emerald-500'
-                  }`}
+          {/* Sidebar Header */}
+          <div
+            className={`h-[60px] px-4 flex items-center justify-between shrink-0 ${
+              isDark ? 'bg-[#202C33]' : 'bg-[#F0F2F5]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="relative w-9 h-9 rounded-full bg-[#00A884] text-white flex items-center justify-center shrink-0">
+                <MessageSquare size={18} />
+                <span
+                  title={metaConnected ? 'Connecté' : 'Statut en cours de vérification'}
+                  className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 ${
+                    isDark ? 'border-[#202C33]' : 'border-[#F0F2F5]'
+                  } ${metaConnected ? 'bg-[#25D366]' : 'bg-amber-400'}`}
                 />
               </div>
+              <div className="min-w-0">
+                <h2 className={`text-[15px] font-semibold leading-tight truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
+                  WhatsApp
+                </h2>
+                <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
+                  {officialPhone || (metaConnected ? 'En ligne' : 'Connexion...')}
+                </p>
+              </div>
+            </div>
 
-              <div className="flex flex-wrap gap-1">
+            {/* Minimal Soft Header Actions */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSidebarView(sidebarView === 'CONTACTS' ? 'CHATS' : 'CONTACTS')}
+                title={sidebarView === 'CONTACTS' ? 'Retour aux discussions' : 'Contacts du personnel'}
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  sidebarView === 'CONTACTS'
+                    ? 'bg-[#D9FDD3] text-[#008069] dark:bg-[#005C4B] dark:text-white'
+                    : 'text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10'
+                }`}
+              >
+                <Users size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInvitePhone('');
+                  setInvitePatientName('');
+                  setShowInviteModal(true);
+                }}
+                title="Inviter un patient à prendre rendez-vous"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Calendar size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdvancedTech(false);
+                  setShowSettingsModal(true);
+                }}
+                title="Préférences WhatsApp"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Settings size={18} />
+              </button>
+            </div>
+          </div>
+
+          {/* Search & Soft Filter Chips */}
+          <div className={`px-3 pt-2.5 pb-2 space-y-2 border-b ${isDark ? 'border-[#222E35]' : 'border-[#F0F2F5]'}`}>
+            <div
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl transition-colors ${
+                isDark ? 'bg-[#202C33]' : 'bg-[#F0F2F5]'
+              }`}
+            >
+              <Search size={15} className="text-[#54656F] dark:text-[#8696A0] shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder={sidebarView === 'CONTACTS' ? 'Rechercher un collaborateur...' : 'Rechercher une discussion...'}
+                className="bg-transparent w-full text-[13px] outline-none text-[#111B21] dark:text-[#E9EDEF] placeholder-[#667781] dark:placeholder-[#8696A0]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-[#667781] hover:text-[#111B21] dark:hover:text-white cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {sidebarView === 'CHATS' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-hide">
                 {[
-                  { id: 'ALL', label: 'Tous' },
+                  { id: 'ALL', label: 'Toutes' },
+                  { id: 'UNREAD', label: 'Non lues' },
                   { id: 'PATIENT', label: 'Patients' },
                   { id: 'STAFF', label: 'Personnel' },
                   { id: 'HUMAN', label: 'Humain' }
-                ].map(f => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setThreadFilter(f.id as any)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
-                      threadFilter === f.id
-                        ? 'bg-emerald-600 text-white'
-                        : isDark
-                        ? 'bg-zinc-800 text-zinc-400 hover:text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-
-              {filteredThreads.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-400 space-y-2">
-                  <Smartphone size={28} className="mx-auto text-slate-300" />
-                  <p>Aucune conversation WhatsApp pour ce filtre.</p>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1 custom-scrollbar">
-                  {filteredThreads.map(t => {
-                    const isSelected = selectedThreadPhone === t.phone;
-                    const isHumanMode = t.mode === 'HUMAN';
-                    return (
-                      <div
-                        key={t.phone}
-                        onClick={() => setSelectedThreadPhone(t.phone)}
-                        className={`p-3 rounded-2xl cursor-pointer transition-all border ${
-                          isSelected
-                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500/50 shadow-xs'
-                            : isDark
-                            ? 'bg-zinc-950/40 border-zinc-800/80 hover:bg-zinc-800/40'
-                            : 'bg-slate-50/70 border-slate-200/60 hover:bg-slate-100/70'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2 mb-1">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div
-                              className={`w-8 h-8 rounded-xl text-white font-black text-xs flex items-center justify-center shrink-0 ${
-                                t.isStaff ? 'bg-blue-600' : 'bg-emerald-600'
-                              }`}
-                            >
-                              {t.contactName?.charAt(0)?.toUpperCase() || 'P'}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-black text-slate-900 dark:text-zinc-100 truncate">
-                                {t.contactName}
-                              </div>
-                              <div className="text-[10px] text-slate-400 font-mono">+{t.phone}</div>
-                            </div>
-                          </div>
-
-                          <div className="text-right shrink-0">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
-                                isHumanMode
-                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700'
-                                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700'
-                              }`}
-                            >
-                              {isHumanMode ? 'Humain' : 'Auto / IA'}
-                            </span>
-                            <div className="text-[9px] text-slate-400 mt-0.5">
-                              {t.lastTimestamp
-                                ? new Date(t.lastTimestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                                : ''}
-                            </div>
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-zinc-400 line-clamp-1 italic mt-1">
-                          {t.lastDirection === 'OUTBOUND' ? '↪ ' : '↩ '}
-                          {t.lastMessage}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Active Conversation Pane */}
-          <div className="lg:col-span-8">
-            {selectedThreadPhone ? (
-              <div
-                className={`p-5 rounded-3xl border flex flex-col h-[680px] ${
-                  isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-                }`}
-              >
-                {(() => {
-                  const currentThread = threads.find(t => t.phone === selectedThreadPhone) || {
-                    phone: selectedThreadPhone,
-                    contactName: `+${selectedThreadPhone}`,
-                    mode: 'AI',
-                    isStaff: false
-                  };
-                  const isHuman = currentThread.mode === 'HUMAN';
-
+                ].map(chip => {
+                  const active = chatFilter === chip.id;
                   return (
-                    <div className="pb-4 border-b border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white font-black text-sm flex items-center justify-center">
-                          {currentThread.contactName?.charAt(0)?.toUpperCase() || 'P'}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-black text-slate-900 dark:text-zinc-100">
-                              {currentThread.contactName}
-                            </h3>
-                            <span className="text-xs text-slate-400 font-mono">+{currentThread.phone}</span>
-                          </div>
-                          <div className="text-[11px] flex items-center gap-2 mt-0.5">
-                            <span className="text-slate-500">Mode :</span>
-                            <span className={`font-black ${isHuman ? 'text-amber-600' : 'text-emerald-600'}`}>
-                              {isHuman
-                                ? `Intervention humaine (${currentThread.assignedStaffName || 'Soignant'})`
-                                : 'Portail interactif & IA actifs'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInvitePhone(currentThread.phone);
-                            setInvitePatientName(currentThread.contactName?.startsWith('+') ? '' : currentThread.contactName);
-                            setShowInviteModal(true);
-                          }}
-                          className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Calendar size={13} />
-                          <span>Inviter RDV</span>
-                        </button>
-                        {isHuman ? (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleHandoverMode(selectedThreadPhone, 'AI')}
-                            disabled={isTogglingMode}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Bot size={14} />
-                            <span>Réactiver Auto / IA</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleHandoverMode(selectedThreadPhone, 'HUMAN')}
-                            disabled={isTogglingMode}
-                            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Users size={14} />
-                            <span>Prendre la main</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Messages History */}
-                <div className="flex-1 overflow-y-auto py-4 space-y-3 pr-2 custom-scrollbar">
-                  {selectedThreadMessages.length === 0 ? (
-                    <div className="py-16 text-center text-xs text-slate-400">Aucun message dans ce fil.</div>
-                  ) : (
-                    selectedThreadMessages.map(m => {
-                      const isInbound = m.direction === 'INBOUND';
-                      const isHuman = m.source === 'HUMAN_AGENT';
-                      const isDoc = m.source === 'DOCUMENT_DISPATCH';
-                      const isBooking = m.source === 'BOOKING_FLOW' || m.source === 'RDV_UPDATE';
-
-                      return (
-                        <div key={m.id} className={`flex flex-col ${isInbound ? 'items-start' : 'items-end'}`}>
-                          <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-slate-400">
-                            {isInbound ? (
-                              <span>↩ {m.staffName || 'Contact'}</span>
-                            ) : isHuman ? (
-                              <span className="text-amber-600 font-bold">👤 {m.staffName || 'Soignant'}</span>
-                            ) : isDoc ? (
-                              <span className="text-blue-600 font-bold">📄 Document PDF transmis</span>
-                            ) : isBooking ? (
-                              <span className="text-teal-600 font-bold">📅 Parcours RDV Hospitalier</span>
-                            ) : (
-                              <span className="text-emerald-600 font-bold">🤖 Assistant SMART-HOSTO</span>
-                            )}
-                            <span>•</span>
-                            <span>
-                              {m.createdAt
-                                ? new Date(m.createdAt).toLocaleString('fr-FR', {
-                                    day: '2-digit',
-                                    month: '2-digit',
-                                    hour: '2-digit',
-                                    minute: '2-digit'
-                                  })
-                                : ''}
-                            </span>
-                          </div>
-                          <div
-                            className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap ${
-                              isInbound
-                                ? isDark
-                                  ? 'bg-zinc-800 text-zinc-100 rounded-tl-xs'
-                                  : 'bg-slate-100 text-slate-800 rounded-tl-xs'
-                                : isHuman
-                                ? 'bg-amber-600 text-white rounded-tr-xs'
-                                : isDoc
-                                ? 'bg-blue-600 text-white rounded-tr-xs'
-                                : isBooking
-                                ? 'bg-teal-700 text-white rounded-tr-xs'
-                                : 'bg-emerald-700 text-white rounded-tr-xs'
-                            }`}
-                          >
-                            {m.message}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                  <div ref={threadEndRef} />
-                </div>
-
-                {/* Reply Box */}
-                <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 shrink-0">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-                    <span>
-                      Ligne expéditrice :{' '}
-                      <strong className="text-emerald-600">
-                        {officialDisplayNumber || 'Non connectée'}
-                      </strong>
-                    </span>
-                    <span>
-                      Opérateur : <strong className="text-slate-700 dark:text-zinc-300">{currentUser?.name || 'Personnel'}</strong>
-                    </span>
-                  </div>
-                  <form
-                    onSubmit={e => {
-                      e.preventDefault();
-                      handleSendHumanReply();
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      placeholder="Répondre directement sur WhatsApp..."
-                      value={humanReplyText}
-                      onChange={e => setHumanReplyText(e.target.value)}
-                      disabled={isSendingHumanReply}
-                      className={`flex-1 px-4 py-3 rounded-2xl text-xs border focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                        isDark
-                          ? 'bg-zinc-950 border-zinc-800 text-zinc-100'
-                          : 'bg-slate-50 border-slate-200 text-slate-900'
-                      }`}
-                    />
                     <button
-                      type="submit"
-                      disabled={isSendingHumanReply || !humanReplyText.trim()}
-                      className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer"
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setChatFilter(chip.id as any)}
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-[#E7FCE3] text-[#008069] dark:bg-[#0A332C] dark:text-[#25D366]'
+                          : isDark
+                          ? 'bg-[#202C33] text-[#8696A0] hover:bg-[#2A3942]'
+                          : 'bg-[#F0F2F5] text-[#54656F] hover:bg-[#E9EDEF]'
+                      }`}
                     >
-                      {isSendingHumanReply ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-                      <span>Envoyer</span>
+                      {chip.label}
                     </button>
-                  </form>
-                </div>
-              </div>
-            ) : (
-              <div
-                className={`p-16 text-center rounded-3xl border flex flex-col items-center justify-center space-y-3 h-[680px] ${
-                  isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-                }`}
-              >
-                <div className="w-16 h-16 rounded-3xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-400">
-                  <MessageSquare size={32} />
-                </div>
-                <h4 className="font-black text-slate-800 dark:text-zinc-200 text-sm">
-                  Sélectionnez une discussion
-                </h4>
-                <p className="text-xs text-slate-400 max-w-sm">
-                  Suivez les conversations réelles patients et personnel, basculez en mode humain et répondez directement sur WhatsApp.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          TAB 2: WHATSAPP APPOINTMENTS LIVE TRACKER
-      ========================================================= */}
-      {subTab === 'WHATSAPP_RDV' && (
-        <div className="space-y-5">
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              {
-                label: 'En attente Accueil',
-                value: whatsappAppointments.filter(a => a.status === 'PENDING' || a.status === 'SCHEDULED').length,
-                color: 'text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800'
-              },
-              {
-                label: 'Check-in Accueil',
-                value: whatsappAppointments.filter(a => a.status === 'CHECKED_IN').length,
-                color: 'text-emerald-600 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800'
-              },
-              {
-                label: 'En consultation',
-                value: whatsappAppointments.filter(a => a.status === 'IN_PROGRESS').length,
-                color: 'text-blue-600 bg-blue-50 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800'
-              },
-              {
-                label: 'Total RDV WhatsApp',
-                value: whatsappAppointments.length,
-                color: 'text-slate-700 bg-slate-50 border-slate-200 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-200'
-              }
-            ].map((kpi, idx) => (
-              <div key={idx} className={`p-4 rounded-2xl border ${kpi.color}`}>
-                <div className="text-[10px] font-black uppercase tracking-wider opacity-80">{kpi.label}</div>
-                <div className="text-2xl font-black mt-1 tabular-nums">{kpi.value}</div>
-              </div>
-            ))}
-          </div>
-
-          <div
-            className={`p-6 rounded-3xl border space-y-4 ${
-              isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-            }`}
-          >
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-4">
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                  <Calendar size={16} className="text-emerald-600" />
-                  <span>Rendez-vous pris via WhatsApp ({filteredWaRdvs.length})</span>
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Synchronisés en temps réel avec l'Accueil (Check-in) et l'agenda des Médecins.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent('change-module', { detail: { module: 'RECEPTION', tab: 'rdv' } }))
-                  }
-                  className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-black flex items-center gap-1 cursor-pointer"
-                >
-                  <span>Vue Accueil</span>
-                  <ArrowUpRight size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent('change-module', { detail: { module: 'DOCTOR', tab: 'APPOINTMENTS' } }))
-                  }
-                  className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-black flex items-center gap-1 cursor-pointer"
-                >
-                  <span>Vue Médecin</span>
-                  <ArrowUpRight size={13} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: 'ALL', label: 'Tous' },
-                  { id: 'PENDING', label: 'En attente Accueil' },
-                  { id: 'CHECKED_IN', label: 'Arrivés (Accueil)' },
-                  { id: 'IN_PROGRESS', label: 'En consultation' },
-                  { id: 'COMPLETED', label: 'Terminés' }
-                ].map(f => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setRdvFilter(f.id as any)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer ${
-                      rdvFilter === f.id
-                        ? 'bg-emerald-600 text-white'
-                        : isDark
-                        ? 'bg-zinc-800 text-zinc-400'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={rdvSearch}
-                  onChange={e => setRdvSearch(e.target.value)}
-                  placeholder="Patient, réf, service..."
-                  className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
-                    isDark ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                  }`}
-                />
-              </div>
-            </div>
-
-            {filteredWaRdvs.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400">
-                Aucun rendez-vous WhatsApp trouvé pour les critères sélectionnés.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-zinc-800">
-                {filteredWaRdvs.map(rdv => {
-                  const isBusy = processingRdvId === rdv.id;
-                  const isPending = rdv.status === 'PENDING' || rdv.status === 'SCHEDULED';
-                  return (
-                    <div key={rdv.id} className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-center shrink-0">
-                          <div className="text-xs font-black text-emerald-700 dark:text-emerald-400">{rdv.time || '--:--'}</div>
-                          <div className="text-[10px] font-mono text-slate-500">{rdv.date}</div>
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-black text-slate-900 dark:text-white">{rdv.patient}</span>
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
-                              {rdv.id}
-                            </span>
-                            <span
-                              className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
-                                isPending
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : rdv.status === 'CHECKED_IN'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : rdv.status === 'IN_PROGRESS'
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : rdv.status === 'CANCELLED'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {isPending
-                                ? 'Attente Accueil'
-                                : rdv.status === 'CHECKED_IN'
-                                ? 'Arrivé Accueil'
-                                : rdv.status === 'IN_PROGRESS'
-                                ? 'En consultation'
-                                : rdv.status === 'COMPLETED'
-                                ? 'Terminé'
-                                : rdv.status === 'CANCELLED'
-                                ? 'Annulé'
-                                : rdv.status}
-                            </span>
-                          </div>
-                          <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-slate-700 dark:text-zinc-300">
-                              {rdv.department || rdv.speciality || 'Consultation'}
-                            </span>
-                            {rdv.timeSlot && <span>• {rdv.timeSlot}</span>}
-                            {(rdv.phone || rdv.contact) && (
-                              <span className="font-mono text-emerald-600">• {rdv.phone || rdv.contact}</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {rdv.status !== 'CANCELLED' && rdv.status !== 'COMPLETED' && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRdvQuickAction(rdv, 'REMINDER')}
-                              className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <Bell size={12} />
-                              <span>Rappel WA</span>
-                            </button>
-                            {isPending && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleRdvQuickAction(rdv, 'CONFIRMED')}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <Check size={12} />
-                                <span>Confirmer</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRdvQuickAction(rdv, 'CANCELLED')}
-                              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <XCircle size={12} />
-                              <span>Annuler</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
                   );
                 })}
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      {/* =========================================================
-          TAB 3: META APPROVED MESSAGE TEMPLATES
-      ========================================================= */}
-      {subTab === 'TEMPLATES' && (
-        <div className="space-y-5">
-          {/* Active Templates Binding */}
-          <div
-            className={`p-6 rounded-3xl border space-y-4 ${
-              isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-4">
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                  <FileText size={16} className="text-emerald-600" />
-                  <span>Modèles Actifs en Production (Hors fenêtre 24h)</span>
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Sélectionnez les modèles Meta approuvés utilisés pour livrer les PDF et notifications aux nouveaux numéros patients.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={fetchTemplates}
-                disabled={isLoadingTemplates}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw size={13} className={isLoadingTemplates ? 'animate-spin' : ''} />
-                <span>Synchroniser Meta</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1.5">
-                  Modèle Envoi Documents PDF (Reçus, Labo, Ordonnances)
-                </label>
-                <select
-                  value={config.documentTemplateName}
-                  onChange={e => setConfig({ ...config, documentTemplateName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
-                >
-                  {approvedTemplates.length > 0 ? (
-                    approvedTemplates.map(t => (
-                      <option key={t.id} value={t.name}>
-                        {t.name} ({t.category} • {t.language})
-                      </option>
-                    ))
-                  ) : (
-                    <option value={config.documentTemplateName}>{config.documentTemplateName}</option>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1.5">
-                  Modèle Notifications & Rappels RDV (Hors 24h)
-                </label>
-                <select
-                  value={config.notificationTemplateName}
-                  onChange={e => setConfig({ ...config, notificationTemplateName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
-                >
-                  {approvedTemplates.length > 0 ? (
-                    approvedTemplates.map(t => (
-                      <option key={t.id} value={t.name}>
-                        {t.name} ({t.category} • {t.language})
-                      </option>
-                    ))
-                  ) : (
-                    <option value={config.notificationTemplateName}>{config.notificationTemplateName}</option>
-                  )}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={isSavingConfig}
-                onClick={() => handleSaveConfig()}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-2 cursor-pointer"
-              >
-                <Save size={14} />
-                <span>{isSavingConfig ? 'Enregistrement...' : 'Enregistrer les modèles actifs'}</span>
-              </button>
-            </div>
-          </div>
-
-          {templatesError && (
-            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs font-bold">
-              {templatesError}
-            </div>
-          )}
-
-          {/* Live Meta Templates Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {templates.map(tpl => {
-              const bodyComp = tpl.components?.find((c: any) => c.type === 'BODY');
-              const btnsComp = tpl.components?.find((c: any) => c.type === 'BUTTONS');
-              const isApproved = tpl.status === 'APPROVED';
-              const isPending = tpl.status === 'PENDING';
-              return (
-                <div
-                  key={tpl.id}
-                  className={`p-5 rounded-3xl border space-y-3 ${
-                    isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-black font-mono text-slate-900 dark:text-white">{tpl.name}</h4>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {tpl.category} • Langue : <strong>{tpl.language}</strong>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                        isApproved
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400'
-                          : isPending
-                          ? 'bg-amber-100 text-amber-700'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {tpl.status}
-                    </span>
+          {/* Sidebar Body: Either Chats List OR Staff Contacts List */}
+          <div className="flex-1 overflow-y-auto custom-scrollbar">
+            {sidebarView === 'CHATS' ? (
+              filteredThreads.length === 0 ? (
+                <div className="py-16 px-6 text-center space-y-2">
+                  <div className="w-12 h-12 rounded-full bg-[#F0F2F5] dark:bg-[#202C33] text-[#8696A0] flex items-center justify-center mx-auto">
+                    <MessageSquare size={22} />
                   </div>
-                  {bodyComp?.text && (
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800 text-xs text-slate-700 dark:text-zinc-300 whitespace-pre-wrap">
-                      {bodyComp.text}
-                    </div>
-                  )}
-                  {btnsComp?.buttons?.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {btnsComp.buttons.map((b: any, bi: number) => (
-                        <span
-                          key={bi}
-                          className="px-3 py-1 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[11px] font-bold border border-blue-200/70 dark:border-blue-800"
-                        >
-                          🔗 {b.text}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          TAB 4: PRODUCTION META CLOUD API & AI CONFIGURATION
-      ========================================================= */}
-      {subTab === 'CONFIG' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form
-            onSubmit={handleSaveConfig}
-            className={`lg:col-span-7 p-6 rounded-3xl border space-y-5 ${
-              isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-4">
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                  <Key size={16} className="text-emerald-600" />
-                  <span>Paramètres Production Meta Cloud API & IA</span>
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Synchronisés en temps réel avec Firestore et le serveur Webhook Express.
-                </p>
-              </div>
-              <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2 text-xs font-black cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.enabled}
-                    onChange={e => setConfig({ ...config, enabled: e.target.checked })}
-                    className="rounded text-emerald-600"
-                  />
-                  <span>Service Actif</span>
-                </label>
-                <label className="flex items-center gap-2 text-xs font-black cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.patientBookingEnabled}
-                    onChange={e => setConfig({ ...config, patientBookingEnabled: e.target.checked })}
-                    className="rounded text-emerald-600"
-                  />
-                  <span>RDV Patients 24/7</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Hospital Tenant Binding */}
-            <div className="p-4 rounded-2xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-800/40 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider">
-                <Building2 size={15} />
-                <span>Rattachement Établissement (Routage Accueil & Médecins)</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1">
-                    Établissement / Tenant ID
-                  </label>
-                  <select
-                    value={config.tenantId}
-                    onChange={e => {
-                      const tid = e.target.value;
-                      const found = hospitalTenants.find(h => h.tenantId === tid);
-                      setConfig(prev => ({
-                        ...prev,
-                        tenantId: tid,
-                        hospitalName: found?.name || prev.hospitalName,
-                        hospitalAddress: found?.address || prev.hospitalAddress,
-                        emergencyPhone: found?.phone || prev.emergencyPhone
-                      }));
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs font-bold"
-                  >
-                    {hospitalTenants.map(h => (
-                      <option key={h.tenantId} value={h.tenantId}>
-                        {h.name} ({h.tenantId})
-                      </option>
-                    ))}
-                    {config.tenantId && !hospitalTenants.some(h => h.tenantId === config.tenantId) && (
-                      <option value={config.tenantId}>{config.tenantId}</option>
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1">
-                    Nom affiché aux patients sur WhatsApp
-                  </label>
-                  <input
-                    type="text"
-                    value={config.hospitalName}
-                    onChange={e => setConfig({ ...config, hospitalName: e.target.value })}
-                    placeholder="Nom officiel de l'établissement"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1">
-                    Ligne Urgences / Standard affichée
-                  </label>
-                  <input
-                    type="tel"
-                    value={config.emergencyPhone}
-                    onChange={e => setConfig({ ...config, emergencyPhone: e.target.value })}
-                    placeholder="Téléphone des urgences"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 block mb-1">
-                    Adresse / Consigne d'accès Accueil
-                  </label>
-                  <input
-                    type="text"
-                    value={config.hospitalAddress}
-                    onChange={e => setConfig({ ...config, hospitalAddress: e.target.value })}
-                    placeholder="Adresse ou point d'accueil"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  Meta Phone Number ID
-                </label>
-                <input
-                  type="text"
-                  value={config.phoneNumberId}
-                  onChange={e => setConfig({ ...config, phoneNumberId: e.target.value })}
-                  placeholder="Identifiant Meta du numéro"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  WhatsApp Business Account ID (WABA ID)
-                </label>
-                <input
-                  type="text"
-                  value={config.businessAccountId}
-                  onChange={e => setConfig({ ...config, businessAccountId: e.target.value })}
-                  placeholder="Identifiant compte WABA"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                Jeton d'Accès Système Permanent Meta (System User Token)
-              </label>
-              <input
-                type="password"
-                value={config.accessToken}
-                onChange={e => setConfig({ ...config, accessToken: e.target.value })}
-                placeholder="Jeton d'accès permanent Meta Cloud API"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-mono"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  Google Gemini API Key
-                </label>
-                <input
-                  type="password"
-                  value={config.geminiApiKey}
-                  onChange={e => setConfig({ ...config, geminiApiKey: e.target.value })}
-                  placeholder="Clé API Gemini"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  Modèle Gemini IA
-                </label>
-                <select
-                  value={config.geminiModel}
-                  onChange={e => setConfig({ ...config, geminiModel: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
-                >
-                  <option value="gemini-3.5-flash">gemini-3.5-flash (Recommandé)</option>
-                  <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview (Raisonnement avancé)</option>
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (Stable)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Voice Synthesis */}
-            <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
-                    <Volume2 size={16} />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-slate-800 dark:text-zinc-100">Notes Vocales IA WhatsApp</h4>
-                    <p className="text-[10px] text-slate-500">Compréhension audio et réponse vocale Gemini TTS pour le personnel</p>
-                  </div>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.voiceEnabled}
-                    onChange={e => setConfig({ ...config, voiceEnabled: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-slate-200 rounded-full peer dark:bg-zinc-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
-                </label>
-              </div>
-              {config.voiceEnabled && (
-                <select
-                  value={config.voiceName}
-                  onChange={e => setConfig({ ...config, voiceName: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 text-xs font-bold"
-                >
-                  <option value="Aoede">Aoede (Voix féminine professionnelle)</option>
-                  <option value="Puck">Puck (Voix masculine claire)</option>
-                  <option value="Charon">Charon (Voix posée et institutionnelle)</option>
-                  <option value="Kore">Kore (Voix douce et rassurante)</option>
-                  <option value="Fenrir">Fenrir (Voix grave et assurée)</option>
-                </select>
-              )}
-            </div>
-
-            <div>
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                Instructions Système de l’Agent Staff (Prompt)
-              </label>
-              <textarea
-                rows={4}
-                value={config.systemPrompt}
-                onChange={e => setConfig({ ...config, systemPrompt: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs"
-              />
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="submit"
-                disabled={isSavingConfig || isLoadingConfig}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer"
-              >
-                <Save size={15} />
-                <span>{isSavingConfig ? 'Enregistrement...' : 'Enregistrer la Configuration Production'}</span>
-              </button>
-            </div>
-          </form>
-
-          {/* Right Column: Live Meta Connection Card + Webhook Info */}
-          <div className="lg:col-span-5 space-y-5">
-            {/* Live Meta Connection Details */}
-            <div
-              className={`p-6 rounded-3xl border space-y-4 ${
-                isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2 text-emerald-600">
-                  <Sparkles size={16} />
-                  <span>État Connexion Meta Cloud API</span>
-                </h3>
-                <button
-                  type="button"
-                  onClick={fetchMetaStatus}
-                  disabled={isCheckingStatus}
-                  className="text-xs font-bold text-slate-500 hover:text-emerald-600 flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw size={12} className={isCheckingStatus ? 'animate-spin' : ''} />
-                  <span>Vérifier</span>
-                </button>
-              </div>
-
-              {metaStatus?.connected ? (
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex justify-between p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/40">
-                    <span className="text-slate-500">Numéro officiel</span>
-                    <span className="font-black font-mono text-emerald-700 dark:text-emerald-400">
-                      {metaStatus.phone?.displayPhoneNumber}
-                    </span>
-                  </div>
-                  <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800">
-                    <span className="text-slate-500">Nom vérifié</span>
-                    <span className="font-bold">{metaStatus.phone?.verifiedName || '—'}</span>
-                  </div>
-                  <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800">
-                    <span className="text-slate-500">Qualité / Palier</span>
-                    <span className="font-bold">
-                      {metaStatus.phone?.qualityRating} • {metaStatus.phone?.messagingLimitTier}
-                    </span>
-                  </div>
-                  {metaStatus.waba && (
-                    <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800">
-                      <span className="text-slate-500">Compte WABA</span>
-                      <span className="font-bold">
-                        {metaStatus.waba.name} ({metaStatus.waba.accountReviewStatus})
-                      </span>
-                    </div>
-                  )}
+                  <p className="text-[13px] font-medium text-[#54656F] dark:text-[#8696A0]">
+                    Aucune discussion trouvée
+                  </p>
                 </div>
               ) : (
-                <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
-                  {metaStatus?.reason || 'Connexion Meta non établie. Renseignez vos identifiants puis enregistrez.'}
-                </div>
-              )}
-            </div>
-
-            {/* Webhook Configuration Card */}
-            <div
-              className={`p-6 rounded-3xl border space-y-4 ${
-                isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-              }`}
-            >
-              <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2 text-blue-600">
-                <Shield size={16} />
-                <span>Webhook Meta Production</span>
-              </h3>
-
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                      URL de Callback Production
-                    </span>
+                filteredThreads.map(t => {
+                  const isSelected = selectedPhone === t.phone;
+                  const isHuman = t.mode === 'HUMAN';
+                  return (
                     <button
+                      key={t.phone}
                       type="button"
-                      onClick={() => handleCopy(webhookUrl, 'url')}
-                      className="text-[11px] font-bold text-emerald-600 flex items-center gap-1 cursor-pointer"
+                      onClick={() => setSelectedPhone(t.phone)}
+                      className={`w-full px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? isDark
+                            ? 'bg-[#2A3942]'
+                            : 'bg-[#F0F2F5]'
+                          : isDark
+                          ? 'hover:bg-[#202C33]'
+                          : 'hover:bg-[#F5F6F6]'
+                      }`}
                     >
-                      <Copy size={12} />
-                      <span>{copiedField === 'url' ? 'Copié !' : 'Copier'}</span>
+                      {/* Soft Circular Avatar */}
+                      <div
+                        className={`w-[46px] h-[46px] rounded-full flex items-center justify-center font-semibold text-sm shrink-0 relative ${getAvatarTone(
+                          t.contactName || t.phone
+                        )}`}
+                      >
+                        {getInitials(t.contactName || t.phone)}
+                        {isHuman && (
+                          <span
+                            title="Prise en main humaine active"
+                            className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-amber-500 border-2 flex items-center justify-center ${
+                              isDark ? 'border-[#111B21]' : 'border-white'
+                            }`}
+                          />
+                        )}
+                      </div>
+
+                      {/* Contact Details with WhatsApp Hairline Separator */}
+                      <div
+                        className={`flex-1 min-w-0 pb-2.5 -mb-2.5 border-b ${
+                          isDark ? 'border-[#222E35]' : 'border-[#F0F2F5]'
+                        }`}
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span
+                            className={`text-[14.5px] truncate ${
+                              t.unread
+                                ? isDark
+                                  ? 'font-semibold text-white'
+                                  : 'font-semibold text-[#111B21]'
+                                : isDark
+                                ? 'font-normal text-[#E9EDEF]'
+                                : 'font-normal text-[#111B21]'
+                            }`}
+                          >
+                            {t.contactName}
+                          </span>
+                          <span
+                            className={`text-[11px] shrink-0 ${
+                              t.unread ? 'text-[#1FA855] font-medium' : 'text-[#667781] dark:text-[#8696A0]'
+                            }`}
+                          >
+                            {formatContactTime(t.lastTimestamp)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <p className="text-[12.5px] text-[#667781] dark:text-[#8696A0] truncate flex items-center gap-1 min-w-0">
+                            {t.lastDirection === 'OUTBOUND' && (
+                              <CheckCheck size={14} className="text-[#53BDEB] shrink-0" />
+                            )}
+                            <span className="truncate">{t.lastMessage || 'Discussion'}</span>
+                          </p>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isHuman && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 font-medium">
+                                Humain
+                              </span>
+                            )}
+                            {t.unread && (
+                              <span className="w-2.5 h-2.5 rounded-full bg-[#25D366]" />
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     </button>
-                  </div>
-                  <code className="text-xs font-mono break-all text-slate-800 dark:text-zinc-200">{webhookUrl}</code>
+                  );
+                })
+              )
+            ) : (
+              /* Staff Contacts View inside Sidebar */
+              <div className="divide-y divide-[#F0F2F5] dark:divide-[#222E35]">
+                <div className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#008069] dark:text-[#25D366]">
+                  Personnel Hospitalier ({usersList.length})
                 </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                      Verify Token (hub.verify_token)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(config.verifyToken, 'token')}
-                      className="text-[11px] font-bold text-emerald-600 flex items-center gap-1 cursor-pointer"
-                    >
-                      <Copy size={12} />
-                      <span>{copiedField === 'token' ? 'Copié !' : 'Copier'}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={config.verifyToken}
-                    onChange={e => setConfig({ ...config, verifyToken: e.target.value })}
-                    placeholder="Jeton de vérification webhook"
-                    className="w-full bg-transparent text-xs font-mono font-bold text-slate-800 dark:text-zinc-200 outline-none"
-                  />
-                </div>
-              </div>
-
-              <a
-                href="https://developers.facebook.com/apps/"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-2 text-xs font-black text-blue-600 hover:underline"
-              >
-                <span>Console Meta for Developers</span>
-                <ExternalLink size={13} />
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          TAB 5: STAFF WHATSAPP DIRECTORY
-      ========================================================= */}
-      {subTab === 'DIRECTORY' && (
-        <div
-          className={`p-6 rounded-3xl border space-y-4 ${
-            isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
-          }`}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-4">
-            <div>
-              <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                <Users size={16} className="text-emerald-600" />
-                <span>Annuaire WhatsApp du Personnel ({usersList.length})</span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                Les collaborateurs liés sont reconnus automatiquement avec leurs droits RBAC lorsqu'ils écrivent au numéro officiel.
-              </p>
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={directorySearch}
-                onChange={e => setDirectorySearch(e.target.value)}
-                placeholder="Rechercher collaborateur..."
-                className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
-                  isDark ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                }`}
-              />
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-zinc-800 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                  <th className="py-3 px-4">Collaborateur</th>
-                  <th className="py-3 px-4">Rôle</th>
-                  <th className="py-3 px-4">Numéro WhatsApp</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-xs">
                 {usersList
                   .filter(u => {
-                    if (!directorySearch.trim()) return true;
-                    const q = directorySearch.toLowerCase();
+                    if (!searchQuery.trim()) return true;
+                    const q = searchQuery.toLowerCase();
                     return (
                       String(u.name || '').toLowerCase().includes(q) ||
                       String(u.role || '').toLowerCase().includes(q) ||
@@ -2245,246 +977,559 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                     );
                   })
                   .map(u => {
-                    const isEditing = editingStaffPhoneId === u.id;
+                    const isEditing = editingStaffId === u.id;
+                    const cleanDigits = normalizePhoneDigits(u.phone);
                     return (
-                      <tr key={u.id} className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/40">
-                        <td className="py-3 px-4 font-bold">
-                          <div>{u.name}</div>
-                          <div className="text-[10px] text-slate-400">@{u.username}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-500/10 text-blue-600">
-                            {u.role}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4">
-                          {isEditing ? (
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="tel"
-                                value={editingStaffPhoneValue}
-                                onChange={e => setEditingStaffPhoneValue(e.target.value)}
-                                placeholder="Indicatif + numéro"
-                                className="px-3 py-1.5 rounded-lg border border-emerald-500 text-xs font-mono"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveDirectoryStaffPhone(u.id)}
-                                className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
-                              >
-                                OK
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingStaffPhoneId(null)}
-                                className="px-2 py-1.5 text-slate-400 text-[11px] cursor-pointer"
-                              >
-                                Annuler
-                              </button>
-                            </div>
-                          ) : u.phone ? (
-                            <span className="font-mono font-bold text-emerald-600 flex items-center gap-1.5">
-                              <Phone size={13} />
-                              {u.phone}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 italic">Non renseigné</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right space-x-2">
-                          <button
-                            type="button"
+                      <div key={u.id} className="px-3.5 py-3 hover:bg-[#F5F6F6] dark:hover:bg-[#202C33] transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <div
                             onClick={() => {
-                              setEditingStaffPhoneId(u.id);
-                              setEditingStaffPhoneValue(u.phone || '');
+                              if (cleanDigits) {
+                                setSelectedPhone(cleanDigits);
+                                setSidebarView('CHATS');
+                              }
                             }}
-                            className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 text-[11px] font-bold cursor-pointer"
+                            className={`flex items-center gap-3 min-w-0 flex-1 ${cleanDigits ? 'cursor-pointer' : ''}`}
                           >
-                            {u.phone ? 'Modifier' : '+ Lier numéro'}
-                          </button>
-                          {u.phone && (
+                            <div
+                              className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 ${getAvatarTone(
+                                u.name || u.id
+                              )}`}
+                            >
+                              {getInitials(u.name || 'S')}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-medium text-[#111B21] dark:text-[#E9EDEF] truncate">
+                                {u.name}
+                              </div>
+                              <div className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
+                                {u.role} {u.phone ? `· ${u.phone}` : '· Non lié'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {!isEditing && (
                             <button
                               type="button"
                               onClick={() => {
-                                setMessageStaffTarget(u);
-                                setStaffDirectMessage('');
+                                setEditingStaffId(u.id);
+                                setEditingStaffPhone(u.phone || '');
                               }}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-[11px] font-black cursor-pointer"
+                              className="px-2.5 py-1 rounded-full text-[11px] font-medium text-[#008069] dark:text-[#25D366] hover:bg-[#E7FCE3] dark:hover:bg-[#0A332C] cursor-pointer shrink-0"
                             >
-                              Envoyer un message
+                              {u.phone ? 'Modifier' : '+ Lier'}
                             </button>
                           )}
-                        </td>
-                      </tr>
+                        </div>
+
+                        {isEditing && (
+                          <div className="mt-2.5 flex items-center gap-1.5 pl-12">
+                            <input
+                              type="tel"
+                              value={editingStaffPhone}
+                              onChange={e => setEditingStaffPhone(e.target.value)}
+                              placeholder="Indicatif + numéro"
+                              className={`flex-1 px-3 py-1.5 rounded-full text-xs outline-none border ${
+                                isDark
+                                  ? 'bg-[#202C33] border-[#00A884] text-white'
+                                  : 'bg-white border-[#00A884] text-[#111B21]'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveStaffPhone(u.id)}
+                              className="p-1.5 rounded-full bg-[#00A884] text-white cursor-pointer"
+                            >
+                              <Check size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStaffId(null)}
+                              className="p-1.5 rounded-full text-[#667781] hover:bg-black/5 cursor-pointer"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        </aside>
 
-      {/* =========================================================
-          TAB 6: PRODUCTION AUDIT LOGS
-      ========================================================= */}
-      {subTab === 'LOGS' && (
-        <div
-          className={`p-6 rounded-3xl border space-y-4 ${
-            isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-white border-slate-200 shadow-sm'
+        {/* =====================================================
+            RIGHT PANE: AUTHENTIC SOFT WHATSAPP WEB CHAT CANVAS
+        ===================================================== */}
+        <section
+          className={`flex-1 flex flex-col min-w-0 ${
+            selectedPhone ? 'flex' : 'hidden md:flex'
           }`}
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-4">
-            <div>
-              <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                <Terminal size={16} className="text-emerald-600" />
-                <span>Journal d’Audit WhatsApp Production ({filteredAuditLogs.length})</span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                Flux en temps réel des webhooks Meta, réservations RDV, envois PDF et réponses soignants.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={logDirectionFilter}
-                onChange={e => setLogDirectionFilter(e.target.value as any)}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
+          {activeThread ? (
+            <>
+              {/* Chat Header */}
+              <div
+                className={`h-[60px] px-4 flex items-center justify-between gap-3 border-b shrink-0 ${
+                  isDark ? 'bg-[#202C33] border-[#222E35]' : 'bg-[#F0F2F5] border-[#E9EDEF]'
+                }`}
               >
-                <option value="ALL">Tous les sens</option>
-                <option value="INBOUND">Entrants</option>
-                <option value="OUTBOUND">Sortants</option>
-              </select>
-              <select
-                value={logSourceFilter}
-                onChange={e => setLogSourceFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
-              >
-                <option value="ALL">Toutes les sources</option>
-                <option value="META_WEBHOOK">Webhook Meta</option>
-                <option value="BOOKING_FLOW">Parcours RDV</option>
-                <option value="RDV_UPDATE">Mises à jour RDV</option>
-                <option value="DOCUMENT_DISPATCH">Envoi Documents PDF</option>
-                <option value="HUMAN_AGENT">Réponse Humaine</option>
-                <option value="NOTIFICATION">Notification Staff</option>
-              </select>
-              <input
-                type="text"
-                value={logSearch}
-                onChange={e => setLogSearch(e.target.value)}
-                placeholder="Filtrer..."
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs w-44"
-              />
-            </div>
-          </div>
-
-          {filteredAuditLogs.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">
-              Aucun événement WhatsApp enregistré pour ce filtre.
-            </div>
-          ) : (
-            <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
-              {filteredAuditLogs.map(item => (
-                <div
-                  key={item.id}
-                  className="p-3.5 rounded-2xl border border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
-                          item.direction === 'INBOUND'
-                            ? 'bg-blue-500/10 text-blue-600'
-                            : 'bg-emerald-500/10 text-emerald-600'
-                        }`}
-                      >
-                        {item.direction === 'INBOUND' ? '⬅ Entrant' : '➡ Sortant'}
-                      </span>
-                      <span className="font-black">{item.staffName || 'Contact'}</span>
-                      <span className="font-mono text-[11px] text-slate-400">({item.phone})</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-zinc-800 text-[10px] font-mono">
-                        {item.source}
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPhone(null)}
+                    className="md:hidden p-1.5 rounded-full text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 cursor-pointer"
+                  >
+                    <ArrowLeft size={18} />
+                  </button>
+                  <div
+                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 ${getAvatarTone(
+                      activeThread.contactName || activeThread.phone
+                    )}`}
+                  >
+                    {getInitials(activeThread.contactName || activeThread.phone)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`text-[14.5px] font-semibold truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
+                      {activeThread.contactName}
+                    </div>
+                    <div className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate flex items-center gap-1.5">
+                      <span>+{activeThread.phone}</span>
+                      <span>·</span>
+                      <span className={activeThread.mode === 'HUMAN' ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-[#008069] dark:text-[#25D366]'}>
+                        {activeThread.mode === 'HUMAN'
+                          ? `Prise en main (${activeThread.assignedStaffName || 'Soignant'})`
+                          : 'Assistant automatique actif'}
                       </span>
                     </div>
-                    <p className="text-slate-700 dark:text-zinc-300 whitespace-pre-wrap line-clamp-3">{item.message}</p>
-                  </div>
-                  <div className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {item.createdAt ? new Date(item.createdAt).toLocaleString('fr-FR') : ''}
                   </div>
                 </div>
-              ))}
+
+                {/* Soft Header Controls */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvitePhone(activeThread.phone);
+                      setInvitePatientName(activeThread.contactName?.startsWith('+') ? '' : activeThread.contactName);
+                      setShowInviteModal(true);
+                    }}
+                    title="Proposer un rendez-vous"
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      isDark
+                        ? 'bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374852]'
+                        : 'bg-white text-[#54656F] hover:text-[#111B21] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    }`}
+                  >
+                    <Calendar size={14} className="text-[#00A884]" />
+                    <span className="hidden sm:inline">Inviter RDV</span>
+                  </button>
+
+                  {activeThread.mode === 'HUMAN' ? (
+                    <button
+                      type="button"
+                      disabled={isTogglingMode}
+                      onClick={() => handleToggleHandover(activeThread.phone, 'AI')}
+                      className="px-3.5 py-1.5 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Bot size={14} />
+                      <span>Réactiver Auto</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isTogglingMode}
+                      onClick={() => handleToggleHandover(activeThread.phone, 'HUMAN')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                        isDark
+                          ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                          : 'bg-amber-100/90 text-amber-800 hover:bg-amber-200/80'
+                      }`}
+                    >
+                      <UserCheck size={14} />
+                      <span>Prendre la main</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Messages Canvas (Authentic WhatsApp Wallpaper + Soft Bubbles) */}
+              <div
+                className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 py-5 space-y-1.5 custom-scrollbar"
+                style={{
+                  backgroundColor: isDark ? '#0B141A' : '#EFEAE2',
+                  backgroundImage: isDark ? WHATSAPP_WALLPAPER_DARK : WHATSAPP_WALLPAPER_LIGHT
+                }}
+              >
+                {activeMessages.length === 0 ? (
+                  <div className="h-full flex items-center justify-center">
+                    <div className="px-4 py-2 rounded-xl bg-white/85 dark:bg-[#182229] text-xs text-[#54656F] dark:text-[#8696A0] shadow-xs">
+                      Aucun message dans cette discussion.
+                    </div>
+                  </div>
+                ) : (
+                  activeMessages.map((m, idx) => {
+                    const isInbound = m.direction === 'INBOUND';
+                    const prevMsg = idx > 0 ? activeMessages[idx - 1] : null;
+                    const dayChip = formatDayChip(m.createdAt);
+                    const prevDayChip = prevMsg ? formatDayChip(prevMsg.createdAt) : '';
+                    const showDateDivider = dayChip && dayChip !== prevDayChip;
+                    const isGroupedWithPrev = prevMsg && prevMsg.direction === m.direction && !showDateDivider;
+
+                    const sourceCaption =
+                      !isInbound && m.source === 'HUMAN_AGENT'
+                        ? m.staffName || 'Soignant'
+                        : !isInbound && m.source === 'DOCUMENT_DISPATCH'
+                        ? 'Document PDF'
+                        : !isInbound && (m.source === 'BOOKING_FLOW' || m.source === 'RDV_UPDATE')
+                        ? 'Rendez-vous'
+                        : null;
+
+                    return (
+                      <React.Fragment key={m.id || idx}>
+                        {showDateDivider && (
+                          <div className="flex justify-center py-2.5">
+                            <span className="px-3 py-1 rounded-lg bg-white/90 dark:bg-[#182229] text-[#54656F] dark:text-[#8696A0] text-[11px] font-medium shadow-[0_1px_0.5px_rgba(11,20,26,0.1)]">
+                              {dayChip}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className={`flex ${isInbound ? 'justify-start' : 'justify-end'} ${isGroupedWithPrev ? 'mt-0.5' : 'mt-2'}`}>
+                          <div
+                            className={`relative max-w-[82%] sm:max-w-[70%] px-3.5 py-2 text-[13.5px] leading-[1.45] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
+                              isInbound
+                                ? `bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] ${
+                                    isGroupedWithPrev ? 'rounded-[14px]' : 'rounded-[14px] rounded-tl-[4px]'
+                                  }`
+                                : `bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] ${
+                                    isGroupedWithPrev ? 'rounded-[14px]' : 'rounded-[14px] rounded-tr-[4px]'
+                                  }`
+                            }`}
+                          >
+                            {sourceCaption && (
+                              <div className="text-[10.5px] font-semibold text-[#008069] dark:text-[#66E3C4] mb-0.5 flex items-center gap-1">
+                                {m.source === 'DOCUMENT_DISPATCH' && <FileText size={11} />}
+                                {m.source === 'BOOKING_FLOW' || m.source === 'RDV_UPDATE' ? <Calendar size={11} /> : null}
+                                <span>{sourceCaption}</span>
+                              </div>
+                            )}
+
+                            <div className="break-words">{renderWhatsAppFormattedText(m.message)}</div>
+
+                            <div className="flex items-center justify-end gap-1 mt-1 -mb-0.5 select-none">
+                              <span className="text-[10.5px] text-[#667781] dark:text-[#99BEB7]">
+                                {m.createdAt
+                                  ? new Date(m.createdAt).toLocaleTimeString('fr-FR', {
+                                      hour: '2-digit',
+                                      minute: '2-digit'
+                                    })
+                                  : ''}
+                              </span>
+                              {!isInbound && <CheckCheck size={14} className="text-[#53BDEB]" />}
+                            </div>
+                          </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  })
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* WhatsApp Web Composer Bar */}
+              <form
+                onSubmit={handleSendReply}
+                className={`px-4 py-2.5 flex items-center gap-2.5 shrink-0 ${
+                  isDark ? 'bg-[#202C33]' : 'bg-[#F0F2F5]'
+                }`}
+              >
+                <input
+                  type="text"
+                  value={replyText}
+                  onChange={e => setReplyText(e.target.value)}
+                  disabled={isSendingReply}
+                  placeholder="Écrire un message..."
+                  className={`flex-1 px-4 py-2.5 rounded-full text-[13.5px] outline-none transition-all ${
+                    isDark
+                      ? 'bg-[#2A3942] text-[#E9EDEF] placeholder-[#8696A0]'
+                      : 'bg-white text-[#111B21] placeholder-[#667781] shadow-[0_1px_1px_rgba(11,20,26,0.06)]'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={isSendingReply || !replyText.trim()}
+                  title="Envoyer"
+                  className="w-10 h-10 rounded-full bg-[#00A884] hover:bg-[#008F6F] disabled:opacity-40 text-white flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-xs"
+                >
+                  {isSendingReply ? <RefreshCw size={17} className="animate-spin" /> : <Send size={17} />}
+                </button>
+              </form>
+            </>
+          ) : (
+            /* Calm WhatsApp Web Welcome Canvas */
+            <div
+              className="flex-1 flex flex-col items-center justify-center p-8 text-center"
+              style={{
+                backgroundColor: isDark ? '#222E35' : '#F0F2F5'
+              }}
+            >
+              <div className="w-20 h-20 rounded-full bg-[#00A884]/12 text-[#00A884] flex items-center justify-center mb-5">
+                <MessageSquare size={38} />
+              </div>
+              <h3 className={`text-xl font-light tracking-tight ${isDark ? 'text-[#E9EDEF]' : 'text-[#41525D]'}`}>
+                SMART-HOSTO WhatsApp
+              </h3>
+              <p className="text-[13px] text-[#667781] dark:text-[#8696A0] max-w-md mt-2 leading-relaxed">
+                Sélectionnez une discussion à gauche pour suivre les échanges avec vos patients et votre équipe en temps réel.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('change-module', { detail: { module: Role.RECEPTION, tab: 'rdv' } }));
+                  setTimeout(() => window.dispatchEvent(new CustomEvent('open-reception-rdv')), 80);
+                }}
+                className="mt-6 px-4 py-2 rounded-full bg-white dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366] text-xs font-medium shadow-xs hover:shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Calendar size={14} />
+                <span>Valider les demandes de RDV à l'Accueil</span>
+                <ArrowUpRight size={13} />
+              </button>
             </div>
           )}
-        </div>
-      )}
+        </section>
+      </div>
 
       {/* =========================================================
-          MODAL: INVITE PATIENT FOR WHATSAPP APPOINTMENT
+          DISCREET SETTINGS MODAL (NO TECHNICAL CLUTTER ON MAIN UI)
       ========================================================= */}
-      {showInviteModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className={`rounded-3xl border shadow-2xl w-full max-w-md p-6 space-y-5 ${isDark ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
-            <div className="flex items-center justify-between">
+      {showSettingsModal && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div
+            className={`rounded-3xl border shadow-2xl w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden ${
+              isDark ? 'bg-[#111B21] border-[#222E35] text-[#E9EDEF]' : 'bg-white border-slate-200 text-[#111B21]'
+            }`}
+          >
+            <div className={`px-6 py-4 flex items-center justify-between border-b ${isDark ? 'border-[#222E35] bg-[#202C33]' : 'border-slate-100 bg-[#F0F2F5]'}`}>
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center">
-                  <Calendar size={18} />
-                </div>
-                <div>
-                  <h3 className="text-base font-black">Inviter à prendre RDV</h3>
-                  <p className="text-[11px] text-slate-500">Envoi direct sur le WhatsApp du patient</p>
-                </div>
+                <Settings size={17} className="text-[#00A884]" />
+                <h3 className="text-sm font-semibold">Préférences WhatsApp</h3>
               </div>
               <button
                 type="button"
-                onClick={() => setShowInviteModal(false)}
-                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                onClick={() => setShowSettingsModal(false)}
+                className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleSendBookingInvite} className="space-y-4">
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  Nom du Patient (Optionnel)
-                </label>
-                <input
-                  type="text"
-                  value={invitePatientName}
-                  onChange={e => setInvitePatientName(e.target.value)}
-                  placeholder="Nom et prénom du patient"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold"
-                />
+            <form onSubmit={handleSaveConfig} className="p-6 space-y-4 overflow-y-auto custom-scrollbar">
+              {/* Simple Everyday Toggles */}
+              <div className="space-y-3">
+                {[
+                  {
+                    label: 'Service WhatsApp actif',
+                    desc: 'Recevoir et répondre aux messages patients et personnel',
+                    checked: config.enabled,
+                    onChange: (v: boolean) => setConfig({ ...config, enabled: v })
+                  },
+                  {
+                    label: 'Demandes de RDV patients (avec validation Accueil)',
+                    desc: "Permettre aux patients de demander un RDV sur WhatsApp avant validation par l'Accueil",
+                    checked: config.patientBookingEnabled,
+                    onChange: (v: boolean) => setConfig({ ...config, patientBookingEnabled: v })
+                  },
+                  {
+                    label: 'Notes vocales IA (Personnel)',
+                    desc: 'Compréhension et réponse vocale sur WhatsApp',
+                    checked: config.voiceEnabled,
+                    onChange: (v: boolean) => setConfig({ ...config, voiceEnabled: v })
+                  }
+                ].map((opt, idx) => (
+                  <label
+                    key={idx}
+                    className={`flex items-center justify-between gap-3 p-3.5 rounded-2xl border cursor-pointer ${
+                      isDark ? 'bg-[#202C33]/60 border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200/70'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold">{opt.label}</div>
+                      <div className="text-[11px] text-[#667781] dark:text-[#8696A0]">{opt.desc}</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={opt.checked}
+                      onChange={e => opt.onChange(e.target.checked)}
+                      className="rounded text-[#00A884] focus:ring-[#00A884] w-4 h-4 shrink-0"
+                    />
+                  </label>
+                ))}
               </div>
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                  Numéro WhatsApp *
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={invitePhone}
-                  onChange={e => setInvitePhone(e.target.value)}
-                  placeholder="Indicatif pays + numéro"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-mono font-bold"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Si le patient est hors fenêtre 24h, le modèle Meta approuvé est utilisé automatiquement.
-                </p>
+
+              {/* Essential Hospital Identity */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-[11px] font-medium text-[#667781] block mb-1">Nom affiché aux patients</label>
+                  <input
+                    type="text"
+                    value={config.hospitalName}
+                    onChange={e => setConfig({ ...config, hospitalName: e.target.value })}
+                    className={`w-full px-3.5 py-2 rounded-xl text-xs border outline-none ${
+                      isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200 focus:border-[#00A884]'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#667781] block mb-1">Téléphone Urgences / Accueil</label>
+                  <input
+                    type="tel"
+                    value={config.emergencyPhone}
+                    onChange={e => setConfig({ ...config, emergencyPhone: e.target.value })}
+                    className={`w-full px-3.5 py-2 rounded-xl text-xs border outline-none ${
+                      isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200 focus:border-[#00A884]'
+                    }`}
+                  />
+                </div>
               </div>
-              <div className="flex justify-end gap-2 pt-2">
+
+              {/* Collapsed Technical Section (Hidden by Default) */}
+              <div className={`pt-2 border-t ${isDark ? 'border-[#222E35]' : 'border-slate-100'}`}>
                 <button
                   type="button"
-                  onClick={() => setShowInviteModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-bold cursor-pointer"
+                  onClick={() => setShowAdvancedTech(v => !v)}
+                  className="text-xs font-medium text-[#667781] hover:text-[#111B21] dark:hover:text-white flex items-center gap-1.5 cursor-pointer"
                 >
-                  Annuler
+                  {showAdvancedTech ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>Paramètres techniques (API Meta & Modèles)</span>
+                </button>
+
+                {showAdvancedTech && (
+                  <div className="mt-3 space-y-3">
+                    {hospitalTenants.length > 0 && (
+                      <div>
+                        <label className="text-[11px] text-[#667781] block mb-1">Établissement rattaché</label>
+                        <select
+                          value={config.tenantId}
+                          onChange={e => setConfig({ ...config, tenantId: e.target.value })}
+                          className={`w-full px-3 py-2 rounded-xl text-xs border ${
+                            isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                          }`}
+                        >
+                          {hospitalTenants.map(h => (
+                            <option key={h.tenantId} value={h.tenantId}>
+                              {h.name} ({h.tenantId})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] text-[#667781] block mb-1">Phone Number ID</label>
+                        <input
+                          type="text"
+                          value={config.phoneNumberId}
+                          onChange={e => setConfig({ ...config, phoneNumberId: e.target.value })}
+                          className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
+                            isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-[#667781] block mb-1">WABA ID</label>
+                        <input
+                          type="text"
+                          value={config.businessAccountId}
+                          onChange={e => setConfig({ ...config, businessAccountId: e.target.value })}
+                          className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
+                            isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] text-[#667781] block mb-1">Jeton d'accès Meta (System User Token)</label>
+                      <input
+                        type="password"
+                        value={config.accessToken}
+                        onChange={e => setConfig({ ...config, accessToken: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
+                          isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                        }`}
+                      />
+                    </div>
+
+                    {approvedTemplates.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[11px] text-[#667781] block mb-1">Modèle PDF</label>
+                          <select
+                            value={config.documentTemplateName}
+                            onChange={e => setConfig({ ...config, documentTemplateName: e.target.value })}
+                            className={`w-full px-3 py-2 rounded-xl text-xs border ${
+                              isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                            }`}
+                          >
+                            {approvedTemplates.map(t => (
+                              <option key={t.id} value={t.name}>{t.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-[#667781] block mb-1">Modèle Notifications</label>
+                          <select
+                            value={config.notificationTemplateName}
+                            onChange={e => setConfig({ ...config, notificationTemplateName: e.target.value })}
+                            className={`w-full px-3 py-2 rounded-xl text-xs border ${
+                              isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
+                            }`}
+                          >
+                            {approvedTemplates.map(t => (
+                              <option key={t.id} value={t.name}>{t.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className={`p-3 rounded-xl border text-[11px] ${isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-slate-50 border-slate-200'}`}>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[#667781]">Webhook URL</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(webhookUrl, 'url')}
+                          className="text-[#008069] font-medium flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy size={11} />
+                          <span>{copiedField === 'url' ? 'Copié' : 'Copier'}</span>
+                        </button>
+                      </div>
+                      <code className="font-mono break-all text-[10.5px]">{webhookUrl}</code>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  className="px-4 py-2 rounded-full text-xs font-medium text-[#667781] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Fermer
                 </button>
                 <button
                   type="submit"
-                  disabled={isSendingInvite}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  disabled={isSavingConfig}
+                  className="px-5 py-2 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {isSendingInvite ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-                  <span>{isSendingInvite ? 'Envoi...' : 'Envoyer'}</span>
+                  <Save size={14} />
+                  <span>{isSavingConfig ? 'Enregistrement...' : 'Enregistrer'}</span>
                 </button>
               </div>
             </form>
@@ -2493,50 +1538,69 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
       )}
 
       {/* =========================================================
-          MODAL: SEND DIRECT MESSAGE TO STAFF MEMBER
+          SOFT INVITE PATIENT MODAL
       ========================================================= */}
-      {messageStaffTarget && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className={`rounded-3xl border shadow-2xl w-full max-w-md p-6 space-y-5 ${isDark ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">Message WhatsApp Collaborateur</h3>
-                <p className="text-xs text-slate-500">
-                  Destinataire : <strong>{messageStaffTarget.name}</strong> ({messageStaffTarget.phone})
-                </p>
+      {showInviteModal && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div
+            className={`rounded-3xl border shadow-2xl w-full max-w-md overflow-hidden ${
+              isDark ? 'bg-[#111B21] border-[#222E35] text-[#E9EDEF]' : 'bg-white border-slate-200 text-[#111B21]'
+            }`}
+          >
+            <div className={`px-6 py-4 flex items-center justify-between border-b ${isDark ? 'border-[#222E35] bg-[#202C33]' : 'border-slate-100 bg-[#F0F2F5]'}`}>
+              <div className="flex items-center gap-2.5">
+                <Calendar size={17} className="text-[#00A884]" />
+                <h3 className="text-sm font-semibold">Inviter un patient (RDV WhatsApp)</h3>
               </div>
               <button
                 type="button"
-                onClick={() => setMessageStaffTarget(null)}
-                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                onClick={() => setShowInviteModal(false)}
+                className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
-            <form onSubmit={handleSendStaffDirectMessage} className="space-y-4">
-              <textarea
-                rows={4}
-                required
-                value={staffDirectMessage}
-                onChange={e => setStaffDirectMessage(e.target.value)}
-                placeholder="Saisissez votre message professionnel à envoyer via Meta Cloud API..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs"
-              />
-              <div className="flex justify-end gap-2">
+            <form onSubmit={handleSendInvite} className="p-6 space-y-4">
+              <div>
+                <label className="text-[11px] font-medium text-[#667781] block mb-1">Nom du patient (optionnel)</label>
+                <input
+                  type="text"
+                  value={invitePatientName}
+                  onChange={e => setInvitePatientName(e.target.value)}
+                  placeholder="Nom et prénom"
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs border outline-none ${
+                    isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200 focus:border-[#00A884]'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-[#667781] block mb-1">Numéro WhatsApp *</label>
+                <input
+                  type="tel"
+                  required
+                  value={invitePhone}
+                  onChange={e => setInvitePhone(e.target.value)}
+                  placeholder="Indicatif pays + numéro"
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border outline-none ${
+                    isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200 focus:border-[#00A884]'
+                  }`}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setMessageStaffTarget(null)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-bold cursor-pointer"
+                  onClick={() => setShowInviteModal(false)}
+                  className="px-4 py-2 rounded-full text-xs font-medium text-[#667781] hover:bg-black/5 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  disabled={isSendingStaffMessage || !staffDirectMessage.trim()}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  disabled={isSendingInvite}
+                  className="px-5 py-2 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {isSendingStaffMessage ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-                  <span>{isSendingStaffMessage ? 'Envoi...' : 'Envoyer'}</span>
+                  {isSendingInvite ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                  <span>{isSendingInvite ? 'Envoi...' : 'Envoyer'}</span>
                 </button>
               </div>
             </form>

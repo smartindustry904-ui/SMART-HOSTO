@@ -1010,13 +1010,20 @@ const Reception: React.FC<ReceptionProps> = ({
   const [soinsSearchQuery, setSoinsSearchQuery] = useState('');
   const [showRdvQueue, setShowRdvQueue] = useState(false);
   const [rdvSearchQuery, setRdvSearchQuery] = useState('');
-  const [rdvViewFilter, setRdvViewFilter] = useState<'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL'>('UPCOMING');
+  const [rdvViewFilter, setRdvViewFilter] = useState<'TO_VALIDATE' | 'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL'>('UPCOMING');
   const [checkingInRdvId, setCheckingInRdvId] = useState<string | null>(null);
   const [notifyingRdvId, setNotifyingRdvId] = useState<string | null>(null);
   const [cancelRdvModalTarget, setCancelRdvModalTarget] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [validateRdvModalTarget, setValidateRdvModalTarget] = useState<any | null>(null);
+  const [validateForm, setValidateForm] = useState({ date: '', time: '', doctor: '', note: '' });
+  const [isValidatingRdv, setIsValidatingRdv] = useState(false);
 
   useEffect(() => {
-    const handleOpenRdv = () => {
+    const handleOpenRdv = (e: any) => {
+      if (e?.detail?.filter) {
+        setRdvViewFilter(e.detail.filter);
+      }
       setShowRdvQueue(true);
     };
     window.addEventListener('open-reception-rdv', handleOpenRdv);
@@ -1706,9 +1713,16 @@ const Reception: React.FC<ReceptionProps> = ({
     return checkConsultationValidity(currentPatient, selectedMotif);
   }, [currentPatient, selectedMotif, paymentRequests]);
 
+  const isRdvAwaitingValidation = (a: any) => a?.status === 'AWAITING_VALIDATION';
   const isRdvPending = (a: any) => a?.status === 'PENDING' || a?.status === 'SCHEDULED';
   const isWhatsAppRdv = (a: any) =>
     a?.source === 'WHATSAPP_INTERACTIVE' || a?.source === 'WHATSAPP' || a?.channel === 'WHATSAPP';
+
+  const awaitingValidationAppointments = useMemo(() => {
+    return (appointments || [])
+      .filter(a => isRdvAwaitingValidation(a))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }, [appointments]);
 
   const todaysAppointments = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1720,8 +1734,10 @@ const Reception: React.FC<ReceptionProps> = ({
   const upcomingAppointments = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
     return (appointments || [])
-      .filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= todayStr || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS'))
+      .filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= todayStr || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || a.status === 'AWAITING_VALIDATION'))
       .sort((a, b) => {
+        if (isRdvAwaitingValidation(a) && !isRdvAwaitingValidation(b)) return -1;
+        if (!isRdvAwaitingValidation(a) && isRdvAwaitingValidation(b)) return 1;
         const dc = String(a.date || '').localeCompare(String(b.date || ''));
         if (dc !== 0) return dc;
         return String(a.time || '').localeCompare(String(b.time || ''));
@@ -1732,6 +1748,8 @@ const Reception: React.FC<ReceptionProps> = ({
     return (appointments || [])
       .filter(a => isWhatsAppRdv(a) && a.status !== 'CANCELLED')
       .sort((a, b) => {
+        if (isRdvAwaitingValidation(a) && !isRdvAwaitingValidation(b)) return -1;
+        if (!isRdvAwaitingValidation(a) && isRdvAwaitingValidation(b)) return 1;
         const dc = String(b.date || '').localeCompare(String(a.date || ''));
         if (dc !== 0) return dc;
         return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
@@ -1739,13 +1757,139 @@ const Reception: React.FC<ReceptionProps> = ({
   }, [appointments]);
 
   const displayedRdvList = useMemo(() => {
+    if (rdvViewFilter === 'TO_VALIDATE') return awaitingValidationAppointments;
     if (rdvViewFilter === 'TODAY') return todaysAppointments;
     if (rdvViewFilter === 'UPCOMING') return upcomingAppointments;
     if (rdvViewFilter === 'WHATSAPP') return whatsappAppointments;
     return (appointments || [])
       .filter(a => a.status !== 'CANCELLED')
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  }, [rdvViewFilter, todaysAppointments, upcomingAppointments, whatsappAppointments, appointments]);
+  }, [rdvViewFilter, awaitingValidationAppointments, todaysAppointments, upcomingAppointments, whatsappAppointments, appointments]);
+
+  const openValidateRdvModal = (rdv: any) => {
+    setValidateRdvModalTarget(rdv);
+    setValidateForm({
+      date: rdv.date || new Date().toISOString().split('T')[0],
+      time: rdv.time || '09:00',
+      doctor: rdv.doctor || rdv.doctorName || 'Médecin de garde',
+      note: ''
+    });
+  };
+
+  const handleConfirmValidateWhatsAppRdv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateRdvModalTarget || !permissions.canWrite) return;
+    const rdv = validateRdvModalTarget;
+    setIsValidatingRdv(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const updatedDate = validateForm.date || rdv.date;
+      const updatedTime = validateForm.time || rdv.time;
+      const updatedDoctor = validateForm.doctor.trim() || rdv.doctor || 'Médecin de garde';
+
+      // 1. Validate appointment in Firestore (transitions AWAITING_VALIDATION -> PENDING so it enters the hospital/doctor schedule)
+      await setDoc(
+        doc(db, 'appointments', rdv.id),
+        sanitizeData(
+          stampTenantData(
+            {
+              status: 'PENDING',
+              date: updatedDate,
+              time: updatedTime,
+              doctor: updatedDoctor,
+              doctorName: updatedDoctor,
+              practitionerName: updatedDoctor,
+              validatedByAccueil: true,
+              validatedAt: nowIso,
+              validatedBy: user?.name || user?.username || 'Agent Accueil',
+              accueilNote: validateForm.note.trim() || ''
+            },
+            user,
+            establishment
+          )
+        ),
+        { merge: true }
+      );
+
+      // 2. Notify Doctors & Dashboard that this WhatsApp appointment is now validated in the system
+      await setDoc(
+        doc(collection(db, 'notifications')),
+        sanitizeData(
+          stampTenantData(
+            {
+              type: 'RDV_VALIDATED',
+              category: 'APPOINTMENT',
+              title: 'RDV WhatsApp validé par l’Accueil',
+              message: `✅ RDV WhatsApp validé par l'Accueil : ${rdv.patient} — ${rdv.department || rdv.speciality || 'Consultation'} le ${updatedDate} à ${updatedTime} (${updatedDoctor}) • Réf: ${rdv.id}`,
+              module: 'Reception',
+              targetModules: ['Consultation', 'Doctor', 'Dashboard'],
+              rdvId: rdv.id,
+              patientId: rdv.patientId || '',
+              patientName: rdv.patient || 'Patient',
+              phone: rdv.phone || rdv.contact || '',
+              department: rdv.department || rdv.speciality || 'Consultation',
+              date: updatedDate,
+              time: updatedTime,
+              read: false,
+              createdAt: nowIso
+            },
+            user,
+            establishment
+          )
+        )
+      ).catch(() => {});
+
+      await logAudit('Validation RDV WhatsApp (Accueil)', {
+        rdvId: rdv.id,
+        patient: rdv.patient,
+        date: updatedDate,
+        time: updatedTime,
+        doctor: updatedDoctor
+      });
+
+      // 3. Automatically confirm back to the patient on WhatsApp
+      const targetPhone =
+        rdv.phone || rdv.contact || patients.find(p => p.id === rdv.patientId || p.patientId === rdv.patientId)?.phone;
+      let waSent = false;
+      if (targetPhone) {
+        const res = await fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: targetPhone,
+            patientName: rdv.patient || 'Patient',
+            rdvId: rdv.id,
+            eventType: 'CONFIRMED',
+            date: updatedDate,
+            time: updatedTime,
+            department: rdv.department || rdv.speciality || 'Consultation',
+            doctor: updatedDoctor,
+            note: validateForm.note.trim() || undefined
+          })
+        }).catch(() => null);
+        const resData = res ? await res.json().catch(() => ({})) : {};
+        waSent = Boolean(res?.ok && resData?.success);
+      }
+
+      setValidateRdvModalTarget(null);
+      window.dispatchEvent(
+        new CustomEvent('app-notification', {
+          detail: waSent
+            ? `✓ RDV ${rdv.id} validé dans le système et confirmé au patient sur WhatsApp !`
+            : `✓ RDV ${rdv.id} validé dans le système (visible par le médecin).`
+        })
+      );
+    } catch (err) {
+      console.error('Erreur validation RDV WhatsApp:', err);
+      window.dispatchEvent(
+        new CustomEvent('app-notification', {
+          detail: { message: 'Erreur lors de la validation du rendez-vous.', type: 'error' }
+        })
+      );
+    } finally {
+      setIsValidatingRdv(false);
+    }
+  };
 
   const handleSendRdvWhatsAppReminder = async (rdv: any) => {
     const targetPhone = rdv.phone || rdv.contact || patients.find(p => p.id === rdv.patientId || p.patientId === rdv.patientId)?.phone;
@@ -1794,18 +1938,21 @@ const Reception: React.FC<ReceptionProps> = ({
     setCheckingInRdvId(rdv.id);
     try {
       const nowIso = new Date().toISOString();
+      const wasUnvalidated = isRdvAwaitingValidation(rdv);
       await Promise.all([
         setDoc(doc(db, 'appointments', rdv.id), sanitizeData({
           status: 'CANCELLED',
+          rejectedByAccueil: wasUnvalidated,
+          rejectionReason: cancelReason.trim() || '',
           cancelledBy: user?.name || user?.username || 'Agent Accueil',
           cancelledAt: nowIso
         }), { merge: true }),
         setDoc(doc(collection(db, 'notifications')), sanitizeData(stampTenantData({
           type: 'RDV_CANCELLED',
           category: 'APPOINTMENT',
-          message: `❌ Rendez-vous annulé par l'Accueil : ${rdv.patient || 'Patient'} (${rdv.date} ${rdv.time || ''}) [${rdv.id}]`,
+          message: `❌ ${wasUnvalidated ? 'Demande RDV WhatsApp refusée' : 'Rendez-vous annulé'} par l'Accueil : ${rdv.patient || 'Patient'} (${rdv.date} ${rdv.time || ''}) [${rdv.id}]`,
           module: 'Reception',
-          targetModules: ['Consultation', 'Doctor', 'Dashboard'],
+          targetModules: wasUnvalidated ? ['Reception'] : ['Consultation', 'Doctor', 'Dashboard'],
           rdvId: rdv.id,
           patientId: rdv.patientId || '',
           read: false,
@@ -1825,12 +1972,14 @@ const Reception: React.FC<ReceptionProps> = ({
             eventType: 'CANCELLED',
             date: rdv.date,
             time: rdv.time,
-            department: rdv.department || rdv.speciality || 'Consultation'
+            department: rdv.department || rdv.speciality || 'Consultation',
+            note: cancelReason.trim() || undefined
           })
         }).catch(() => {});
       }
 
       setCancelRdvModalTarget(null);
+      setCancelReason('');
       window.dispatchEvent(new CustomEvent('app-notification', {
         detail: `Rendez-vous ${rdv.id} annulé${targetPhone ? ' et patient notifié sur WhatsApp' : ''}.`
       }));
@@ -3233,7 +3382,7 @@ const Reception: React.FC<ReceptionProps> = ({
             {[
               { id: 'dashboard', label: 'Dashboard' },
               { id: 'triage', label: `Admissions (${globalWaitingQueue.filter(q => q.status === 'waiting' || q.status === 'waiting_triage').length})` },
-              { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a)).length})` },
+              { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a) || isRdvAwaitingValidation(a)).length})` },
               { id: 'sorties', label: `Sorties (${patientsToDischarge.length})` },
               { id: 'historique', label: 'Archives & Historique' }
             ].map(tab => {
@@ -3289,15 +3438,15 @@ const Reception: React.FC<ReceptionProps> = ({
                 </div>
                 <div>
                   <h2 className="text-lg font-black tracking-tight flex items-center gap-2 flex-wrap">
-                    <span>Rendez-vous & Réservations WhatsApp — Check-in Accueil</span>
-                    {whatsappAppointments.filter(a => isRdvPending(a)).length > 0 && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
-                        <MessageSquare size={11} /> {whatsappAppointments.filter(a => isRdvPending(a)).length} WhatsApp en attente
+                    <span>Rendez-vous & Demandes WhatsApp — Validation & Check-in Accueil</span>
+                    {awaitingValidationAppointments.length > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1 animate-pulse">
+                        <MessageSquare size={11} /> {awaitingValidationAppointments.length} à valider & confirmer
                       </span>
                     )}
                   </h2>
                   <p className="text-xs text-slate-500 font-medium">
-                    Enregistrez l'arrivée des patients (RDV internes ou pris sur WhatsApp). Le patient et le médecin sont notifiés en temps réel.
+                    Validez et confirmez sur WhatsApp les demandes patients avant leur entrée dans l'agenda médical, puis enregistrez leur arrivée le jour J.
                   </p>
                 </div>
               </div>
@@ -3316,9 +3465,10 @@ const Reception: React.FC<ReceptionProps> = ({
             {/* Filter Pills */}
             <div className="flex flex-wrap items-center gap-2 pt-3 pb-1">
               {[
+                { id: 'TO_VALIDATE', label: `À valider WhatsApp (${awaitingValidationAppointments.length})` },
                 { id: 'UPCOMING', label: `À venir (${upcomingAppointments.length})` },
                 { id: 'TODAY', label: `Aujourd'hui (${todaysAppointments.length})` },
-                { id: 'WHATSAPP', label: `WhatsApp (${whatsappAppointments.length})` },
+                { id: 'WHATSAPP', label: `Tous WhatsApp (${whatsappAppointments.length})` },
                 { id: 'ALL', label: `Tous (${appointments.filter(a => a.status !== 'CANCELLED').length})` }
               ].map(tab => (
                 <button
@@ -3327,9 +3477,13 @@ const Reception: React.FC<ReceptionProps> = ({
                   onClick={() => setRdvViewFilter(tab.id as any)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                     rdvViewFilter === tab.id
-                      ? tab.id === 'WHATSAPP'
+                      ? tab.id === 'TO_VALIDATE'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : tab.id === 'WHATSAPP'
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : 'bg-blue-600 text-white shadow-xs'
+                      : tab.id === 'TO_VALIDATE' && awaitingValidationAppointments.length > 0
+                      ? 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
                       : theme === 'dark'
                       ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -3369,15 +3523,27 @@ const Reception: React.FC<ReceptionProps> = ({
                   ) || activeMotifs.find(m => m.category === 'CONSULTATIONS') || null;
                   const validity = checkConsultationValidity(matchedPatient, matchedMotif);
                   const isCheckedIn = rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS' || rdv.status === 'COMPLETED';
+                  const needsValidation = isRdvAwaitingValidation(rdv);
                   const isProcessingRdv = checkingInRdvId === rdv.id;
                   const fromWhatsApp = isWhatsAppRdv(rdv);
                   const rdvPhone = rdv.phone || rdv.contact || (matchedPatient as any)?.phone || '';
 
                   return (
-                    <div key={rdv.id || idx} className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div
+                      key={rdv.id || idx}
+                      className={`py-3.5 px-2 -mx-2 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                        needsValidation
+                          ? theme === 'dark'
+                            ? 'bg-amber-950/20 border border-amber-500/30 my-1.5 px-3'
+                            : 'bg-amber-50/70 border border-amber-200/80 my-1.5 px-3'
+                          : ''
+                      }`}
+                    >
                       <div className="flex items-start gap-3 min-w-0">
                         <div className={`px-2.5 py-1.5 rounded-xl text-center shrink-0 border ${
-                          fromWhatsApp
+                          needsValidation
+                            ? 'bg-amber-100 border-amber-300 text-amber-900 dark:bg-amber-900/50 dark:border-amber-700 dark:text-amber-200'
+                            : fromWhatsApp
                             ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
                             : 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200'
                         }`}>
@@ -3394,10 +3560,15 @@ const Reception: React.FC<ReceptionProps> = ({
                                 <MessageSquare size={10} /> WhatsApp
                               </span>
                             )}
+                            {needsValidation && (
+                              <span className="text-[10px] font-black uppercase bg-amber-500 text-white px-2 py-0.5 rounded-full">
+                                À valider avant système
+                              </span>
+                            )}
                             <span className="text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
                               {rdv.id}
                             </span>
-                            {validity.isFreeFollowUp ? (
+                            {!needsValidation && (validity.isFreeFollowUp ? (
                               <span className="text-[10px] font-black uppercase bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
                                 ✓ Suivi Gratuit ({validity.validiteJours}j)
                               </span>
@@ -3405,7 +3576,7 @@ const Reception: React.FC<ReceptionProps> = ({
                               <span className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
                                 Facturation : {(matchedMotif?.fee || 0).toLocaleString()} FCFA
                               </span>
-                            )}
+                            ))}
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
                             <span>
@@ -3419,44 +3590,77 @@ const Reception: React.FC<ReceptionProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {rdvPhone && !isCheckedIn && (
-                          <button
-                            type="button"
-                            disabled={notifyingRdvId === rdv.id}
-                            onClick={() => handleSendRdvWhatsAppReminder(rdv)}
-                            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                            title="Envoyer un rappel WhatsApp au patient"
-                          >
-                            {notifyingRdvId === rdv.id ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />}
-                            <span>Rappel WA</span>
-                          </button>
-                        )}
-                        {isCheckedIn ? (
-                          <span className="px-3.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5">
-                            <CheckCircle2 size={14} />
-                            {rdv.status === 'IN_PROGRESS' ? 'En consultation' : rdv.status === 'COMPLETED' ? 'Terminé' : 'Arrivée Enregistrée'}
-                          </span>
-                        ) : (
+                        {needsValidation ? (
                           <>
                             <button
                               type="button"
                               disabled={!permissions.canWrite || isProcessingRdv}
-                              onClick={() => handleCheckInAppointment(rdv)}
-                              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                              onClick={() => openValidateRdvModal(rdv)}
+                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
                             >
-                              {isProcessingRdv ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
-                              <span>Enregistrer l'arrivée</span>
+                              <CheckCircle2 size={14} />
+                              <span>Valider & Confirmer WhatsApp</span>
                             </button>
                             {permissions.canWrite && (
                               <button
                                 type="button"
                                 disabled={isProcessingRdv}
-                                onClick={() => setCancelRdvModalTarget(rdv)}
-                                className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl transition-all cursor-pointer"
-                                title="Annuler ce rendez-vous"
+                                onClick={() => {
+                                  setCancelReason('');
+                                  setCancelRdvModalTarget(rdv);
+                                }}
+                                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
                               >
-                                <XCircle size={15} />
+                                <XCircle size={14} />
+                                <span>Refuser</span>
                               </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {rdvPhone && !isCheckedIn && (
+                              <button
+                                type="button"
+                                disabled={notifyingRdvId === rdv.id}
+                                onClick={() => handleSendRdvWhatsAppReminder(rdv)}
+                                className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                title="Envoyer un rappel WhatsApp au patient"
+                              >
+                                {notifyingRdvId === rdv.id ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />}
+                                <span>Rappel WA</span>
+                              </button>
+                            )}
+                            {isCheckedIn ? (
+                              <span className="px-3.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5">
+                                <CheckCircle2 size={14} />
+                                {rdv.status === 'IN_PROGRESS' ? 'En consultation' : rdv.status === 'COMPLETED' ? 'Terminé' : 'Arrivée Enregistrée'}
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={!permissions.canWrite || isProcessingRdv}
+                                  onClick={() => handleCheckInAppointment(rdv)}
+                                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                                >
+                                  {isProcessingRdv ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
+                                  <span>Enregistrer l'arrivée</span>
+                                </button>
+                                {permissions.canWrite && (
+                                  <button
+                                    type="button"
+                                    disabled={isProcessingRdv}
+                                    onClick={() => {
+                                      setCancelReason('');
+                                      setCancelRdvModalTarget(rdv);
+                                    }}
+                                    className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl transition-all cursor-pointer"
+                                    title="Annuler ce rendez-vous"
+                                  >
+                                    <XCircle size={15} />
+                                  </button>
+                                )}
+                              </>
                             )}
                           </>
                         )}
@@ -3474,7 +3678,99 @@ const Reception: React.FC<ReceptionProps> = ({
         </div>
       )}
 
-      {/* Custom Confirmation Modal: Cancel Appointment from Reception */}
+      {/* Soft Validation Modal: Accueil validates WhatsApp RDV & confirms to patient */}
+      {validateRdvModalTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className={`rounded-3xl border shadow-2xl w-full max-w-md overflow-hidden ${theme === 'dark' ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+            <div className={`px-6 py-4 border-b flex items-center justify-between ${theme === 'dark' ? 'border-slate-800 bg-emerald-950/30' : 'border-emerald-100 bg-emerald-50/70'}`}>
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center">
+                  <CheckCircle2 size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black">Valider & Confirmer sur WhatsApp</h3>
+                  <p className="text-[11px] text-slate-500">
+                    {validateRdvModalTarget.patient} • {validateRdvModalTarget.department || validateRdvModalTarget.speciality}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setValidateRdvModalTarget(null)}
+                className="p-1.5 rounded-full hover:bg-black/5 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmValidateWhatsAppRdv} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Date retenue</label>
+                  <input
+                    type="date"
+                    required
+                    value={validateForm.date}
+                    onChange={e => setValidateForm({ ...validateForm, date: e.target.value })}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${theme === 'dark' ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Heure retenue</label>
+                  <input
+                    type="time"
+                    required
+                    value={validateForm.time}
+                    onChange={e => setValidateForm({ ...validateForm, time: e.target.value })}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${theme === 'dark' ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Médecin / Service affecté</label>
+                <input
+                  type="text"
+                  value={validateForm.doctor}
+                  onChange={e => setValidateForm({ ...validateForm, doctor: e.target.value })}
+                  placeholder="Médecin de garde ou nom du praticien"
+                  className={`w-full px-3.5 py-2 rounded-xl border text-xs font-semibold ${theme === 'dark' ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Consigne au patient (optionnel)</label>
+                <textarea
+                  rows={2}
+                  value={validateForm.note}
+                  onChange={e => setValidateForm({ ...validateForm, note: e.target.value })}
+                  placeholder="Ex: Merci d'apporter votre carnet de santé / anciens examens..."
+                  className={`w-full px-3.5 py-2 rounded-xl border text-xs ${theme === 'dark' ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                En validant, le rendez-vous est enregistré dans l'agenda du médecin et le patient reçoit immédiatement sa confirmation officielle sur WhatsApp ({validateRdvModalTarget.phone || validateRdvModalTarget.contact || 'numéro enregistré'}).
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setValidateRdvModalTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isValidatingRdv}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isValidatingRdv ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                  <span>Confirmer & Envoyer WhatsApp</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Confirmation Modal: Cancel / Refuse Appointment from Reception */}
       {cancelRdvModalTarget && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className={`rounded-3xl border shadow-2xl w-full max-w-md p-6 space-y-4 ${theme === 'dark' ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
@@ -3483,15 +3779,26 @@ const Reception: React.FC<ReceptionProps> = ({
                 <XCircle size={20} />
               </div>
               <div>
-                <h3 className="text-base font-black">Annuler ce rendez-vous ?</h3>
+                <h3 className="text-base font-black">
+                  {isRdvAwaitingValidation(cancelRdvModalTarget) ? 'Refuser cette demande WhatsApp ?' : 'Annuler ce rendez-vous ?'}
+                </h3>
                 <p className="text-xs text-slate-500">
                   {cancelRdvModalTarget.patient} • {cancelRdvModalTarget.date} à {cancelRdvModalTarget.time} ({cancelRdvModalTarget.id})
                 </p>
               </div>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Le rendez-vous sera marqué comme annulé pour l'Accueil et le médecin. Si le patient dispose d'un numéro WhatsApp, il recevra automatiquement une notification d'annulation.
-            </p>
+            <div>
+              <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">
+                Motif transmis au patient sur WhatsApp (optionnel)
+              </label>
+              <textarea
+                rows={2}
+                value={cancelReason}
+                onChange={e => setCancelReason(e.target.value)}
+                placeholder="Ex: Créneau complet ce matin, merci de choisir un créneau l'après-midi..."
+                className={`w-full px-3.5 py-2 rounded-xl border text-xs ${theme === 'dark' ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -3506,7 +3813,7 @@ const Reception: React.FC<ReceptionProps> = ({
                 onClick={() => handleCancelAppointmentFromReception(cancelRdvModalTarget)}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
               >
-                Confirmer l'annulation
+                {isRdvAwaitingValidation(cancelRdvModalTarget) ? 'Refuser & Notifier WhatsApp' : "Confirmer l'annulation"}
               </button>
             </div>
           </div>

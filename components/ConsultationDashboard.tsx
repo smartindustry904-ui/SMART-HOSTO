@@ -52,7 +52,7 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
   const activeAppointments = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
     return (appointments || [])
-      .filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= today || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS'))
+      .filter(a => a.status !== 'CANCELLED' && a.status !== 'AWAITING_VALIDATION' && (!a.date || a.date >= today || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS'))
       .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || '')));
   }, [appointments]);
 

@@ -581,8 +581,9 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     }
   };
 
-  // Global Rendez-vous Visibility: fetch ALL scheduled appointments (validated & unvalidated)
+  // Global Rendez-vous Visibility: exclude unvalidated WhatsApp requests (must be confirmed by Accueil first)
   const validatedAppointments = appointments.filter(rdv => {
+    if (rdv.status === 'AWAITING_VALIDATION') return false;
     if (moduleFilter === 'MATERNITE') {
       const txt = `${rdv.reason || ''} ${rdv.motif || ''} ${rdv.service || ''}`.toLowerCase();
       return txt.includes('cpn') || txt.includes('prénatale') || txt.includes('maternit') || txt.includes('accouchement') || txt.includes('obstétri') || rdv.serviceId === 'SRV-MATERNITE';

@@ -3884,15 +3884,16 @@ export async function notifyPatientAppointmentUpdate(params: {
         `\nVeuillez vous présenter au box de consultation.`;
       break;
     case 'CONFIRMED':
-      headerText = '✅ RDV Confirmé';
-      templateLabel = `Rendez-vous confirmé le ${dateStr} à ${timeStr}`;
+      headerText = '✅ RDV Validé par l’Accueil';
+      templateLabel = `Rendez-vous validé le ${dateStr} à ${timeStr}`;
       bodyText =
         `Bonjour *${pName}*,\n\n` +
-        `Votre rendez-vous à *${hospCtx.hospitalName}* est confirmé par notre service d'Accueil :\n\n` +
+        `Bonne nouvelle ! Votre demande de rendez-vous à *${hospCtx.hospitalName}* a été *validée par notre service d'Accueil* :\n\n` +
         `🔖 *Réf :* ${rdvRef}\n` +
         `🏥 *Service :* ${dept}${doctorLine}\n` +
-        `📅 *Date :* ${dateStr} à *${timeStr}*\n\n` +
-        `Présentez-vous à l'Accueil 15 minutes avant l'heure prévue.`;
+        `📅 *Date :* ${dateStr} à *${timeStr}*\n` +
+        (params.note ? `📝 *Consigne :* ${params.note}\n` : '') +
+        `\nPrésentez-vous au guichet d'Accueil 15 minutes avant l'heure prévue muni(e) de cette référence.`;
       break;
     case 'POSTPONED':
     case 'UPDATED':
@@ -3917,12 +3918,13 @@ export async function notifyPatientAppointmentUpdate(params: {
         `Nous vous souhaitons un prompt rétablissement ! Vous pouvez planifier un prochain suivi à tout moment sur WhatsApp.`;
       break;
     case 'CANCELLED':
-      headerText = '❌ RDV Annulé';
+      headerText = '❌ RDV Annulé / Non retenu';
       templateLabel = `Rendez-vous ${rdvRef} annulé`;
       bodyText =
         `Bonjour *${pName}*,\n\n` +
-        `Nous vous informons que votre rendez-vous *${rdvRef}* (${dept}, prévu le ${dateStr} à ${timeStr}) a été annulé.\n\n` +
-        `Souhaitez-vous replanifier une nouvelle date ?`;
+        `Nous vous informons que votre rendez-vous *${rdvRef}* (${dept}, prévu le ${dateStr} à ${timeStr}) n'a pas pu être maintenu / a été annulé.\n` +
+        (params.note ? `📝 *Motif :* ${params.note}\n` : '') +
+        `\nSouhaitez-vous choisir un autre créneau ?`;
       break;
     case 'REMINDER':
     default:
@@ -4177,11 +4179,13 @@ export async function handlePatientInteractiveBookingStep(
 
     const statusLabel = (st: string) => {
       switch (st) {
+        case 'AWAITING_VALIDATION':
+          return "🕒 En attente de validation par l'Accueil";
         case 'PENDING':
         case 'SCHEDULED':
-          return "⏳ Confirmé — Attendu à l'Accueil";
+          return "✅ Validé par l'Accueil — Attendu le jour J";
         case 'CHECKED_IN':
-          return "✅ Enregistré à l'Accueil";
+          return "🏥 Arrivée enregistrée à l'Accueil";
         case 'IN_PROGRESS':
           return '🩺 Consultation en cours';
         case 'COMPLETED':
@@ -4200,7 +4204,9 @@ export async function handlePatientInteractiveBookingStep(
         `  📌 _${statusLabel(a.status)}_`
     );
 
-    const hasCancellable = activeApps.some(a => a.status === 'PENDING' || a.status === 'SCHEDULED');
+    const hasCancellable = activeApps.some(
+      a => a.status === 'AWAITING_VALIDATION' || a.status === 'PENDING' || a.status === 'SCHEDULED'
+    );
     const summary = `📋 *Vos Rendez-vous à ${hospCtx.hospitalName}*\n\n${lines.join('\n\n')}`;
     const buttons = hasCancellable
       ? [
@@ -4227,7 +4233,9 @@ export async function handlePatientInteractiveBookingStep(
   // 2b. Select an existing RDV to cancel
   if (interactiveId === 'btn_manage_cancel_rdv') {
     const myApps = await findPatientAppointmentsByPhone(cleanPhone, existingPatient?.id);
-    const cancellable = myApps.filter(a => a.status === 'PENDING' || a.status === 'SCHEDULED').slice(0, 8);
+    const cancellable = myApps
+      .filter(a => a.status === 'AWAITING_VALIDATION' || a.status === 'PENDING' || a.status === 'SCHEDULED')
+      .slice(0, 8);
     if (cancellable.length === 0) {
       const msgTxt = `Aucun rendez-vous annulable trouvé.`;
       const r = await sendMetaWhatsAppButtons(
@@ -4608,7 +4616,7 @@ export async function handlePatientInteractiveBookingStep(
     const apptTime = session.timeVal || '09:00';
     const apptSlot = session.timeSlot || '08h00 - 10h00';
 
-    // Save canonical appointment in Firestore 'appointments' with status 'PENDING' & hospital tenant stamp
+    // Save appointment request in Firestore with status 'AWAITING_VALIDATION' until Accueil confirms it
     const appointmentDoc = {
       id: rdvId,
       patientId: patId,
@@ -4624,31 +4632,32 @@ export async function handlePatientInteractiveBookingStep(
       service: departmentName,
       serviceId: session.serviceId || deptObj.serviceId,
       speciality: departmentName,
-      reason: `Consultation ${departmentName} (Réservation WhatsApp)`,
+      reason: `Consultation ${departmentName} (Demande WhatsApp)`,
       doctor: 'Médecin de garde',
       doctorName: 'Médecin de garde',
       practitionerName: 'Médecin de garde',
       date: apptDate,
       time: apptTime,
       timeSlot: apptSlot,
-      status: 'PENDING',
+      status: 'AWAITING_VALIDATION',
+      validatedByAccueil: false,
       source: 'WHATSAPP_INTERACTIVE',
       channel: 'WHATSAPP',
-      whatsappConfirmedAt: nowIso,
+      whatsappRequestedAt: nowIso,
       createdAt: nowIso,
       ...tenantFields
     };
 
     await setDoc(doc(db, 'appointments', rdvId), appointmentDoc);
 
-    // Real-time Hospital Notification (Accueil + Consultation/Médecins + Dashboard)
+    // Real-time Accueil Notification: Pending WhatsApp RDV awaiting Accueil confirmation before system validation
     await setDoc(doc(collection(db, 'notifications')), {
-      type: 'WHATSAPP_RDV',
+      type: 'WHATSAPP_RDV_REQUEST',
       category: 'APPOINTMENT',
-      title: 'Nouveau RDV WhatsApp',
-      message: `📱 Nouveau RDV WhatsApp : ${fullName} — ${departmentName} le ${session.appointmentDateFormatted || apptDate} (${apptSlot}) • Réf: ${rdvId}`,
+      title: 'Demande RDV WhatsApp à valider',
+      message: `📩 Demande RDV WhatsApp à valider (Accueil) : ${fullName} — ${departmentName} le ${session.appointmentDateFormatted || apptDate} (${apptSlot}) • Réf: ${rdvId}`,
       module: 'WhatsApp',
-      targetModules: ['Reception', 'Consultation', 'Doctor', 'Dashboard'],
+      targetModules: ['Reception', 'Dashboard'],
       rdvId,
       patientId: patId,
       patientName: fullName,
@@ -4658,6 +4667,7 @@ export async function handlePatientInteractiveBookingStep(
       time: apptTime,
       timeSlot: apptSlot,
       source: 'WHATSAPP_INTERACTIVE',
+      requiresAccueilValidation: true,
       read: false,
       createdAt: nowIso,
       ...tenantFields
@@ -4670,7 +4680,7 @@ export async function handlePatientInteractiveBookingStep(
       date: new Date().toLocaleDateString('fr-FR'),
       time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
       timestamp: nowIso,
-      action: `Nouveau Rendez-vous WhatsApp - ${fullName} (${departmentName})`,
+      action: `Demande Rendez-vous WhatsApp en attente de validation Accueil - ${fullName} (${departmentName})`,
       details: { rdvId, patientId: patId, date: apptDate, time: apptTime, timeSlot: apptSlot },
       module: 'Reception',
       ...tenantFields
@@ -4679,15 +4689,14 @@ export async function handlePatientInteractiveBookingStep(
     await clearBookingSession(cleanPhone);
 
     const successText =
-      `🎉 Félicitations *${fullName}* !\n\n` +
-      `Votre rendez-vous est enregistré dans le système de *${hospCtx.hospitalName}* et transmis à notre équipe d'Accueil et au service médical.\n\n` +
+      `📩 *Demande reçue, ${fullName} !*\n\n` +
+      `Votre demande de rendez-vous a bien été transmise à l'Accueil de *${hospCtx.hospitalName}*.\n\n` +
       `🔖 *N° Référence :* ${rdvId}\n` +
       `🏥 *Service :* ${departmentName}\n` +
-      `📅 *Date :* ${session.appointmentDateFormatted || apptDate}\n` +
+      `📅 *Date souhaitée :* ${session.appointmentDateFormatted || apptDate}\n` +
       `⏰ *Créneau :* ${apptSlot}\n` +
-      `📌 *Statut :* Confirmé (En attente d'arrivée à l'Accueil)\n\n` +
-      `📍 *Le jour J :*\n` +
-      `Présentez-vous à l'Accueil 15 minutes à l'avance muni(e) de votre référence *${rdvId}*. Vous recevrez ici une notification dès votre prise en charge !`;
+      `📌 *Statut :* 🕒 En attente de validation par l'Accueil\n\n` +
+      `Vous recevrez un message de confirmation ici sur WhatsApp dès que notre équipe d'Accueil aura validé votre rendez-vous.`;
 
     const r = await sendMetaWhatsAppButtons(
       cleanPhone,
@@ -4696,7 +4705,7 @@ export async function handlePatientInteractiveBookingStep(
         { id: 'btn_my_rdv', title: '📋 Mes RDV' },
         { id: 'btn_main_menu', title: '🏠 Menu Principal' }
       ],
-      { headerText: '✅ RDV Enregistré !', footerText: hospCtx.hospitalName.slice(0, 60) },
+      { headerText: '📩 Demande transmise', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
     await logOutboundPatientMsg(successText, r.metaMessageId);

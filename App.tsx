@@ -393,6 +393,7 @@ const App: React.FC = () => {
           if (nowMs - createdMs > 5 * 60 * 1000) return;
 
           const isWaRdv =
+            data.type === 'WHATSAPP_RDV_REQUEST' ||
             data.type === 'WHATSAPP_RDV' ||
             data.type === 'WHATSAPP_RDV_CANCELLED' ||
             data.source === 'WHATSAPP_INTERACTIVE';
