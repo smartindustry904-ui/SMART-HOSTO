@@ -1,0 +1,301 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  Sparkles,
+  Send,
+  X,
+  Minimize2,
+  Maximize2,
+  Crosshair,
+  FileDown,
+  Loader2,
+  Trash2,
+} from 'lucide-react';
+import {
+  StudioChatMessage,
+  StudioWidget,
+} from '../../types/studioWorkspace';
+import { downloadStudioDocument } from '../../src/utils/liveQueryEngine';
+
+interface StudioFloatingAssistantProps {
+  hospitalName: string;
+  isDark: boolean;
+  targetWidget: StudioWidget | null;
+  onClearTarget: () => void;
+  messages: StudioChatMessage[];
+  onClearMessages: () => void;
+  isThinking: boolean;
+  onSendPrompt: (text: string) => void;
+}
+
+const SUGGESTIONS = [
+  'Quel service a généré le plus de recettes ?',
+  'Ajoute un graphique donut des examens labo',
+  'Génère un rapport PDF des recettes du mois',
+  'Exporte le stock pharmacie en Excel',
+];
+
+export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = ({
+  hospitalName,
+  isDark,
+  targetWidget,
+  onClearTarget,
+  messages,
+  onClearMessages,
+  isThinking,
+  onSendPrompt,
+}) => {
+  const [isOpen, setIsOpen] = useState(true);
+  const [isWide, setIsWide] = useState(false);
+  const [input, setInput] = useState('');
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (targetWidget && !isOpen) {
+      setIsOpen(true);
+    }
+  }, [targetWidget]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isThinking, isOpen]);
+
+  const submit = (text?: string) => {
+    const val = (text ?? input).trim();
+    if (!val || isThinking) return;
+    onSendPrompt(val);
+    if (!text) setInput('');
+  };
+
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        className="fixed bottom-6 right-6 z-[70] h-13 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-[0_14px_34px_-6px_rgba(37,99,235,0.65)] border border-blue-400/40 flex items-center gap-2 cursor-pointer transition-transform hover:scale-105"
+      >
+        <Sparkles size={17} />
+        <span>Assistant Studio IA</span>
+        {targetWidget && (
+          <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-[10px]">
+            1 ciblé
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className={`fixed bottom-5 right-5 z-[70] flex flex-col rounded-3xl border shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] overflow-hidden transition-all duration-200 ${
+        isWide ? 'w-[calc(100vw-2rem)] sm:w-[540px]' : 'w-[calc(100vw-2rem)] sm:w-[400px]'
+      } h-[560px] max-h-[82vh] ${
+        isDark
+          ? 'bg-[#0f1626]/98 border-white/15 text-slate-100 backdrop-blur-xl'
+          : 'bg-white/98 border-slate-200 text-slate-900 backdrop-blur-xl'
+      }`}
+    >
+      {/* Header */}
+      <div className="px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+            <Sparkles size={16} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-black tracking-tight truncate">Assistant Studio IA</p>
+            <p className="text-[10px] text-blue-100 truncate">Live DB • {hospitalName}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearMessages}
+              title="Effacer la conversation"
+              className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsWide((v) => !v)}
+            title={isWide ? 'Réduire la largeur' : 'Agrandir la largeur'}
+            className="hidden sm:inline-flex p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+          >
+            {isWide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsOpen(false)}
+            title="Réduire en bulle"
+            className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+
+      {/* Chat Stream */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 custom-scrollbar">
+        {messages.length === 0 ? (
+          <div className="space-y-3 py-2">
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 leading-relaxed">
+              Discutez librement, posez une question sur vos chiffres en direct, exportez un fichier (**PDF, Excel, Word, CSV**) ou demandez-moi de créer/modifier un widget sur votre canevas.
+            </p>
+            <div className="space-y-1.5">
+              {SUGGESTIONS.map((s, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => submit(s)}
+                  className={`w-full text-left px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    isDark
+                      ? 'bg-white/5 border-white/10 text-slate-200 hover:border-blue-400/50'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-400 hover:bg-blue-50/40'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages.map((m) => (
+            <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed border ${
+                  m.role === 'user'
+                    ? 'bg-blue-600 text-white border-blue-500'
+                    : isDark
+                    ? 'bg-[#162033] border-white/10 text-slate-200'
+                    : 'bg-slate-50 border-slate-200 text-slate-800'
+                }`}
+              >
+                {m.targetWidgetTitle && m.role === 'user' && (
+                  <div className="mb-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/20 text-[10px] font-extrabold">
+                    <Crosshair size={10} /> @Widget: {m.targetWidgetTitle}
+                  </div>
+                )}
+
+                <div className="whitespace-pre-wrap font-medium">
+                  {m.content.split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
+                    part.startsWith('**') && part.endsWith('**') ? (
+                      <strong key={idx} className="font-extrabold">
+                        {part.slice(2, -2)}
+                      </strong>
+                    ) : (
+                      <React.Fragment key={idx}>{part}</React.Fragment>
+                    )
+                  )}
+                </div>
+
+                {/* Tool action badges */}
+                {m.toolBadges && m.toolBadges.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {m.toolBadges.map((b, i) => (
+                      <span
+                        key={i}
+                        className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-[10px] font-bold"
+                      >
+                        ✓ {b}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Interactive Download Card */}
+                {m.document && (
+                  <div
+                    className={`mt-2.5 p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                      isDark ? 'bg-[#0c1322] border-blue-400/30' : 'bg-white border-blue-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-black truncate text-blue-600 dark:text-sky-300">
+                        📄 {m.document.filename}
+                      </p>
+                      <p className="text-[10px] text-slate-400 uppercase font-bold">
+                        Format {m.document.format} • Données live
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => downloadStudioDocument(m.document!)}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <FileDown size={12} />
+                      <span>Télécharger</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+
+        {isThinking && (
+          <div className="flex justify-start">
+            <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-500/10 text-blue-600 dark:text-sky-300 text-xs font-bold">
+              <Loader2 size={13} className="animate-spin" />
+              <span>Exécution en cours...</span>
+            </div>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input Area with Active @Widget Context Chip */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        className={`p-3 border-t space-y-2 shrink-0 ${
+          isDark ? 'bg-[#0b111e] border-white/10' : 'bg-slate-50 border-slate-200'
+        }`}
+      >
+        {targetWidget && (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-blue-600/15 border border-blue-500/30 text-blue-600 dark:text-sky-300 text-[11px] font-extrabold">
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <Crosshair size={12} />
+              <span>@Widget: {targetWidget.title}</span>
+            </span>
+            <button
+              type="button"
+              onClick={onClearTarget}
+              className="p-0.5 hover:bg-blue-500/20 rounded cursor-pointer"
+              title="Retirer la cible"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={
+              targetWidget
+                ? `Modifier "${targetWidget.title}" (ex: passe en donut, 100%)...`
+                : 'Question live, rapport PDF/Excel, ou créer un widget...'
+            }
+            className={`flex-1 h-10 px-3 rounded-xl text-xs font-semibold border outline-none ${
+              isDark
+                ? 'bg-[#131d30] border-white/15 text-white placeholder:text-slate-500 focus:border-blue-400'
+                : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-blue-500'
+            }`}
+          />
+          <button
+            type="submit"
+            disabled={!input.trim() || isThinking}
+            className="h-10 w-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
+          >
+            <Send size={15} />
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

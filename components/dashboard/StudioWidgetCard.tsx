@@ -1,0 +1,493 @@
+import React, { useMemo, useState } from 'react';
+import {
+  GripVertical,
+  Crosshair,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Search,
+  BarChart3,
+  Table2,
+  FileText,
+  Layers,
+  Activity,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  AreaChart,
+  Area,
+  PieChart,
+  Pie,
+  ComposedChart,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  Cell,
+} from 'recharts';
+import { StudioColSpan, StudioWidget } from '../../types/studioWorkspace';
+import { executeLiveQuerySpec } from '../../src/utils/liveQueryEngine';
+
+interface StudioWidgetCardProps {
+  widget: StudioWidget;
+  collectionsData: Record<string, any[]>;
+  isTargeted: boolean;
+  isDark: boolean;
+  onTarget: (widget: StudioWidget) => void;
+  onResize: (id: string, colSpan: StudioColSpan) => void;
+  onMove: (id: string, dir: 'up' | 'down') => void;
+  onDelete: (id: string) => void;
+  onDragStart: (id: string) => void;
+  onDropOn: (targetId: string) => void;
+}
+
+const COLORS = ['#2563eb', '#10b981', '#6366f1', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6'];
+
+const COL_SPAN_CLASS: Record<StudioColSpan, string> = {
+  3: 'col-span-12 sm:col-span-6 lg:col-span-3',
+  4: 'col-span-12 sm:col-span-6 lg:col-span-4',
+  6: 'col-span-12 lg:col-span-6',
+  8: 'col-span-12 lg:col-span-8',
+  12: 'col-span-12',
+};
+
+const WIDTH_PRESETS: { span: StudioColSpan; label: string }[] = [
+  { span: 3, label: '25%' },
+  { span: 4, label: '33%' },
+  { span: 6, label: '50%' },
+  { span: 8, label: '66%' },
+  { span: 12, label: '100%' },
+];
+
+function badgeClass(status: string): string {
+  const s = String(status || '').toUpperCase();
+  if (['PAYE', 'FAIT', 'OK', 'RECETTE', 'LIBRE', 'TERMINE', 'VALIDE'].some((k) => s.includes(k))) {
+    return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/25';
+  }
+  if (['RUPTURE', 'CRITIQUE', 'ROUGE', 'DEPENSE', 'IMPAYE', 'RETARD'].some((k) => s.includes(k))) {
+    return 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/25';
+  }
+  if (['ATTENTE', 'PARTIEL', 'OCCUPE', 'ADMITTED'].some((k) => s.includes(k))) {
+    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25';
+  }
+  return 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/25';
+}
+
+function fmtVal(val: number, suffix?: string): string {
+  return `${Math.round(val || 0).toLocaleString('fr-FR')}${suffix || ''}`;
+}
+
+export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
+  widget,
+  collectionsData,
+  isTargeted,
+  isDark,
+  onTarget,
+  onResize,
+  onMove,
+  onDelete,
+  onDragStart,
+  onDropOn,
+}) => {
+  const [tableSearch, setTableSearch] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const liveData = useMemo(() => {
+    if (!widget.querySpec) return null;
+    return executeLiveQuerySpec(widget.querySpec, collectionsData);
+  }, [widget.querySpec, collectionsData]);
+
+  const secondaryResults = useMemo(() => {
+    if (!widget.secondarySpecs) return [];
+    return widget.secondarySpecs.map((s) => ({
+      label: s.label,
+      suffix: s.suffix,
+      result: executeLiveQuerySpec(s.spec, collectionsData),
+    }));
+  }, [widget.secondarySpecs, collectionsData]);
+
+  const filteredTableRows = useMemo(() => {
+    if (!liveData) return [];
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return liveData.tableRows;
+    return liveData.tableRows.filter((row) =>
+      Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q))
+    );
+  }, [liveData, tableSearch]);
+
+  const renderChart = (height = 240) => {
+    const data = liveData?.chartRows || [];
+    if (data.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center text-center py-10 text-slate-400">
+          <BarChart3 size={24} className="mb-1.5 opacity-60" />
+          <p className="text-xs font-bold">Aucune donnée sur cette période</p>
+        </div>
+      );
+    }
+
+    const variant = widget.chartVariant || 'bar';
+    const gridStroke = isDark ? 'rgba(255,255,255,0.08)' : '#e2e8f0';
+    const tickStyle = { fill: isDark ? '#94a3b8' : '#64748b', fontSize: 11 };
+    const tooltipStyle = {
+      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+      borderColor: isDark ? 'rgba(255,255,255,0.15)' : '#e2e8f0',
+      borderRadius: '12px',
+      fontSize: '12px',
+      fontWeight: 700,
+    };
+
+    return (
+      <div style={{ width: '100%', height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          {variant === 'pie' || variant === 'donut' ? (
+            <PieChart>
+              <Pie
+                data={data}
+                dataKey="value"
+                nameKey="name"
+                cx="50%"
+                cy="50%"
+                innerRadius={variant === 'donut' ? 52 : 0}
+                outerRadius={84}
+                paddingAngle={2}
+              >
+                {data.map((_, i) => (
+                  <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                ))}
+              </Pie>
+              <Tooltip contentStyle={tooltipStyle} />
+              <Legend wrapperStyle={{ fontSize: '11px' }} />
+            </PieChart>
+          ) : variant === 'line' ? (
+            <LineChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="name" tick={tickStyle} axisLine={false} tickLine={false} />
+              <YAxis tick={tickStyle} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={tooltipStyle} />
+              <Line type="monotone" dataKey="value" stroke="#2563eb" strokeWidth={2.5} dot={{ r: 4 }} />
+            </LineChart>
+          ) : variant === 'area' ? (
+            <AreaChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="name" tick={tickStyle} axisLine={false} tickLine={false} />
+              <YAxis tick={tickStyle} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={tooltipStyle} />
+              <Area type="monotone" dataKey="value" stroke="#10b981" fill="#10b981" fillOpacity={0.2} strokeWidth={2.5} />
+            </AreaChart>
+          ) : variant === 'combo' ? (
+            <ComposedChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="name" tick={tickStyle} axisLine={false} tickLine={false} />
+              <YAxis tick={tickStyle} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={tooltipStyle} />
+              <Bar dataKey="value" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={36} />
+              <Line type="monotone" dataKey="value" stroke="#f59e0b" strokeWidth={2} />
+            </ComposedChart>
+          ) : (
+            <BarChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="name" tick={tickStyle} axisLine={false} tickLine={false} />
+              <YAxis tick={tickStyle} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={tooltipStyle} />
+              <Bar
+                dataKey="value"
+                stackId={variant === 'stacked_bar' ? 'a' : undefined}
+                radius={[6, 6, 0, 0]}
+                maxBarSize={42}
+              >
+                {data.map((_, i) => (
+                  <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                ))}
+              </Bar>
+            </BarChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+    );
+  };
+
+  const renderTable = (compact = false) => {
+    const cols = liveData?.columns || [];
+    const rows = compact ? filteredTableRows.slice(0, 5) : filteredTableRows;
+    return (
+      <div className="space-y-2">
+        {!compact && (
+          <div className="relative">
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={tableSearch}
+              onChange={(e) => setTableSearch(e.target.value)}
+              placeholder="Filtrer ce tableau..."
+              className={`w-full pl-8 pr-3 py-1.5 rounded-xl text-xs font-semibold border outline-none ${
+                isDark ? 'bg-[#0a0f1c] border-white/12 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+            />
+          </div>
+        )}
+        <div className="overflow-auto max-h-[280px] rounded-xl border border-slate-200/80 dark:border-white/10">
+          {rows.length === 0 ? (
+            <div className="py-8 text-center text-xs font-bold text-slate-400">
+              <Table2 size={22} className="mx-auto mb-1 opacity-60" />
+              Aucun enregistrement trouvé
+            </div>
+          ) : (
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className={isDark ? 'bg-[#0d1424] text-slate-400' : 'bg-slate-50 text-slate-500'}>
+                <tr>
+                  {cols.map((c) => (
+                    <th key={c.key} className="px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+                      {c.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/8">
+                {rows.map((r, i) => (
+                  <tr key={r.id || i} className={isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'}>
+                    {cols.map((c) => (
+                      <td key={c.key} className="px-3 py-2 whitespace-nowrap tabular-nums">
+                        {c.key === 'statut' ? (
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${badgeClass(r[c.key])}`}>
+                            {r[c.key]}
+                          </span>
+                        ) : c.key === 'montant' ? (
+                          <span className="font-bold">{fmtVal(Number(r[c.key] || 0), ' F')}</span>
+                        ) : (
+                          <span className="block truncate max-w-[180px] font-medium">{String(r[c.key] ?? '—')}</span>
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      draggable
+      onDragStart={() => onDragStart(widget.id)}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragOver(false);
+        onDropOn(widget.id);
+      }}
+      className={`${COL_SPAN_CLASS[widget.colSpan]} group relative rounded-2xl border p-4 flex flex-col transition-all duration-200 ${
+        isTargeted
+          ? 'ring-2 ring-blue-500 border-blue-400/70 shadow-[0_0_26px_-4px_rgba(37,99,235,0.45)]'
+          : isDragOver
+          ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+          : isDark
+          ? 'bg-gradient-to-b from-[#151a28] to-[#0d111b] border-white/12 hover:border-blue-400/40 shadow-[0_12px_28px_-8px_rgba(0,0,0,0.8)]'
+          : 'bg-white border-slate-200/90 hover:border-blue-300 shadow-xs'
+      }`}
+    >
+      {/* Studio Controls Toolbar (visible on hover or when targeted) */}
+      <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-100 dark:border-white/8">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-blue-500 shrink-0"
+            title="Glisser pour réorganiser"
+          >
+            <GripVertical size={15} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-xs sm:text-sm font-black tracking-tight truncate">{widget.title}</h3>
+              {widget.querySpec && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Connecté en temps réel" />
+              )}
+            </div>
+            {widget.subtitle && (
+              <p className="text-[10px] font-semibold text-slate-400 truncate">{widget.subtitle}</p>
+            )}
+          </div>
+        </div>
+
+        {/* Hover / Active Studio Controls */}
+        <div
+          className={`flex items-center gap-1 shrink-0 transition-opacity ${
+            isTargeted ? 'opacity-100' : 'opacity-75 group-hover:opacity-100'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onTarget(widget)}
+            title="Cibler ce widget pour l'éditer via l'Assistant IA"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold border transition-all cursor-pointer ${
+              isTargeted
+                ? 'bg-blue-600 text-white border-blue-500'
+                : isDark
+                ? 'bg-white/5 text-sky-300 border-white/12 hover:bg-blue-600 hover:text-white'
+                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-600 hover:text-white'
+            }`}
+          >
+            <Crosshair size={11} />
+            <span className="hidden sm:inline">{isTargeted ? 'Ciblé' : 'Cibler'}</span>
+          </button>
+
+          {/* Quick width pills */}
+          <div className="hidden xl:flex items-center bg-slate-100 dark:bg-white/5 rounded-lg p-0.5 border border-slate-200/70 dark:border-white/10">
+            {WIDTH_PRESETS.map((wp) => (
+              <button
+                key={wp.span}
+                type="button"
+                onClick={() => onResize(widget.id, wp.span)}
+                className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold cursor-pointer ${
+                  widget.colSpan === wp.span
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {wp.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onMove(widget.id, 'up')}
+            title="Monter"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <ArrowUp size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMove(widget.id, 'down')}
+            title="Descendre"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <ArrowDown size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(widget.id)}
+            title="Supprimer ce widget"
+            className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      </div>
+
+      {/* Polymorphic Body */}
+      {widget.type === 'kpi_single' && (
+        <div className="py-1 flex items-end justify-between gap-2">
+          <div>
+            <p className="text-2xl sm:text-3xl font-black tracking-tight tabular-nums">
+              {fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}
+            </p>
+            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+              {liveData?.totalCount || 0} enregistrement(s) temps réel
+            </p>
+          </div>
+          <span className="w-9 h-9 rounded-xl bg-blue-500/12 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <Activity size={18} />
+          </span>
+        </div>
+      )}
+
+      {widget.type === 'kpi_group' && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+            <p className="text-[10px] font-bold uppercase text-slate-400">{liveData?.primaryLabel || 'Total'}</p>
+            <p className="text-lg font-black tabular-nums mt-0.5">{fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}</p>
+          </div>
+          {secondaryResults.map((sr, i) => (
+            <div key={i} className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+              <p className="text-[10px] font-bold uppercase text-slate-400 truncate">{sr.label}</p>
+              <p className="text-lg font-black tabular-nums mt-0.5">{fmtVal(sr.result.primaryValue, sr.suffix)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {widget.type === 'chart' && renderChart(240)}
+
+      {widget.type === 'table' && renderTable(false)}
+
+      {widget.type === 'text_board' && (
+        <div className="space-y-1.5 text-xs sm:text-[13px] leading-relaxed text-slate-700 dark:text-slate-200">
+          {(widget.markdownContent || 'Aucune note rédigée.').split('\n').map((line, i) => {
+            const t = line.trim();
+            if (!t) return <div key={i} className="h-1" />;
+            if (t.startsWith('### ')) return <h4 key={i} className="font-black text-blue-600 dark:text-sky-300">{t.slice(4)}</h4>;
+            if (t.startsWith('- ')) return <p key={i} className="pl-2">• {t.slice(2)}</p>;
+            return <p key={i}>{t}</p>;
+          })}
+        </div>
+      )}
+
+      {widget.type === 'summary_board' && (
+        <div className="space-y-2">
+          {(liveData?.chartRows || []).slice(0, 6).map((row, idx) => {
+            const maxVal = Math.max(1, ...(liveData?.chartRows || []).map((x) => x.value));
+            const pct = Math.round((row.value / maxVal) * 100);
+            return (
+              <div key={idx} className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="truncate">{row.name}</span>
+                  <span className="tabular-nums text-blue-600 dark:text-sky-300">
+                    {fmtVal(row.value, widget.valueSuffix)}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full"
+                    style={{ width: `${pct}%`, backgroundColor: COLORS[idx % COLORS.length] }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          {(liveData?.chartRows || []).length === 0 && (
+            <p className="text-xs text-slate-400 py-4 text-center">Aucune donnée disponible</p>
+          )}
+        </div>
+      )}
+
+      {widget.type === 'composite_board' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-5 space-y-2">
+              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-between">
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase text-blue-600 dark:text-sky-300">Total Live</p>
+                  <p className="text-xl font-black tabular-nums">{fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}</p>
+                </div>
+                <Layers size={20} className="text-blue-500" />
+              </div>
+              {renderChart(190)}
+            </div>
+            <div className="lg:col-span-7 space-y-2">
+              {widget.markdownContent && (
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 text-xs flex items-start gap-2">
+                  <FileText size={14} className="text-indigo-500 shrink-0 mt-0.5" />
+                  <span>{widget.markdownContent}</span>
+                </div>
+              )}
+              {renderTable(true)}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

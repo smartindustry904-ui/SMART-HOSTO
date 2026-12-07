@@ -1,0 +1,505 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import {
+  Sparkles,
+  Plus,
+  Copy,
+  LayoutGrid,
+  RotateCcw,
+  Radio,
+} from 'lucide-react';
+import { db, sanitizeData } from '../../src/firebase';
+import {
+  LiveQueryEntity,
+  StudioChatMessage,
+  StudioColSpan,
+  StudioWidget,
+} from '../../src/types/studioWorkspace';
+import { useStudioLiveCollections } from '../../src/utils/liveQueryEngine';
+import { runStudioAiTurn } from '../../src/utils/studioAiOrchestrator';
+import { StudioWidgetCard } from './StudioWidgetCard';
+import { StudioFloatingAssistant } from './StudioFloatingAssistant';
+
+interface AdminStudioWorkspaceProps {
+  tenantId: string;
+  userId: string;
+  hospitalName: string;
+  isDark: boolean;
+}
+
+function buildClonedStandardWidgets(): StudioWidget[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'w-kpi-recettes',
+      type: 'kpi_single',
+      title: 'Recettes Encaissées (30j)',
+      subtitle: 'Live Caisse',
+      colSpan: 3,
+      order: 0,
+      valueSuffix: ' F',
+      querySpec: {
+        entity: 'factures',
+        metrics: [{ field: 'montant', agg: 'SUM', alias: 'recettes' }],
+        filters: { statut: 'PAYE', dateRange: 'LAST_30_DAYS' },
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'w-kpi-visites',
+      type: 'kpi_single',
+      title: 'Cycles & Passages (30j)',
+      subtitle: 'Live Accueil',
+      colSpan: 3,
+      order: 1,
+      querySpec: {
+        entity: 'visites',
+        metrics: [{ field: 'montant', agg: 'COUNT', alias: 'visites' }],
+        filters: { dateRange: 'LAST_30_DAYS' },
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'w-kpi-lits',
+      type: 'kpi_single',
+      title: 'Lits Occupés',
+      subtitle: 'Live Hospitalisation',
+      colSpan: 3,
+      order: 2,
+      querySpec: {
+        entity: 'hospitalisations',
+        metrics: [{ field: 'montant', agg: 'COUNT', alias: 'lits' }],
+        filters: { statut: 'OCCUPE' },
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'w-kpi-labo',
+      type: 'kpi_single',
+      title: 'Examens Labo (30j)',
+      subtitle: 'Live Laboratoire',
+      colSpan: 3,
+      order: 3,
+      querySpec: {
+        entity: 'labo_examens',
+        metrics: [{ field: 'montant', agg: 'COUNT', alias: 'examens' }],
+        filters: { dateRange: 'LAST_30_DAYS' },
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'w-chart-rev',
+      type: 'chart',
+      title: 'Répartition des Recettes par Service',
+      subtitle: 'Live DB • 30 derniers jours',
+      colSpan: 6,
+      order: 4,
+      chartVariant: 'bar',
+      valueSuffix: ' F',
+      querySpec: {
+        entity: 'factures',
+        metrics: [{ field: 'montant', agg: 'SUM', alias: 'recettes' }],
+        groupBy: ['service'],
+        filters: { statut: 'PAYE', dateRange: 'LAST_30_DAYS' },
+        orderBy: { field: 'recettes', dir: 'DESC' },
+        limit: 8,
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'w-table-stock',
+      type: 'table',
+      title: 'Suivi Pharmacie & Alertes Stock',
+      subtitle: 'Live Inventaire',
+      colSpan: 6,
+      order: 5,
+      querySpec: {
+        entity: 'pharmacie_stock',
+        metrics: [{ field: 'stock', agg: 'COUNT', alias: 'articles' }],
+        orderBy: { field: 'stock', dir: 'ASC' },
+        limit: 12,
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
+  tenantId,
+  userId,
+  hospitalName,
+  isDark,
+}) => {
+  const workspaceDocId = `${tenantId || 'default'}_${userId || 'admin'}`;
+  const localKey = `smart_hosto_studio_ws_${workspaceDocId}`;
+
+  const [initialized, setInitialized] = useState<boolean>(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(false);
+  const [widgets, setWidgets] = useState<StudioWidget[]>([]);
+  const [targetWidgetId, setTargetWidgetId] = useState<string | null>(null);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<StudioChatMessage[]>([]);
+  const [isThinking, setIsThinking] = useState(false);
+
+  // Load workspace from localStorage + Firestore admin_ai_workspaces
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const cached = localStorage.getItem(localKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed.widgets)) {
+            if (mounted) {
+              setWidgets(parsed.widgets);
+              setNeedsOnboarding(false);
+              setInitialized(true);
+            }
+            return;
+          }
+        }
+      } catch {}
+
+      try {
+        const snap = await getDoc(doc(db, 'admin_ai_workspaces', workspaceDocId));
+        if (snap.exists() && Array.isArray(snap.data()?.widgets)) {
+          const savedWidgets = snap.data().widgets as StudioWidget[];
+          if (mounted) {
+            setWidgets(savedWidgets);
+            setNeedsOnboarding(false);
+            setInitialized(true);
+            try {
+              localStorage.setItem(localKey, JSON.stringify({ widgets: savedWidgets }));
+            } catch {}
+          }
+          return;
+        }
+      } catch {}
+
+      if (mounted) {
+        setNeedsOnboarding(true);
+        setInitialized(true);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [workspaceDocId, localKey]);
+
+  // Persist workspace to localStorage + Firestore admin_ai_workspaces
+  const persistWidgets = useCallback(
+    (nextWidgets: StudioWidget[]) => {
+      const ordered = nextWidgets.map((w, idx) => ({ ...w, order: idx }));
+      setWidgets(ordered);
+      try {
+        localStorage.setItem(localKey, JSON.stringify({ widgets: ordered, updatedAt: new Date().toISOString() }));
+      } catch {}
+      setDoc(
+        doc(db, 'admin_ai_workspaces', workspaceDocId),
+        sanitizeData({
+          hospital_id: tenantId,
+          user_id: userId,
+          widgets: ordered,
+          updatedAt: new Date().toISOString(),
+        }),
+        { merge: true }
+      ).catch(() => {});
+    },
+    [localKey, workspaceDocId, tenantId, userId]
+  );
+
+  // Always subscribe to active entities used by widgets + core entities for Q&A
+  const activeEntities = useMemo<LiveQueryEntity[]>(() => {
+    const set = new Set<LiveQueryEntity>(['factures', 'visites', 'hospitalisations', 'pharmacie_stock', 'labo_examens', 'soins']);
+    widgets.forEach((w) => {
+      if (w.querySpec?.entity) set.add(w.querySpec.entity);
+      w.secondarySpecs?.forEach((s) => set.add(s.spec.entity));
+    });
+    return Array.from(set);
+  }, [widgets]);
+
+  const { collectionsData, lastUpdated } = useStudioLiveCollections(tenantId, activeEntities);
+
+  const targetWidget = useMemo(
+    () => widgets.find((w) => w.id === targetWidgetId) || null,
+    [widgets, targetWidgetId]
+  );
+
+  const createWidget = useCallback(
+    (w: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>): StudioWidget => {
+      const now = new Date().toISOString();
+      const created: StudioWidget = {
+        ...w,
+        id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        order: widgets.length,
+        createdAt: now,
+        updatedAt: now,
+      };
+      persistWidgets([...widgets, created]);
+      return created;
+    },
+    [widgets, persistWidgets]
+  );
+
+  const updateWidget = useCallback(
+    (id: string, patch: Partial<StudioWidget>) => {
+      persistWidgets(
+        widgets.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: new Date().toISOString() } : w))
+      );
+    },
+    [widgets, persistWidgets]
+  );
+
+  const moveResizeWidget = useCallback(
+    (id: string, colSpan?: StudioColSpan, position?: 'top' | 'bottom' | 'up' | 'down') => {
+      const list = [...widgets];
+      const idx = list.findIndex((w) => w.id === id);
+      if (idx === -1) return;
+      const item = { ...list[idx], ...(colSpan ? { colSpan } : {}), updatedAt: new Date().toISOString() };
+      list.splice(idx, 1);
+      if (position === 'top') list.unshift(item);
+      else if (position === 'bottom') list.push(item);
+      else if (position === 'up') list.splice(Math.max(0, idx - 1), 0, item);
+      else if (position === 'down') list.splice(Math.min(list.length, idx + 1), 0, item);
+      else list.splice(idx, 0, item);
+      persistWidgets(list);
+    },
+    [widgets, persistWidgets]
+  );
+
+  const deleteWidget = useCallback(
+    (id: string) => {
+      if (targetWidgetId === id) setTargetWidgetId(null);
+      persistWidgets(widgets.filter((w) => w.id !== id));
+    },
+    [widgets, targetWidgetId, persistWidgets]
+  );
+
+  const handleDropOn = (targetId: string) => {
+    if (!draggedId || draggedId === targetId) return;
+    const list = [...widgets];
+    const fromIdx = list.findIndex((w) => w.id === draggedId);
+    const toIdx = list.findIndex((w) => w.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+    setDraggedId(null);
+    persistWidgets(list);
+  };
+
+  const handleSendPrompt = async (text: string) => {
+    const userMsg: StudioChatMessage = {
+      id: `su-${Date.now()}`,
+      role: 'user',
+      content: text,
+      timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      targetWidgetTitle: targetWidget?.title,
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setIsThinking(true);
+
+    try {
+      const res = await runStudioAiTurn({
+        prompt: text,
+        tenantId,
+        hospitalName,
+        widgets,
+        targetWidget,
+        collectionsData,
+        actions: { createWidget, updateWidget, moveResizeWidget, deleteWidget },
+      });
+
+      const aiMsg: StudioChatMessage = {
+        id: `sa-${Date.now()}`,
+        role: 'assistant',
+        content: res.reply,
+        timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        toolBadges: res.toolBadges,
+        document: res.document,
+      };
+      setMessages((prev) => [...prev, aiMsg]);
+    } finally {
+      setIsThinking(false);
+    }
+  };
+
+  if (!initialized) return null;
+
+  // First-entry Onboarding: Clone Standard Widgets OR Blank Canvas
+  if (needsOnboarding) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div
+          className={`max-w-xl w-full rounded-3xl border p-8 text-center space-y-6 ${
+            isDark
+              ? 'bg-gradient-to-b from-[#151a28] to-[#0d111b] border-white/15 text-slate-100'
+              : 'bg-white border-slate-200 text-slate-900 shadow-lg'
+          }`}
+        >
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/30">
+            <Sparkles size={26} />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-xl font-black tracking-tight">Bienvenue dans le Mode Studio IA</h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              Construisez votre cockpit décisionnel sur mesure connecté en temps réel à vos données hospitalières, avec l'Assistant IA Flottant.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                persistWidgets(buildClonedStandardWidgets());
+                setNeedsOnboarding(false);
+              }}
+              className="p-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-left space-y-1 transition-all cursor-pointer shadow-md"
+            >
+              <div className="flex items-center gap-2 text-sm font-black">
+                <Copy size={16} />
+                <span>Cloner la vue Standard</span>
+              </div>
+              <p className="text-[11px] text-blue-100">
+                Démarre avec 4 KPIs, le graphique des recettes et le tableau stock connectés en direct.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                persistWidgets([]);
+                setNeedsOnboarding(false);
+              }}
+              className={`p-4 rounded-2xl border font-bold text-left space-y-1 transition-all cursor-pointer ${
+                isDark
+                  ? 'bg-white/5 border-white/15 hover:border-blue-400/50 text-white'
+                  : 'bg-slate-50 border-slate-200 hover:border-blue-400 text-slate-900'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-sm font-black">
+                <LayoutGrid size={16} className="text-blue-500" />
+                <span>Canevas vierge</span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Partez d'une feuille blanche et demandez à l'IA de composer vos propres widgets.
+              </p>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 flex flex-col gap-3 pb-24">
+      {/* Compact Studio Status & Quick Actions Bar */}
+      <div
+        className={`px-3.5 py-2 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+          isDark ? 'bg-[#121726] border-white/10' : 'bg-white border-slate-200/90'
+        }`}
+      >
+        <div className="flex items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 font-extrabold">
+            <Radio size={11} className="animate-pulse" />
+            <span>Studio Live ({widgets.length} widgets)</span>
+          </span>
+          <span className="text-[11px] text-slate-400 hidden sm:inline">
+            Sync temps réel • Dernière MAJ {lastUpdated.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              createWidget({
+                type: 'composite_board',
+                title: 'Vue Département Composite',
+                subtitle: 'KPI + Graphique + Tableau Live',
+                colSpan: 12,
+                chartVariant: 'bar',
+                valueSuffix: ' F',
+                markdownContent: 'Synthèse dynamique connectée en direct aux encaissements et flux de l’établissement.',
+                querySpec: {
+                  entity: 'factures',
+                  metrics: [{ field: 'montant', agg: 'SUM', alias: 'recettes' }],
+                  groupBy: ['service'],
+                  filters: { dateRange: 'LAST_30_DAYS' },
+                  orderBy: { field: 'recettes', dir: 'DESC' },
+                  limit: 6,
+                },
+              })
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold cursor-pointer"
+          >
+            <Plus size={12} />
+            <span>Ajouter un Board</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => persistWidgets(buildClonedStandardWidgets())}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
+              isDark ? 'bg-white/5 border-white/12 text-slate-300 hover:text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+            }`}
+            title="Réinitialiser avec les widgets standards"
+          >
+            <RotateCcw size={11} />
+            <span>Réinitialiser</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 12-Column Live Widget Canvas */}
+      {widgets.length === 0 ? (
+        <div
+          className={`flex-1 min-h-[360px] rounded-2xl border border-dashed flex flex-col items-center justify-center text-center p-8 ${
+            isDark ? 'border-white/15 bg-[#0f1422]' : 'border-slate-300 bg-white'
+          }`}
+        >
+          <Sparkles size={28} className="text-blue-500 mb-2" />
+          <p className="text-sm font-black">Votre canevas Studio IA est vide</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
+            Utilisez l'Assistant Studio IA en bas à droite pour créer des KPIs, graphiques, tableaux ou rapports (ex: « Ajoute un graphique des recettes par service »).
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-12 gap-4 items-start">
+          {widgets.map((w) => (
+            <StudioWidgetCard
+              key={w.id}
+              widget={w}
+              collectionsData={collectionsData}
+              isTargeted={targetWidgetId === w.id}
+              isDark={isDark}
+              onTarget={(widget) =>
+                setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
+              }
+              onResize={(id, span) => moveResizeWidget(id, span)}
+              onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
+              onDelete={deleteWidget}
+              onDragStart={setDraggedId}
+              onDropOn={handleDropOn}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Floating Unconstrained AI Assistant */}
+      <StudioFloatingAssistant
+        hospitalName={hospitalName}
+        isDark={isDark}
+        targetWidget={targetWidget}
+        onClearTarget={() => setTargetWidgetId(null)}
+        messages={messages}
+        onClearMessages={() => setMessages([])}
+        isThinking={isThinking}
+        onSendPrompt={handleSendPrompt}
+      />
+    </div>
+  );
+};

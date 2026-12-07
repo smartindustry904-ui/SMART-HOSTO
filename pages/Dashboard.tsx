@@ -21,7 +21,9 @@ import {
   BarChart3,
   Table2,
   X,
+  Sparkles,
 } from 'lucide-react';
+import { AdminStudioWorkspace } from '../components/dashboard/AdminStudioWorkspace';
 import {
   BarChart,
   Bar,
@@ -157,6 +159,20 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
   });
 
   const [activeModule, setActiveModule] = useState<AdminModuleKey>(prefs.defaultModule || 'overview');
+  const [dashboardMode, setDashboardMode] = useState<'standard' | 'studio'>(() => {
+    try {
+      const saved = localStorage.getItem(`smart_hosto_admin_dash_mode_${user?.id || user?.username || 'default'}`);
+      return saved === 'studio' ? 'studio' : 'standard';
+    } catch {
+      return 'standard';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`smart_hosto_admin_dash_mode_${user?.id || user?.username || 'default'}`, dashboardMode);
+    } catch {}
+  }, [dashboardMode, user]);
   const [period, setPeriod] = useState<DashboardPeriod>('today');
   const [customStart, setCustomStart] = useState<string>(() => {
     const d = new Date();
@@ -263,7 +279,7 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             Tableau de Bord Administration
           </h1>
           <span
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border truncate max-w-[220px] ${
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border truncate max-w-[200px] ${
               isDark
                 ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
                 : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -272,10 +288,49 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             <Building2 size={11} className="shrink-0" />
             <span className="truncate">{establishment?.name || 'Établissement'}</span>
           </span>
+
+          {/* Dual-Mode Segmented Switcher: Mode Standard | Mode Studio IA */}
+          <div
+            data-guide-title="Mode Standard / Mode Studio IA"
+            data-guide-desc="Basculez entre le Tableau de Bord Standard et le Mode Studio IA (canevas 12 colonnes personnalisable + Assistant IA Flottant)."
+            className={`inline-flex items-center p-0.5 rounded-xl border shrink-0 ${
+              isDark ? 'bg-[#0b0d14] border-white/15' : 'bg-slate-100 border-slate-200'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setDashboardMode('standard')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'standard'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : isDark
+                  ? 'text-zinc-400 hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 size={12} />
+              <span>Mode Standard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDashboardMode('studio')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'studio'
+                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-xs'
+                  : isDark
+                  ? 'text-sky-300 hover:text-white'
+                  : 'text-indigo-700 hover:text-indigo-900'
+              }`}
+            >
+              <Sparkles size={12} />
+              <span>Mode Studio IA</span>
+            </button>
+          </div>
         </div>
 
         {/* Right: Period Filter + Customize Popover + Guide Toggle */}
         <div className="flex items-center gap-2 shrink-0">
+          {dashboardMode === 'standard' && (
           <div
             data-guide-title="Filtre de Période"
             data-guide-desc="Actualise tous les KPIs, graphiques et tableaux sur Aujourd'hui, 7 jours, 30 jours ou une plage de dates personnalisée."
@@ -307,8 +362,9 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
               </button>
             ))}
           </div>
+          )}
 
-          {period === 'custom' && (
+          {dashboardMode === 'standard' && period === 'custom' && (
             <div className="hidden xl:flex items-center gap-1.5">
               <input
                 type="date"
@@ -330,7 +386,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             </div>
           )}
 
-          {/* Customize Popover Trigger */}
+          {/* Customize Popover Trigger (Mode Standard only) */}
+          {dashboardMode === 'standard' && (
           <div className="relative" ref={popoverRef}>
             <button
               type="button"
@@ -438,10 +495,21 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
               </div>
             )}
           </div>
+          )}
 
           <GuideToggleButton variant="compact" theme={theme} />
         </div>
       </header>
+
+      {dashboardMode === 'studio' ? (
+        <AdminStudioWorkspace
+          tenantId={activeTenantId}
+          userId={String(user?.id || user?.username || 'admin')}
+          hospitalName={establishment?.name || 'Établissement'}
+          isDark={isDark}
+        />
+      ) : (
+      <>
 
       {/* Mobile custom date range row if selected */}
       {period === 'custom' && (
@@ -790,6 +858,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           </div>
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 };
