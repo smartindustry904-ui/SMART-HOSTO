@@ -17,7 +17,7 @@ import { Role, User as UserType } from '../types';
 import { auth, db, sanitizeData } from '../src/firebase';
 import { signInAnonymously } from 'firebase/auth';
 import { collection, getDocs, getDocsFromCache, doc, setDoc, getDoc } from 'firebase/firestore';
-import { ShieldCheck, HelpCircle, Sparkles } from 'lucide-react';
+import { ShieldCheck, HelpCircle, Sparkles, Download } from 'lucide-react';
 import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
 import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
@@ -69,7 +69,33 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
   };
 
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const content = t[lang];
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    try {
+      await deferredInstallPrompt.userChoice;
+    } catch {}
+    setDeferredInstallPrompt(null);
+  };
 
   // Pre-warm Firestore user cache on Landing mount for instant 0ms login
   const [preloadedUsers, setPreloadedUsers] = useState<any[]>([]);
@@ -604,7 +630,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
               </p>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
               <button 
                 onClick={() => setShowLogin(true)}
                 className="px-6 py-3 rounded-xl font-bold text-sm bg-blue-600 hover:bg-blue-700 text-white border border-blue-500/40 shadow-md transition-all flex items-center gap-2.5 cursor-pointer"
@@ -612,6 +638,20 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
                 <ArrowRight size={17} />
               </button>
+              {deferredInstallPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallApp}
+                  className={`px-4 py-3 rounded-xl font-bold text-sm border transition-all flex items-center gap-2 cursor-pointer ${
+                    isDarkOrFestive
+                      ? 'bg-slate-800/80 hover:bg-slate-700/80 text-sky-200 border-sky-300/30'
+                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300 shadow-xs'
+                  }`}
+                >
+                  <Download size={16} />
+                  {lang === 'FR' ? "Installer sur ce poste" : 'Install Desktop App'}
+                </button>
+              )}
             </div>
 
             {/* Operational Scope Overview */}
