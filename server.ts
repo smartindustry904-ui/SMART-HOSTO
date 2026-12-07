@@ -1179,7 +1179,13 @@ interface WhatsAppAgentConfig {
   voiceEnabled: boolean;
   voiceName: string;
   allowUnregisteredPreview: boolean;
+  patientBookingEnabled?: boolean;
   documentTemplateName?: string;
+  notificationTemplateName?: string;
+  tenantId?: string;
+  hospitalName?: string;
+  hospitalAddress?: string;
+  emergencyPhone?: string;
   systemPrompt: string;
   updatedAt?: string;
 }
@@ -1380,9 +1386,12 @@ export function phonesMatch(p1: string, p2: string): boolean {
   return false;
 }
 
-async function getWhatsAppConfig(): Promise<WhatsAppAgentConfig> {
+let cachedWhatsAppConfigAt = 0;
+
+async function getWhatsAppConfig(forceRefresh = false): Promise<WhatsAppAgentConfig> {
   let stored: Partial<WhatsAppAgentConfig> = cachedWhatsAppConfig || {};
-  if (!cachedWhatsAppConfig) {
+  const isStale = !cachedWhatsAppConfig || forceRefresh || Date.now() - cachedWhatsAppConfigAt > 30000;
+  if (isStale) {
     try {
       const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_config', 'settings')), 1500);
       if (snap.exists()) {
@@ -1402,16 +1411,24 @@ async function getWhatsAppConfig(): Promise<WhatsAppAgentConfig> {
     phoneNumberId: stored.phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '',
     businessAccountId: stored.businessAccountId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '',
     accessToken: stored.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || '',
-    verifyToken: stored.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN || 'smarthosto_meta_verify_2026',
+    verifyToken: stored.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN || '',
     geminiApiKey: stored.geminiApiKey || process.env.GEMINI_API_KEY || '',
     geminiModel: stored.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash',
     voiceEnabled: stored.voiceEnabled !== undefined ? Boolean(stored.voiceEnabled) : true,
     voiceName: stored.voiceName || 'Aoede',
-    allowUnregisteredPreview: stored.allowUnregisteredPreview ?? true,
+    allowUnregisteredPreview: false,
+    patientBookingEnabled: stored.patientBookingEnabled !== undefined ? Boolean(stored.patientBookingEnabled) : true,
+    documentTemplateName: stored.documentTemplateName || 'smarthosto_document_patient',
+    notificationTemplateName: stored.notificationTemplateName || 'smarthosto_notification',
+    tenantId: stored.tenantId || '',
+    hospitalName: stored.hospitalName || '',
+    hospitalAddress: stored.hospitalAddress || '',
+    emergencyPhone: stored.emergencyPhone || '',
     systemPrompt,
     updatedAt: stored.updatedAt
   };
   cachedWhatsAppConfig = config;
+  cachedWhatsAppConfigAt = Date.now();
   return config;
 }
 
@@ -3534,8 +3551,14 @@ export interface BookingSession {
   step: 'IDLE' | 'AWAITING_DEPT' | 'AWAITING_DATE' | 'AWAITING_SLOT' | 'AWAITING_NAME' | 'AWAITING_CONFIRMATION';
   patientId?: string;
   patientName?: string;
+  patientFirstName?: string;
+  patientLastName?: string;
+  patientAge?: number;
+  patientGender?: string;
+  tenantId?: string;
   departmentId?: string;
   departmentName?: string;
+  serviceId?: string;
   appointmentDate?: string;
   appointmentDateFormatted?: string;
   timeSlotId?: string;
@@ -3576,17 +3599,146 @@ export async function clearBookingSession(phone: string): Promise<void> {
   }
 }
 
+export function buildTenantStamp(tenantId?: string): Record<string, string> {
+  const cleanTenant = String(tenantId || '').trim();
+  if (!cleanTenant || cleanTenant === 'ALL') {
+    return {
+      tenantId: 'default_hospital',
+      clinicId: 'default_hospital',
+      hospital_id: 'default_hospital',
+      structureId: 'default_hospital'
+    };
+  }
+  return {
+    tenantId: cleanTenant,
+    clinicId: cleanTenant,
+    hospital_id: cleanTenant,
+    structureId: cleanTenant
+  };
+}
+
+export async function resolveWhatsAppHospitalContext(
+  config: WhatsAppAgentConfig,
+  patientRecord?: any | null
+): Promise<{
+  tenantId: string;
+  hospitalName: string;
+  hospitalAddress: string;
+  emergencyPhone: string;
+}> {
+  const patientTenant =
+    patientRecord?.clinicId ||
+    patientRecord?.hospital_id ||
+    patientRecord?.structureId ||
+    patientRecord?.tenantId ||
+    '';
+
+  let tenantId = String(patientTenant || config.tenantId || '').trim();
+  let hospitalName = String(config.hospitalName || '').trim();
+  let hospitalAddress = String(config.hospitalAddress || '').trim();
+  let emergencyPhone = String(config.emergencyPhone || '').trim();
+
+  try {
+    const snap = await withFastTimeout(getDocs(query(collection(db, 'hospital_config'), limit(20))), 1800);
+    const docs = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+
+    let matched = tenantId
+      ? docs.find(
+          c =>
+            c.tenantId === tenantId ||
+            c.clinicId === tenantId ||
+            c.hospital_id === tenantId ||
+            c.id === tenantId
+        )
+      : undefined;
+
+    if (!matched && docs.length > 0) {
+      // Pick the first configured establishment with a real tenantId if none set
+      matched = docs.find(c => c.tenantId || c.clinicId || c.hospital_id) || docs[0];
+    }
+
+    if (matched) {
+      if (!tenantId) {
+        tenantId = String(matched.tenantId || matched.clinicId || matched.hospital_id || 'default_hospital').trim();
+      }
+      if (!hospitalName && matched.name) {
+        hospitalName = String(matched.name).trim();
+      }
+      if (!hospitalAddress && (matched.address || matched.adresse)) {
+        hospitalAddress = String(matched.address || matched.adresse).trim();
+      }
+      if (!emergencyPhone && (matched.phone || matched.telephone)) {
+        emergencyPhone = String(matched.phone || matched.telephone).trim();
+      }
+    }
+  } catch (err) {
+    console.warn('Error resolving hospital_config context:', err);
+  }
+
+  return {
+    tenantId: tenantId || 'default_hospital',
+    hospitalName: hospitalName || 'SMART-HOSTO',
+    hospitalAddress: hospitalAddress || 'Accueil Principal — Guichet des Admissions',
+    emergencyPhone: emergencyPhone || ''
+  };
+}
+
+export async function hasRecentInboundWhatsAppSession(phone: string): Promise<boolean> {
+  const clean = normalizePhone(phone);
+  if (!clean) return false;
+  const cutoffMs = Date.now() - 23.5 * 60 * 60 * 1000;
+
+  // 1. Check in-memory logs first (0ms)
+  const memHit = memoryWhatsAppLogs.some(
+    l =>
+      l.direction === 'INBOUND' &&
+      l.source === 'META_WEBHOOK' &&
+      phonesMatch(l.phone, clean) &&
+      new Date(l.createdAt || 0).getTime() >= cutoffMs
+  );
+  if (memHit) return true;
+
+  // 2. Check Firestore whatsapp_logs
+  try {
+    const snap = await withFastTimeout(
+      getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', clean), limit(40))),
+      1500
+    );
+    for (const d of snap.docs) {
+      const data = d.data() as any;
+      if (
+        data.direction === 'INBOUND' &&
+        data.source === 'META_WEBHOOK' &&
+        new Date(data.createdAt || 0).getTime() >= cutoffMs
+      ) {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 export async function findPatientByPhone(phone: string): Promise<any | null> {
   if (!phone) return null;
   const clean = normalizePhone(phone);
   try {
-    const snap = await withFastTimeout(getDocs(collection(db, 'patients')), 2000);
+    const snap = await withFastTimeout(getDocs(collection(db, 'patients')), 2200);
+    const matches: any[] = [];
     for (const d of snap.docs) {
       const data = d.data();
       const pPhone = data.phone || data.telephone || data.contact;
       if (pPhone && phonesMatch(pPhone, clean)) {
-        return { id: d.id, ...data };
+        matches.push({ id: d.id, ...data });
       }
+    }
+    if (matches.length > 0) {
+      // Prefer records with formal DME ID and tenantId
+      matches.sort((a, b) => {
+        const aScore = (String(a.id || '').startsWith('DME-') ? 2 : 0) + (a.clinicId || a.hospital_id ? 1 : 0);
+        const bScore = (String(b.id || '').startsWith('DME-') ? 2 : 0) + (b.clinicId || b.hospital_id ? 1 : 0);
+        return bScore - aScore;
+      });
+      return matches[0];
     }
   } catch (err) {
     console.warn('Error finding patient by phone:', err);
@@ -3594,13 +3746,30 @@ export async function findPatientByPhone(phone: string): Promise<any | null> {
   return null;
 }
 
+const BOOKING_DEPARTMENTS: Array<{
+  id: string;
+  title: string;
+  fullName: string;
+  description: string;
+  serviceId: string;
+}> = [
+  { id: 'dept_general', title: 'Médecine Générale', fullName: 'Médecine Générale', description: 'Consultations courantes, bilans', serviceId: 'SRV-CONSULTATION' },
+  { id: 'dept_pediatrie', title: 'Pédiatrie', fullName: 'Pédiatrie', description: 'Nourrissons, enfants et ados', serviceId: 'SRV-CONSULTATION' },
+  { id: 'dept_maternite', title: 'Gynéco & Maternité', fullName: 'Gynécologie & Maternité', description: 'Suivi grossesse, CPN, santé femmes', serviceId: 'SRV-MATERNITE' },
+  { id: 'dept_cardiologie', title: 'Cardiologie', fullName: 'Cardiologie', description: 'Cœur, hypertension, ECG', serviceId: 'SRV-CARDIOLOGIE' },
+  { id: 'dept_ophtalmo', title: 'Ophtalmologie', fullName: 'Ophtalmologie', description: 'Vision, soins des yeux', serviceId: 'SRV-CONSULTATION' },
+  { id: 'dept_dermato', title: 'Dermatologie', fullName: 'Dermatologie', description: 'Soins de la peau', serviceId: 'SRV-DERMATOLOGIE' },
+  { id: 'dept_dentaire', title: 'Chirurgie Dentaire', fullName: 'Chirurgie Dentaire', description: 'Soins dentaires, caries', serviceId: 'SRV-CONSULTATION' },
+  { id: 'dept_laboratoire', title: 'Analyses Médicales', fullName: 'Analyses de Laboratoire', description: 'Prises de sang, bilans biologiques', serviceId: 'SRV-LABO' }
+];
+
 export function getAvailableBookingDates(): Array<{ id: string; title: string; description: string; dateStr: string; dateFormatted: string }> {
   const results: Array<{ id: string; title: string; description: string; dateStr: string; dateFormatted: string }> = [];
   const daysFr = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
   const monthsFr = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
 
   const now = new Date();
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
     const dayOfWeek = d.getDay();
     const yyyy = d.getFullYear();
@@ -3612,16 +3781,16 @@ export function getAvailableBookingDates(): Array<{ id: string; title: string; d
     let dateFormatted = '';
     if (i === 0) {
       title = `Aujourd'hui (${dd}/${mm})`;
-      dateFormatted = `Aujourd'hui (${dd} ${monthsFr[d.getMonth()]})`;
+      dateFormatted = `Aujourd'hui (${dd} ${monthsFr[d.getMonth()]} ${yyyy})`;
     } else if (i === 1) {
       title = `Demain (${dd}/${mm})`;
-      dateFormatted = `Demain (${dd} ${monthsFr[d.getMonth()]})`;
+      dateFormatted = `Demain (${dd} ${monthsFr[d.getMonth()]} ${yyyy})`;
     } else {
       title = `${daysFr[dayOfWeek].slice(0, 3)}. ${dd} ${monthsFr[d.getMonth()]}`;
       dateFormatted = `${daysFr[dayOfWeek]} ${dd} ${monthsFr[d.getMonth()]} ${yyyy}`;
     }
 
-    const desc = dayOfWeek === 0 ? 'Service de Garde & Urgences' : 'Consultations normales';
+    const desc = dayOfWeek === 0 ? 'Service de Garde & Urgences' : 'Consultations ouvertes';
     results.push({
       id: `date_${dateStr}`,
       title: title.slice(0, 24),
@@ -3633,43 +3802,269 @@ export function getAvailableBookingDates(): Array<{ id: string; title: string; d
   return results;
 }
 
+export async function findPatientAppointmentsByPhone(phone: string, patientId?: string): Promise<any[]> {
+  const clean = normalizePhone(phone);
+  try {
+    const snap = await withFastTimeout(getDocs(collection(db, 'appointments')), 2200);
+    const matched = snap.docs
+      .map(d => ({ id: d.id, ...(d.data() as any) }))
+      .filter(a => {
+        const aPhone = a.phone || a.contact || '';
+        const phoneHit = aPhone && phonesMatch(aPhone, clean);
+        const idHit = patientId && (a.patientId === patientId || a.dmeId === patientId);
+        return phoneHit || idHit;
+      });
+
+    matched.sort((a, b) => {
+      const dc = String(a.date || '').localeCompare(String(b.date || ''));
+      if (dc !== 0) return dc;
+      return String(a.time || '').localeCompare(String(b.time || ''));
+    });
+    return matched;
+  } catch (err) {
+    console.warn('Error fetching patient appointments:', err);
+    return [];
+  }
+}
+
+export async function notifyPatientAppointmentUpdate(params: {
+  phone: string;
+  patientName: string;
+  rdvId: string;
+  eventType: 'CHECKED_IN' | 'IN_PROGRESS' | 'UPDATED' | 'POSTPONED' | 'COMPLETED' | 'CANCELLED' | 'REMINDER' | 'CONFIRMED';
+  date?: string;
+  time?: string;
+  department?: string;
+  doctor?: string;
+  reason?: string;
+  note?: string;
+}): Promise<{ sent: boolean; deliveryMode?: 'INTERACTIVE' | 'TEMPLATE'; metaMessageId?: string; error?: string }> {
+  const cleanPhone = normalizePhone(params.phone);
+  if (!cleanPhone) {
+    return { sent: false, error: 'Numéro de téléphone patient manquant' };
+  }
+
+  const config = await getWhatsAppConfig();
+  if (!config.enabled || !config.phoneNumberId || !config.accessToken) {
+    return { sent: false, error: 'Configuration Meta WhatsApp non active' };
+  }
+
+  const hospCtx = await resolveWhatsAppHospitalContext(config);
+  const pName = params.patientName || 'Cher patient';
+  const rdvRef = params.rdvId || 'RDV';
+  const dept = params.department || 'Consultation';
+  const dateStr = params.date || '';
+  const timeStr = params.time || '';
+  const doctorLine = params.doctor && params.doctor !== 'Médecin de garde' ? `\n👨‍⚕️ *Médecin :* ${params.doctor}` : '';
+
+  let headerText = `🏥 ${hospCtx.hospitalName}`.slice(0, 60);
+  let bodyText = '';
+  let templateLabel = `Mise à jour RDV ${dept}`;
+
+  switch (params.eventType) {
+    case 'CHECKED_IN':
+      headerText = '✅ Arrivée enregistrée';
+      templateLabel = `Check-in Accueil confirmé (${dept})`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Votre arrivée à l'Accueil de *${hospCtx.hospitalName}* a bien été enregistrée !\n\n` +
+        `🔖 *Réf RDV :* ${rdvRef}\n` +
+        `🏥 *Service :* ${dept}${doctorLine}\n` +
+        (params.note ? `ℹ️ ${params.note}\n` : '') +
+        `\nVous êtes désormais inscrit(e) dans la file de prise en charge. Merci de patienter en salle d'attente.`;
+      break;
+    case 'IN_PROGRESS':
+      headerText = '🩺 Appel Consultation';
+      templateLabel = `Votre consultation commence (${dept})`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Votre médecin est prêt à vous recevoir pour votre consultation !\n\n` +
+        `🔖 *Réf RDV :* ${rdvRef}\n` +
+        `🏥 *Service :* ${dept}${doctorLine}\n` +
+        `\nVeuillez vous présenter au box de consultation.`;
+      break;
+    case 'CONFIRMED':
+      headerText = '✅ RDV Confirmé';
+      templateLabel = `Rendez-vous confirmé le ${dateStr} à ${timeStr}`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Votre rendez-vous à *${hospCtx.hospitalName}* est confirmé par notre service d'Accueil :\n\n` +
+        `🔖 *Réf :* ${rdvRef}\n` +
+        `🏥 *Service :* ${dept}${doctorLine}\n` +
+        `📅 *Date :* ${dateStr} à *${timeStr}*\n\n` +
+        `Présentez-vous à l'Accueil 15 minutes avant l'heure prévue.`;
+      break;
+    case 'POSTPONED':
+    case 'UPDATED':
+      headerText = '📅 RDV Mis à jour';
+      templateLabel = `RDV reprogrammé au ${dateStr} à ${timeStr}`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Votre rendez-vous médical a été mis à jour :\n\n` +
+        `🔖 *Réf :* ${rdvRef}\n` +
+        `🏥 *Service :* ${dept}${doctorLine}\n` +
+        `📅 *Nouvelle date :* ${dateStr} à *${timeStr}*\n` +
+        (params.note ? `📝 *Note :* ${params.note}\n` : '') +
+        `\nEn cas d'empêchement, vous pouvez gérer vos rendez-vous directement ci-dessous.`;
+      break;
+    case 'COMPLETED':
+      headerText = '✔️ Consultation terminée';
+      templateLabel = `Suivi consultation (${dept})`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Merci pour votre visite à *${hospCtx.hospitalName}*.\n` +
+        `Votre rendez-vous *${rdvRef}* (${dept}) a été clôturé.\n\n` +
+        `Nous vous souhaitons un prompt rétablissement ! Vous pouvez planifier un prochain suivi à tout moment sur WhatsApp.`;
+      break;
+    case 'CANCELLED':
+      headerText = '❌ RDV Annulé';
+      templateLabel = `Rendez-vous ${rdvRef} annulé`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Nous vous informons que votre rendez-vous *${rdvRef}* (${dept}, prévu le ${dateStr} à ${timeStr}) a été annulé.\n\n` +
+        `Souhaitez-vous replanifier une nouvelle date ?`;
+      break;
+    case 'REMINDER':
+    default:
+      headerText = '⏰ Rappel de Rendez-vous';
+      templateLabel = `Rappel RDV ${dept} le ${dateStr} à ${timeStr}`;
+      bodyText =
+        `Bonjour *${pName}*,\n\n` +
+        `Rappel de votre rendez-vous à *${hospCtx.hospitalName}* :\n\n` +
+        `🔖 *Réf :* ${rdvRef}\n` +
+        `🏥 *Service :* ${dept}${doctorLine}\n` +
+        `📅 *Date :* ${dateStr} à *${timeStr}*\n\n` +
+        `Présentez-vous à l'Accueil 15 minutes à l'avance muni(e) de cette référence.`;
+      break;
+  }
+
+  const inSession = await hasRecentInboundWhatsAppSession(cleanPhone);
+
+  let sendResult: { sent: boolean; metaMessageId?: string; error?: string };
+  let deliveryMode: 'INTERACTIVE' | 'TEMPLATE' = 'INTERACTIVE';
+
+  if (inSession) {
+    const btns =
+      params.eventType === 'CANCELLED' || params.eventType === 'COMPLETED'
+        ? [
+            { id: 'btn_rdv_start', title: '📅 Nouveau RDV' },
+            { id: 'btn_my_rdv', title: '📋 Mes RDV' }
+          ]
+        : [
+            { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+            { id: 'btn_main_menu', title: '🏠 Accueil' }
+          ];
+    sendResult = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      bodyText,
+      btns,
+      { headerText, footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+  } else {
+    deliveryMode = 'TEMPLATE';
+    const tplName = config.notificationTemplateName || 'smarthosto_notification';
+    sendResult = await sendMetaWhatsAppTemplate(
+      cleanPhone,
+      tplName,
+      'fr',
+      [pName, templateLabel, rdvRef],
+      undefined,
+      config
+    );
+  }
+
+  await logWhatsAppMessage({
+    direction: 'OUTBOUND',
+    staffName: pName,
+    staffRole: 'PATIENT',
+    phone: cleanPhone,
+    message: deliveryMode === 'TEMPLATE' ? `[Modèle ${config.notificationTemplateName || 'smarthosto_notification'}] ${templateLabel} (${rdvRef})` : bodyText,
+    source: 'RDV_UPDATE',
+    metaMessageId: sendResult.metaMessageId
+  });
+
+  return {
+    sent: sendResult.sent,
+    deliveryMode,
+    metaMessageId: sendResult.metaMessageId,
+    error: sendResult.error
+  };
+}
+
 export async function startPatientInteractiveBooking(
   toPhone: string,
   patientName?: string,
-  config?: WhatsAppAgentConfig
-): Promise<{ success: boolean; metaMessageId?: string; error?: string }> {
+  config?: WhatsAppAgentConfig,
+  tenantIdOverride?: string
+): Promise<{ success: boolean; deliveryMode?: 'INTERACTIVE' | 'TEMPLATE'; metaMessageId?: string; error?: string }> {
   const cleanPhone = normalizePhone(toPhone);
   if (!cleanPhone) return { success: false, error: 'Numéro invalide' };
   const currentConfig = config || (await getWhatsAppConfig());
 
-  // Search if patient exists in records
   const existingPatient = await findPatientByPhone(cleanPhone);
-  const resolvedName = patientName || (existingPatient ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim() : '');
+  const hospCtx = await resolveWhatsAppHospitalContext(currentConfig, existingPatient);
+  const resolvedTenant = tenantIdOverride || hospCtx.tenantId;
+  const resolvedName =
+    patientName ||
+    (existingPatient
+      ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
+      : '');
 
   const session: BookingSession = {
     phone: cleanPhone,
     step: 'IDLE',
     patientId: existingPatient?.id || '',
     patientName: resolvedName,
+    patientFirstName: existingPatient?.firstName || '',
+    patientLastName: existingPatient?.lastName || '',
+    tenantId: resolvedTenant,
     updatedAt: new Date().toISOString()
   };
   await saveBookingSession(session);
 
-  const welcomeText = resolvedName
-    ? `Bonjour *${resolvedName}* !\nBienvenue sur l'Accueil de l'Hôpital SMART-HOSTO.\n\nSouhaitez-vous planifier un rendez-vous médical ?`
-    : `Bonjour !\nBienvenue sur l'Accueil de l'Hôpital SMART-HOSTO.\n\nSouhaitez-vous planifier un rendez-vous médical ?`;
+  const inSession = await hasRecentInboundWhatsAppSession(cleanPhone);
 
-  const buttons = [
-    { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-    { id: 'btn_hospital_services', title: '🏥 Nos Services' },
-    { id: 'btn_urgences', title: '🚨 Urgences' }
-  ];
+  if (inSession) {
+    const welcomeText = resolvedName
+      ? `Bonjour *${resolvedName}* !\nBienvenue sur l'Accueil de *${hospCtx.hospitalName}*.\n\nPlanifiez ou consultez vos rendez-vous médicaux directement ci-dessous :`
+      : `Bonjour !\nBienvenue sur l'Accueil de *${hospCtx.hospitalName}*.\n\nPlanifiez ou consultez vos rendez-vous médicaux directement ci-dessous :`;
 
-  const res = await sendMetaWhatsAppButtons(
+    const buttons = [
+      { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+      { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+      { id: 'btn_hospital_services', title: '🏥 Services & Urg.' }
+    ];
+
+    const res = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      welcomeText,
+      buttons,
+      { headerText: `🏥 ${hospCtx.hospitalName}`.slice(0, 60), footerText: 'Accueil & Admissions' },
+      currentConfig
+    );
+
+    await logWhatsAppMessage({
+      direction: 'OUTBOUND',
+      staffName: resolvedName || 'Patient',
+      staffRole: 'PATIENT',
+      phone: cleanPhone,
+      message: welcomeText,
+      source: 'BOOKING_FLOW',
+      metaMessageId: res.metaMessageId
+    });
+
+    return { success: res.sent, deliveryMode: 'INTERACTIVE', metaMessageId: res.metaMessageId, error: res.error };
+  }
+
+  // Outside 24h window: dispatch approved Utility template so Meta delivers to brand-new numbers
+  const tplName = currentConfig.notificationTemplateName || 'smarthosto_notification';
+  const tplRes = await sendMetaWhatsAppTemplate(
     cleanPhone,
-    welcomeText,
-    buttons,
-    { headerText: '🏥 SMART-HOSTO - RDV', footerText: 'Accueil & Admissions' },
+    tplName,
+    'fr',
+    [resolvedName || 'Cher patient', 'Invitation Prise de Rendez-vous Médical', hospCtx.hospitalName],
+    undefined,
     currentConfig
   );
 
@@ -3678,12 +4073,12 @@ export async function startPatientInteractiveBooking(
     staffName: resolvedName || 'Patient',
     staffRole: 'PATIENT',
     phone: cleanPhone,
-    message: welcomeText,
-    source: 'NOTIFICATION',
-    metaMessageId: res.metaMessageId
+    message: `[Modèle ${tplName}] Invitation Prise de Rendez-vous Médical (${hospCtx.hospitalName})`,
+    source: 'BOOKING_FLOW',
+    metaMessageId: tplRes.metaMessageId
   });
 
-  return { success: res.sent, metaMessageId: res.metaMessageId, error: res.error };
+  return { success: tplRes.sent, deliveryMode: 'TEMPLATE', metaMessageId: tplRes.metaMessageId, error: tplRes.error };
 }
 
 export async function handlePatientInteractiveBookingStep(
@@ -3697,102 +4092,301 @@ export async function handlePatientInteractiveBookingStep(
   const cleanPhone = normalizePhone(fromPhone);
   if (!cleanPhone) return false;
 
+  if (config.patientBookingEnabled === false && !staffDoc) {
+    return false;
+  }
+
   let session = await getBookingSession(cleanPhone);
   const lowerText = (textBody || '').trim().toLowerCase();
 
-  // If user is staff and didn't click an interactive booking button, and is not in an active booking flow, let staff AI handle
+  // If user is registered staff and didn't click a booking button and is IDLE, only enter booking on explicit command
   if (staffDoc && !interactiveId && session.step === 'IDLE') {
     const isExplicitBookingIntent =
       lowerText === 'prendre rdv' ||
       lowerText === 'rdv' ||
       lowerText === 'rendez-vous' ||
-      lowerText === 'rendez vous';
+      lowerText === 'rendez vous' ||
+      lowerText === 'mes rdv';
     if (!isExplicitBookingIntent) {
-      return false; // Leave to staff AI
+      return false; // Route to Staff AI Assistant
     }
   }
 
-  // 1. Check if user clicked or typed Main Menu
+  const existingPatient = await findPatientByPhone(cleanPhone);
+  const hospCtx = await resolveWhatsAppHospitalContext(config, existingPatient);
+
+  const logOutboundPatientMsg = async (msgText: string, metaMessageId?: string) => {
+    await logWhatsAppMessage({
+      direction: 'OUTBOUND',
+      staffName: session.patientName || existingPatient?.name || contactName || 'Patient',
+      staffRole: 'PATIENT',
+      phone: cleanPhone,
+      message: msgText,
+      source: 'BOOKING_FLOW',
+      metaMessageId
+    });
+  };
+
+  // 1. Main Menu
   if (interactiveId === 'btn_main_menu' || lowerText === 'menu' || lowerText === 'accueil') {
     await clearBookingSession(cleanPhone);
+    const displayName =
+      existingPatient
+        ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
+        : contactName !== 'Personnel' ? contactName : '';
+    const menuText =
+      (displayName ? `Bonjour *${displayName}* !\n` : `Bonjour !\n`) +
+      `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nComment pouvons-nous vous aider aujourd'hui ?`;
     const buttons = [
       { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-      { id: 'btn_hospital_services', title: '🏥 Nos Services' },
-      { id: 'btn_urgences', title: '🚨 Urgences' }
+      { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+      { id: 'btn_hospital_services', title: '🏥 Services & Urg.' }
     ];
-    await sendMetaWhatsAppButtons(
+    const r = await sendMetaWhatsAppButtons(
       cleanPhone,
-      `Bienvenue sur l'Accueil SMART-HOSTO.\n\nComment pouvons-nous vous aider aujourd'hui ?`,
+      menuText,
       buttons,
-      { headerText: '🏥 Hôpital SMART-HOSTO', footerText: 'Service Numérique Hôpital' },
+      { headerText: `🏥 ${hospCtx.hospitalName}`.slice(0, 60), footerText: 'Accueil & Admissions' },
       config
     );
+    await logOutboundPatientMsg(menuText, r.metaMessageId);
     return true;
   }
 
-  // 2. Cancel request
+  // 2. View My Appointments ("Mes RDV")
+  if (interactiveId === 'btn_my_rdv' || lowerText === 'mes rdv' || lowerText === 'mes rendez-vous' || lowerText === 'mes rendez vous') {
+    const myApps = await findPatientAppointmentsByPhone(cleanPhone, existingPatient?.id);
+    const todayStr = new Date().toISOString().split('T')[0];
+    const activeApps = myApps.filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= todayStr || a.status === 'IN_PROGRESS' || a.status === 'CHECKED_IN'));
+
+    if (activeApps.length === 0) {
+      const emptyText = `Vous n'avez aucun rendez-vous actif ou à venir enregistré pour le numéro +${cleanPhone}.\n\nSouhaitez-vous planifier une consultation ?`;
+      const r = await sendMetaWhatsAppButtons(
+        cleanPhone,
+        emptyText,
+        [
+          { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+          { id: 'btn_main_menu', title: '🏠 Accueil' }
+        ],
+        { headerText: '📋 Mes Rendez-vous', footerText: hospCtx.hospitalName.slice(0, 60) },
+        config
+      );
+      await logOutboundPatientMsg(emptyText, r.metaMessageId);
+      return true;
+    }
+
+    const statusLabel = (st: string) => {
+      switch (st) {
+        case 'PENDING':
+        case 'SCHEDULED':
+          return "⏳ Confirmé — Attendu à l'Accueil";
+        case 'CHECKED_IN':
+          return "✅ Enregistré à l'Accueil";
+        case 'IN_PROGRESS':
+          return '🩺 Consultation en cours';
+        case 'COMPLETED':
+          return '✔️ Terminé';
+        case 'POSTPONED':
+          return '🔄 Reporté';
+        default:
+          return st;
+      }
+    };
+
+    const lines = activeApps.slice(0, 5).map(
+      a =>
+        `• *${a.id}* — *${a.department || a.speciality || 'Consultation'}*\n` +
+        `  📅 ${a.date} à ${a.time || '--:--'}${a.timeSlot ? ` (${a.timeSlot})` : ''}\n` +
+        `  📌 _${statusLabel(a.status)}_`
+    );
+
+    const hasCancellable = activeApps.some(a => a.status === 'PENDING' || a.status === 'SCHEDULED');
+    const summary = `📋 *Vos Rendez-vous à ${hospCtx.hospitalName}*\n\n${lines.join('\n\n')}`;
+    const buttons = hasCancellable
+      ? [
+          { id: 'btn_rdv_start', title: '📅 Nouveau RDV' },
+          { id: 'btn_manage_cancel_rdv', title: '❌ Annuler un RDV' },
+          { id: 'btn_main_menu', title: '🏠 Accueil' }
+        ]
+      : [
+          { id: 'btn_rdv_start', title: '📅 Nouveau RDV' },
+          { id: 'btn_main_menu', title: '🏠 Accueil' }
+        ];
+
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      summary,
+      buttons,
+      { headerText: '📋 Mes Rendez-vous', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(summary, r.metaMessageId);
+    return true;
+  }
+
+  // 2b. Select an existing RDV to cancel
+  if (interactiveId === 'btn_manage_cancel_rdv') {
+    const myApps = await findPatientAppointmentsByPhone(cleanPhone, existingPatient?.id);
+    const cancellable = myApps.filter(a => a.status === 'PENDING' || a.status === 'SCHEDULED').slice(0, 8);
+    if (cancellable.length === 0) {
+      const msgTxt = `Aucun rendez-vous annulable trouvé.`;
+      const r = await sendMetaWhatsAppButtons(
+        cleanPhone,
+        msgTxt,
+        [{ id: 'btn_main_menu', title: '🏠 Accueil' }],
+        { headerText: 'Annulation RDV' },
+        config
+      );
+      await logOutboundPatientMsg(msgTxt, r.metaMessageId);
+      return true;
+    }
+
+    const rows = cancellable.map(a => ({
+      id: `cancel_rdv_${a.id}`,
+      title: `${a.id} (${a.date || ''})`.slice(0, 24),
+      description: `${a.department || a.speciality || 'Consultation'} • ${a.time || ''}`.slice(0, 72)
+    }));
+
+    const msgTxt = `Sélectionnez le rendez-vous que vous souhaitez annuler :`;
+    const r = await sendMetaWhatsAppList(
+      cleanPhone,
+      msgTxt,
+      'Choisir le RDV',
+      [{ title: 'Rendez-vous actifs', rows }],
+      { headerText: '❌ Annuler un RDV', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(msgTxt, r.metaMessageId);
+    return true;
+  }
+
+  // 2c. Execute Patient RDV cancellation
+  if (interactiveId.startsWith('cancel_rdv_')) {
+    const targetRdvId = interactiveId.replace('cancel_rdv_', '');
+    const nowIso = new Date().toISOString();
+    try {
+      const rdvSnap = await getDoc(doc(db, 'appointments', targetRdvId));
+      if (rdvSnap.exists()) {
+        const rdvData = rdvSnap.data() as any;
+        await setDoc(
+          doc(db, 'appointments', targetRdvId),
+          {
+            status: 'CANCELLED',
+            cancelledBy: 'PATIENT_WHATSAPP',
+            cancelledAt: nowIso
+          },
+          { merge: true }
+        );
+
+        const tenantFields = buildTenantStamp(rdvData.clinicId || rdvData.hospital_id || hospCtx.tenantId);
+        await setDoc(doc(collection(db, 'notifications')), {
+          type: 'WHATSAPP_RDV_CANCELLED',
+          category: 'APPOINTMENT',
+          title: 'RDV WhatsApp Annulé',
+          message: `❌ RDV WhatsApp annulé par le patient : ${rdvData.patient || 'Patient'} (${rdvData.department || 'Consultation'} du ${rdvData.date}) [${targetRdvId}]`,
+          module: 'WhatsApp',
+          targetModules: ['Reception', 'Consultation', 'Doctor', 'Dashboard'],
+          rdvId: targetRdvId,
+          patientId: rdvData.patientId || '',
+          patientName: rdvData.patient || 'Patient',
+          phone: cleanPhone,
+          read: false,
+          createdAt: nowIso,
+          ...tenantFields
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('Error cancelling RDV via WhatsApp:', err);
+    }
+
+    const cancelledText = `Votre rendez-vous *${targetRdvId}* a bien été annulé et l'équipe d'Accueil a été notifiée.\n\nVous pouvez planifier un nouveau créneau à tout moment.`;
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      cancelledText,
+      [
+        { id: 'btn_rdv_start', title: '📅 Nouveau RDV' },
+        { id: 'btn_main_menu', title: '🏠 Accueil' }
+      ],
+      { headerText: '✅ RDV Annulé', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(cancelledText, r.metaMessageId);
+    return true;
+  }
+
+  // 3. Cancel in-progress draft booking
   if (interactiveId === 'btn_cancel_rdv' || lowerText === 'annuler') {
     await clearBookingSession(cleanPhone);
-    const buttons = [
-      { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-      { id: 'btn_main_menu', title: '🏠 Accueil' }
-    ];
-    await sendMetaWhatsAppButtons(
+    const cancelDraftText = `Votre démarche de rendez-vous a été annulée.\nVous pouvez reprendre à tout moment en cliquant ci-dessous.`;
+    const r = await sendMetaWhatsAppButtons(
       cleanPhone,
-      `Votre démarche de rendez-vous a été annulée.\nVous pouvez reprendre à tout moment en cliquant ci-dessous.`,
-      buttons,
-      { headerText: 'Annulation RDV', footerText: 'Accueil SMART-HOSTO' },
+      cancelDraftText,
+      [
+        { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+        { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+        { id: 'btn_main_menu', title: '🏠 Accueil' }
+      ],
+      { headerText: 'Annulation', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
+    await logOutboundPatientMsg(cancelDraftText, r.metaMessageId);
     return true;
   }
 
-  // 3. Hospital services overview
+  // 4. Hospital services & emergencies overview
   if (interactiveId === 'btn_hospital_services' || lowerText === 'nos services' || lowerText === 'services') {
     const servicesText =
-      `🏥 *Nos Pôles & Spécialités Médicales*\n\n` +
-      `• *Médecine Générale* : Consultations 24h/24, bilans de santé\n` +
-      `• *Pédiatrie* : Soins enfants & nourrissons, vaccinations\n` +
-      `• *Gynécologie & Maternité* : Suivi de grossesse, accouchements\n` +
-      `• *Cardiologie* : ECG, bilans cardiovasculaires, suivi tension\n` +
-      `• *Chirurgie Dentaire* : Soins, extractions, détartrage\n` +
-      `• *Laboratoire & Analyses* : Prises de sang, bilans biologiques\n\n` +
-      `Souhaitez-vous planifier une consultation ?`;
-    const buttons = [
-      { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-      { id: 'btn_main_menu', title: '🏠 Accueil' }
-    ];
-    await sendMetaWhatsAppButtons(cleanPhone, servicesText, buttons, { headerText: 'Services SMART-HOSTO' }, config);
+      `🏥 *Nos Pôles & Spécialités — ${hospCtx.hospitalName}*\n\n` +
+      BOOKING_DEPARTMENTS.map(d => `• *${d.fullName}* : ${d.description}`).join('\n') +
+      `\n\n🚨 *Urgences 24h/24 & 7j/7* sans rendez-vous.` +
+      (hospCtx.emergencyPhone ? `\n📞 *Standard / Urgences :* ${hospCtx.emergencyPhone}` : '') +
+      `\n📍 *Accueil :* ${hospCtx.hospitalAddress}`;
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      servicesText,
+      [
+        { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+        { id: 'btn_urgences', title: '🚨 Urgences' },
+        { id: 'btn_main_menu', title: '🏠 Accueil' }
+      ],
+      { headerText: 'Services & Urgences', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(servicesText, r.metaMessageId);
     return true;
   }
 
-  // 4. Urgences & Hotline
+  // 5. Urgences & Hotline
   if (interactiveId === 'btn_urgences' || lowerText === 'urgence' || lowerText === 'urgences' || lowerText === 'sos') {
     const urgenceText =
-      `🚨 *Service des Urgences Médicales*\n\n` +
+      `🚨 *Service des Urgences — ${hospCtx.hospitalName}*\n\n` +
       `Le service d'accueil des urgences est ouvert *24h/24 et 7j/7* sans rendez-vous.\n\n` +
-      `📞 *Ligne d'Urgence :* +237 6 81 05 11 23\n` +
-      `📍 *Accès :* Pavillon des Urgences, Entrée Principale\n\n` +
+      (hospCtx.emergencyPhone ? `📞 *Ligne d'Urgence :* ${hospCtx.emergencyPhone}\n` : '') +
+      `📍 *Accès :* ${hospCtx.hospitalAddress}\n\n` +
       `En cas d'urgence vitale, présentez-vous immédiatement à l'accueil des urgences.`;
-    const buttons = [
-      { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-      { id: 'btn_main_menu', title: '🏠 Accueil' }
-    ];
-    await sendMetaWhatsAppButtons(cleanPhone, urgenceText, buttons, { headerText: '🚨 Urgences 24/7' }, config);
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      urgenceText,
+      [
+        { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+        { id: 'btn_main_menu', title: '🏠 Accueil' }
+      ],
+      { headerText: '🚨 Urgences 24/7', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(urgenceText, r.metaMessageId);
     return true;
   }
 
-  // 5. Start Appointment Booking
+  // 6. Start Appointment Booking
   if (
     interactiveId === 'btn_rdv' ||
     interactiveId === 'btn_rdv_start' ||
     lowerText === 'rdv' ||
     lowerText.includes('prendre rdv') ||
     lowerText.includes('rendez-vous') ||
-    lowerText.includes('rendez vous') ||
-    (!staffDoc && session.step === 'IDLE' && (lowerText.includes('consult') || lowerText.includes('docteur') || lowerText.includes('bonjour') || lowerText.includes('salut')))
+    lowerText.includes('rendez vous')
   ) {
-    const existingPatient = await findPatientByPhone(cleanPhone);
     const existingName = existingPatient
       ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
       : contactName !== 'Personnel' ? contactName : '';
@@ -3802,54 +4396,47 @@ export async function handlePatientInteractiveBookingStep(
       step: 'AWAITING_DEPT',
       patientId: existingPatient?.id || '',
       patientName: existingName || '',
+      patientFirstName: existingPatient?.firstName || '',
+      patientLastName: existingPatient?.lastName || '',
+      patientGender: existingPatient?.gender || 'M',
+      tenantId: hospCtx.tenantId,
       updatedAt: new Date().toISOString()
     };
     await saveBookingSession(session);
 
     const greeting = session.patientName ? `Bonjour *${session.patientName}* !\n` : 'Bonjour !\n';
-    const listBody = `${greeting}Veuillez choisir le service médical pour votre rendez-vous :`;
+    const listBody = `${greeting}Veuillez choisir le service médical pour votre rendez-vous à *${hospCtx.hospitalName}* :`;
 
     const sections = [
       {
         title: 'Spécialités Médicales',
-        rows: [
-          { id: 'dept_general', title: 'Médecine Générale', description: 'Consultations courantes, bilans' },
-          { id: 'dept_pediatrie', title: 'Pédiatrie', description: 'Nourrissons, enfants et ados' },
-          { id: 'dept_maternite', title: 'Gynéco & Maternité', description: 'Suivi grossesse, santé femmes' },
-          { id: 'dept_cardiologie', title: 'Cardiologie', description: 'Cœur, hypertension, ECG' },
-          { id: 'dept_ophtalmo', title: 'Ophtalmologie', description: 'Vision, soins des yeux' },
-          { id: 'dept_dentaire', title: 'Chirurgie Dentaire', description: 'Soins dentaires, caries' },
-          { id: 'dept_laboratoire', title: 'Analyses Médicales', description: 'Prises de sang, bilans bio' }
-        ]
+        rows: BOOKING_DEPARTMENTS.map(d => ({
+          id: d.id,
+          title: d.title,
+          description: d.description
+        }))
       }
     ];
 
-    await sendMetaWhatsAppList(
+    const r = await sendMetaWhatsAppList(
       cleanPhone,
       listBody,
       'Choisir le service',
       sections,
-      { headerText: '1/3 • Choix du Service', footerText: 'SMART-HOSTO Rendez-vous' },
+      { headerText: '1/3 • Choix du Service', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
+    await logOutboundPatientMsg(listBody, r.metaMessageId);
     return true;
   }
 
-  // 6. Department selected
+  // 7. Department selected
   if (interactiveId.startsWith('dept_')) {
-    const deptMap: Record<string, string> = {
-      dept_general: 'Médecine Générale',
-      dept_pediatrie: 'Pédiatrie',
-      dept_maternite: 'Gynécologie & Maternité',
-      dept_cardiologie: 'Cardiologie',
-      dept_ophtalmo: 'Ophtalmologie',
-      dept_dentaire: 'Chirurgie Dentaire',
-      dept_laboratoire: 'Analyses Médicales'
-    };
-    const deptName = deptMap[interactiveId] || 'Médecine Générale';
+    const deptObj = BOOKING_DEPARTMENTS.find(d => d.id === interactiveId) || BOOKING_DEPARTMENTS[0];
 
-    session.departmentId = interactiveId;
-    session.departmentName = deptName;
+    session.departmentId = deptObj.id;
+    session.departmentName = deptObj.fullName;
+    session.serviceId = deptObj.serviceId;
     session.step = 'AWAITING_DATE';
     await saveBookingSession(session);
 
@@ -3860,18 +4447,20 @@ export async function handlePatientInteractiveBookingStep(
       description: d.description
     }));
 
-    await sendMetaWhatsAppList(
+    const dateBody = `Service retenu : *${deptObj.fullName}*\n\nPour quel jour souhaitez-vous planifier votre consultation ?`;
+    const r = await sendMetaWhatsAppList(
       cleanPhone,
-      `Service retenu : *${deptName}*\n\nPour quel jour souhaitez-vous planifier votre consultation ?`,
+      dateBody,
       'Choisir une date',
       [{ title: 'Dates Disponibles', rows: dateRows }],
-      { headerText: '2/3 • Choix de la Date', footerText: 'Accueil SMART-HOSTO' },
+      { headerText: '2/3 • Choix de la Date', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
+    await logOutboundPatientMsg(dateBody, r.metaMessageId);
     return true;
   }
 
-  // 7. Date selected
+  // 8. Date selected
   if (interactiveId.startsWith('date_')) {
     const selectedDateStr = interactiveId.replace('date_', '');
     const availableDates = getAvailableBookingDates();
@@ -3889,17 +4478,19 @@ export async function handlePatientInteractiveBookingStep(
       { id: 'slot_14_16', title: '14h00 - 16h00' }
     ];
 
-    await sendMetaWhatsAppButtons(
+    const slotBody = `Service : *${session.departmentName || 'Consultation'}*\nDate : *${dateFormatted}*\n\nChoisissez la tranche horaire souhaitée :`;
+    const r = await sendMetaWhatsAppButtons(
       cleanPhone,
-      `Service : *${session.departmentName || 'Consultation'}*\nDate : *${dateFormatted}*\n\nChoisissez la tranche horaire souhaitée :`,
+      slotBody,
       buttons,
-      { headerText: '3/3 • Créneau Horaire', footerText: 'Accueil SMART-HOSTO' },
+      { headerText: '3/3 • Créneau Horaire', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
+    await logOutboundPatientMsg(slotBody, r.metaMessageId);
     return true;
   }
 
-  // 8. Time slot selected
+  // 9. Time slot selected
   if (interactiveId.startsWith('slot_')) {
     const slotMap: Record<string, { title: string; timeVal: string }> = {
       slot_08_10: { title: '08h00 - 10h00 (Matin)', timeVal: '08:30' },
@@ -3908,10 +4499,10 @@ export async function handlePatientInteractiveBookingStep(
     };
     const slotInfo = slotMap[interactiveId] || { title: '09h00 - 10h00', timeVal: '09:00' };
 
+    session.timeSlotId = interactiveId;
     session.timeSlot = slotInfo.title;
     session.timeVal = slotInfo.timeVal;
 
-    // Check if patient name is already known
     if (session.patientName && session.patientName.trim().length > 2) {
       session.step = 'AWAITING_CONFIRMATION';
       await saveBookingSession(session);
@@ -3921,32 +4512,34 @@ export async function handlePatientInteractiveBookingStep(
         `👤 *Patient :* ${session.patientName}\n` +
         `🏥 *Service :* ${session.departmentName}\n` +
         `📅 *Date :* ${session.appointmentDateFormatted || session.appointmentDate}\n` +
-        `⏰ *Tranche horaire :* ${session.timeSlot}\n` +
+        `⏰ *Créneau :* ${session.timeSlot}\n` +
         `📱 *Téléphone :* +${cleanPhone}\n\n` +
         `Confirmez-vous l'enregistrement de ce rendez-vous ?`;
 
-      const buttons = [
-        { id: 'btn_confirm_rdv', title: '✅ Confirmer' },
-        { id: 'btn_cancel_rdv', title: '❌ Annuler' }
-      ];
-
-      await sendMetaWhatsAppButtons(cleanPhone, summaryText, buttons, { headerText: '📋 Récapitulatif du RDV', footerText: 'SMART-HOSTO' }, config);
+      const r = await sendMetaWhatsAppButtons(
+        cleanPhone,
+        summaryText,
+        [
+          { id: 'btn_confirm_rdv', title: '✅ Confirmer' },
+          { id: 'btn_cancel_rdv', title: '❌ Annuler' }
+        ],
+        { headerText: '📋 Récapitulatif du RDV', footerText: hospCtx.hospitalName.slice(0, 60) },
+        config
+      );
+      await logOutboundPatientMsg(summaryText, r.metaMessageId);
       return true;
     } else {
-      // Need patient name
       session.step = 'AWAITING_NAME';
       await saveBookingSession(session);
 
-      await sendMetaWhatsAppMessage(
-        cleanPhone,
-        `Parfait ! Veuillez saisir votre *Nom et Prénom* complets pour finaliser l'enregistrement de votre rendez-vous :`,
-        config
-      );
+      const askNameMsg = `Parfait ! Veuillez saisir votre *Nom et Prénom* complets pour finaliser l'enregistrement de votre rendez-vous :`;
+      const r = await sendMetaWhatsAppMessage(cleanPhone, askNameMsg, config);
+      await logOutboundPatientMsg(askNameMsg, r.metaMessageId);
       return true;
     }
   }
 
-  // 9. User typed their name
+  // 10. User typed their name
   if (session.step === 'AWAITING_NAME' && textBody && textBody.trim().length > 1) {
     session.patientName = textBody.trim();
     session.step = 'AWAITING_CONFIRMATION';
@@ -3957,114 +4550,179 @@ export async function handlePatientInteractiveBookingStep(
       `👤 *Patient :* ${session.patientName}\n` +
       `🏥 *Service :* ${session.departmentName}\n` +
       `📅 *Date :* ${session.appointmentDateFormatted || session.appointmentDate}\n` +
-      `⏰ *Tranche horaire :* ${session.timeSlot}\n` +
+      `⏰ *Créneau :* ${session.timeSlot}\n` +
       `📱 *Téléphone :* +${cleanPhone}\n\n` +
       `Confirmez-vous l'enregistrement de ce rendez-vous ?`;
 
-    const buttons = [
-      { id: 'btn_confirm_rdv', title: '✅ Confirmer' },
-      { id: 'btn_cancel_rdv', title: '❌ Annuler' }
-    ];
-
-    await sendMetaWhatsAppButtons(cleanPhone, summaryText, buttons, { headerText: '📋 Récapitulatif du RDV', footerText: 'SMART-HOSTO' }, config);
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      summaryText,
+      [
+        { id: 'btn_confirm_rdv', title: '✅ Confirmer' },
+        { id: 'btn_cancel_rdv', title: '❌ Annuler' }
+      ],
+      { headerText: '📋 Récapitulatif du RDV', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(summaryText, r.metaMessageId);
     return true;
   }
 
-  // 10. Confirmation clicked
+  // 11. Confirmation clicked -> Persist Patient + Appointment + Hospital Notification + Audit Log
   if (interactiveId === 'btn_confirm_rdv') {
     const rdvId = `RDV-${Math.floor(10000 + Math.random() * 90000)}`;
     const nowIso = new Date().toISOString();
+    const resolvedTenantId = session.tenantId || hospCtx.tenantId;
+    const tenantFields = buildTenantStamp(resolvedTenantId);
 
-    // Auto-create patient record if not already existing
-    let patId = session.patientId;
+    const fullName = (session.patientName || contactName || 'Patient').trim();
+    const nameParts = fullName.split(/\s+/);
+    const firstName = session.patientFirstName || existingPatient?.firstName || nameParts[0] || '';
+    const lastName = session.patientLastName || existingPatient?.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : nameParts[0] || '');
+
+    // Auto-create patient record stamped with active hospital tenant if not already existing
+    let patId = session.patientId || existingPatient?.id || '';
     if (!patId) {
       patId = `PAT-${Date.now()}`;
-      const nameParts = (session.patientName || 'Patient').split(' ');
       const pDoc = {
         id: patId,
-        name: session.patientName || 'Patient WhatsApp',
-        firstName: nameParts[0] || '',
-        lastName: nameParts.slice(1).join(' ') || nameParts[0] || '',
-        phone: cleanPhone,
-        telephone: cleanPhone,
-        contact: cleanPhone,
-        gender: 'M',
+        patientId: patId,
+        dmeId: patId,
+        name: fullName,
+        firstName,
+        lastName,
+        phone: `+${cleanPhone}`,
+        telephone: `+${cleanPhone}`,
+        contact: `+${cleanPhone}`,
+        gender: session.patientGender || 'M',
         source: 'WHATSAPP_BOOKING',
-        createdAt: nowIso
+        createdAt: nowIso,
+        ...tenantFields
       };
       await setDoc(doc(db, 'patients', patId), pDoc).catch(() => {});
     }
 
-    // Save appointment in Firestore 'appointments'
+    const deptObj = BOOKING_DEPARTMENTS.find(d => d.id === session.departmentId) || BOOKING_DEPARTMENTS[0];
+    const departmentName = session.departmentName || deptObj.fullName;
+    const apptDate = session.appointmentDate || nowIso.split('T')[0];
+    const apptTime = session.timeVal || '09:00';
+    const apptSlot = session.timeSlot || '08h00 - 10h00';
+
+    // Save canonical appointment in Firestore 'appointments' with status 'PENDING' & hospital tenant stamp
     const appointmentDoc = {
       id: rdvId,
       patientId: patId,
-      patient: session.patientName || 'Patient',
-      phone: cleanPhone,
-      contact: cleanPhone,
-      department: session.departmentName || 'Médecine Générale',
-      speciality: session.departmentName || 'Médecine Générale',
-      reason: `Consultation en ${session.departmentName || 'Médecine Générale'} (Réservation WhatsApp)`,
+      dmeId: patId,
+      patient: fullName,
+      firstName,
+      lastName,
+      age: existingPatient?.age ? Number(existingPatient.age) : 30,
+      gender: existingPatient?.gender || session.patientGender || 'M',
+      phone: `+${cleanPhone}`,
+      contact: `+${cleanPhone}`,
+      department: departmentName,
+      service: departmentName,
+      serviceId: session.serviceId || deptObj.serviceId,
+      speciality: departmentName,
+      reason: `Consultation ${departmentName} (Réservation WhatsApp)`,
       doctor: 'Médecin de garde',
+      doctorName: 'Médecin de garde',
       practitionerName: 'Médecin de garde',
-      date: session.appointmentDate || nowIso.split('T')[0],
-      time: session.timeVal || '09:00',
-      timeSlot: session.timeSlot || '08h00 - 10h00',
-      status: 'SCHEDULED',
+      date: apptDate,
+      time: apptTime,
+      timeSlot: apptSlot,
+      status: 'PENDING',
       source: 'WHATSAPP_INTERACTIVE',
-      createdAt: nowIso
+      channel: 'WHATSAPP',
+      whatsappConfirmedAt: nowIso,
+      createdAt: nowIso,
+      ...tenantFields
     };
 
     await setDoc(doc(db, 'appointments', rdvId), appointmentDoc);
 
-    // Add audit log for staff/reception visibility
+    // Real-time Hospital Notification (Accueil + Consultation/Médecins + Dashboard)
+    await setDoc(doc(collection(db, 'notifications')), {
+      type: 'WHATSAPP_RDV',
+      category: 'APPOINTMENT',
+      title: 'Nouveau RDV WhatsApp',
+      message: `📱 Nouveau RDV WhatsApp : ${fullName} — ${departmentName} le ${session.appointmentDateFormatted || apptDate} (${apptSlot}) • Réf: ${rdvId}`,
+      module: 'WhatsApp',
+      targetModules: ['Reception', 'Consultation', 'Doctor', 'Dashboard'],
+      rdvId,
+      patientId: patId,
+      patientName: fullName,
+      phone: `+${cleanPhone}`,
+      department: departmentName,
+      date: apptDate,
+      time: apptTime,
+      timeSlot: apptSlot,
+      source: 'WHATSAPP_INTERACTIVE',
+      read: false,
+      createdAt: nowIso,
+      ...tenantFields
+    }).catch(() => {});
+
+    // Audit log stamped with active tenant
     await setDoc(doc(collection(db, 'audit_logs')), {
       user: `Patient WhatsApp (+${cleanPhone})`,
       role: 'PATIENT',
       date: new Date().toLocaleDateString('fr-FR'),
       time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
       timestamp: nowIso,
-      action: `Nouveau Rendez-vous WhatsApp - ${session.patientName} (${session.departmentName})`,
-      details: { rdvId, date: session.appointmentDate, timeSlot: session.timeSlot },
-      module: 'Reception'
+      action: `Nouveau Rendez-vous WhatsApp - ${fullName} (${departmentName})`,
+      details: { rdvId, patientId: patId, date: apptDate, time: apptTime, timeSlot: apptSlot },
+      module: 'Reception',
+      ...tenantFields
     }).catch(() => {});
 
-    // Clear session
     await clearBookingSession(cleanPhone);
 
     const successText =
-      `🎉 Félicitations *${session.patientName}* !\n\n` +
-      `Votre rendez-vous a été enregistré avec succès dans notre système hospitalier.\n\n` +
-      `🔖 *N° Dossier / Réf :* ${rdvId}\n` +
-      `🏥 *Service :* ${session.departmentName}\n` +
-      `📅 *Date :* ${session.appointmentDateFormatted || session.appointmentDate}\n` +
-      `⏰ *Créneau :* ${session.timeSlot}\n\n` +
-      `📍 *Consignes pour le jour J :*\n` +
-      `Présentez-vous au guichet d'accueil de l'Hôpital SMART-HOSTO 15 minutes à l'avance muni(e) de votre référence *${rdvId}*.\n\n` +
-      `À très bientôt à SMART-HOSTO !`;
+      `🎉 Félicitations *${fullName}* !\n\n` +
+      `Votre rendez-vous est enregistré dans le système de *${hospCtx.hospitalName}* et transmis à notre équipe d'Accueil et au service médical.\n\n` +
+      `🔖 *N° Référence :* ${rdvId}\n` +
+      `🏥 *Service :* ${departmentName}\n` +
+      `📅 *Date :* ${session.appointmentDateFormatted || apptDate}\n` +
+      `⏰ *Créneau :* ${apptSlot}\n` +
+      `📌 *Statut :* Confirmé (En attente d'arrivée à l'Accueil)\n\n` +
+      `📍 *Le jour J :*\n` +
+      `Présentez-vous à l'Accueil 15 minutes à l'avance muni(e) de votre référence *${rdvId}*. Vous recevrez ici une notification dès votre prise en charge !`;
 
-    const buttons = [
-      { id: 'btn_main_menu', title: '🏠 Menu Principal' }
-    ];
-
-    await sendMetaWhatsAppButtons(cleanPhone, successText, buttons, { headerText: '✅ RDV Confirmé !', footerText: 'Hôpital SMART-HOSTO' }, config);
+    const r = await sendMetaWhatsAppButtons(
+      cleanPhone,
+      successText,
+      [
+        { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+        { id: 'btn_main_menu', title: '🏠 Menu Principal' }
+      ],
+      { headerText: '✅ RDV Enregistré !', footerText: hospCtx.hospitalName.slice(0, 60) },
+      config
+    );
+    await logOutboundPatientMsg(successText, r.metaMessageId);
     return true;
   }
 
-  // If not staff, provide general friendly guidance with menu buttons
+  // Unregistered users (patients) always receive the interactive hospital welcome portal
   if (!staffDoc) {
-    const buttons = [
-      { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-      { id: 'btn_hospital_services', title: '🏥 Nos Services' },
-      { id: 'btn_urgences', title: '🚨 Urgences' }
-    ];
-    await sendMetaWhatsAppButtons(
+    const displayName = existingPatient
+      ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
+      : contactName !== 'Personnel' ? contactName : '';
+    const portalText =
+      (displayName ? `Bonjour *${displayName}* !\n` : `Bonjour !\n`) +
+      `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nComment pouvons-nous vous aider aujourd'hui ?`;
+    const r = await sendMetaWhatsAppButtons(
       cleanPhone,
-      `Bonjour ! Bienvenue sur le service d'accueil de l'Hôpital SMART-HOSTO.\n\nComment pouvons-nous vous aider aujourd'hui ?`,
-      buttons,
-      { headerText: '🏥 Hôpital SMART-HOSTO', footerText: 'Accueil & Admissions' },
+      portalText,
+      [
+        { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+        { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+        { id: 'btn_hospital_services', title: '🏥 Services & Urg.' }
+      ],
+      { headerText: `🏥 ${hospCtx.hospitalName}`.slice(0, 60), footerText: 'Accueil & Admissions' },
       config
     );
+    await logOutboundPatientMsg(portalText, r.metaMessageId);
     return true;
   }
 
@@ -4268,28 +4926,17 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             continue;
           }
 
-          if (!staffDoc && !config.allowUnregisteredPreview) {
-            // Welcome patient with interactive portal buttons
+          if (!staffDoc) {
+            // Unregistered numbers are Patients: always route cleanly to the Patient Interactive Portal
             await handlePatientInteractiveBookingStep(
               fromPhone,
               contactName,
               'menu',
               'btn_main_menu',
-              staffDoc,
+              null,
               config
             );
             continue;
-          }
-
-          if (!staffDoc) {
-            staffDoc = {
-              id: 'guest_staff',
-              name: contactName,
-              role: 'MEDECIN',
-              profession: 'Personnel Médical (Aperçu)',
-              phone: fromPhone,
-              quotePartRate: 20
-            };
           }
 
           // 1. Build live staff & hospital context once
@@ -4468,18 +5115,89 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
   }
 });
 
+// 2.4 Meta Cloud API Live Connection & Account Status Endpoint
+app.get(['/api/whatsapp/status', '/whatsapp/status'], async (_req, res) => {
+  try {
+    const config = await getWhatsAppConfig(true);
+    if (!config.accessToken || !config.phoneNumberId) {
+      return res.json({
+        success: true,
+        connected: false,
+        reason: 'Identifiants Meta Cloud API incomplets (Phone Number ID ou Access Token manquant).'
+      });
+    }
+
+    const phoneResp = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(config.phoneNumberId)}?fields=id,verified_name,display_phone_number,quality_rating,messaging_limit_tier,code_verification_status`,
+      { headers: { Authorization: `Bearer ${config.accessToken}` } }
+    );
+    const phoneData: any = await phoneResp.json().catch(() => ({}));
+
+    if (!phoneResp.ok || phoneData?.error) {
+      return res.json({
+        success: true,
+        connected: false,
+        reason: phoneData?.error?.message || `Erreur Meta Graph API (${phoneResp.status})`
+      });
+    }
+
+    let wabaData: any = null;
+    if (config.businessAccountId) {
+      const wabaResp = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(config.businessAccountId)}?fields=id,name,account_review_status,business_verification_status`,
+        { headers: { Authorization: `Bearer ${config.accessToken}` } }
+      );
+      wabaData = await wabaResp.json().catch(() => null);
+    }
+
+    return res.json({
+      success: true,
+      connected: true,
+      phone: {
+        id: phoneData.id,
+        displayPhoneNumber: phoneData.display_phone_number || '',
+        verifiedName: phoneData.verified_name || '',
+        qualityRating: phoneData.quality_rating || 'UNKNOWN',
+        messagingLimitTier: phoneData.messaging_limit_tier || '',
+        codeVerificationStatus: phoneData.code_verification_status || ''
+      },
+      waba: wabaData && !wabaData.error
+        ? {
+            id: wabaData.id,
+            name: wabaData.name || '',
+            accountReviewStatus: wabaData.account_review_status || '',
+            businessVerificationStatus: wabaData.business_verification_status || ''
+          }
+        : null
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, connected: false, error: err?.message });
+  }
+});
+
 // 2.5 Meta WhatsApp Templates Listing Endpoint
 app.get(['/api/whatsapp/templates', '/whatsapp/templates'], async (_req, res) => {
   try {
-    const config = await getWhatsAppConfig();
-    const wabaId = config.businessAccountId || '1635250944216380';
-    if (!config.accessToken) {
-      return res.status(400).json({ error: 'TOKEN_REQUIRED', message: 'Token Meta requis' });
+    const config = await getWhatsAppConfig(true);
+    const wabaId = config.businessAccountId;
+    if (!config.accessToken || !wabaId) {
+      return res.status(400).json({
+        error: 'CONFIG_REQUIRED',
+        message: 'Access Token et WhatsApp Business Account ID (WABA ID) requis pour synchroniser les modèles Meta.'
+      });
     }
-    const response = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates`, {
-      headers: { Authorization: `Bearer ${config.accessToken}` }
-    });
+    const response = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates?fields=name,status,category,language,components,rejected_reason,quality_score&limit=50`,
+      { headers: { Authorization: `Bearer ${config.accessToken}` } }
+    );
     const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || data?.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_TEMPLATE_ERROR',
+        message: data?.error?.message || `Erreur Meta (${response.status})`
+      });
+    }
     return res.json({ success: true, templates: data?.data || [] });
   } catch (err: any) {
     return res.status(500).json({ error: 'TEMPLATE_FETCH_ERROR', message: err?.message });
@@ -4489,7 +5207,7 @@ app.get(['/api/whatsapp/templates', '/whatsapp/templates'], async (_req, res) =>
 // 3. Get & Save WhatsApp Agent Configuration
 app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
   try {
-    const config = await getWhatsAppConfig();
+    const config = await getWhatsAppConfig(true);
     return res.json({
       success: true,
       config: {
@@ -4505,7 +5223,7 @@ app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
 
 app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
   try {
-    const current = await getWhatsAppConfig();
+    const current = await getWhatsAppConfig(true);
     const updated: WhatsAppAgentConfig = {
       enabled: req.body.enabled ?? current.enabled,
       phoneNumberId: req.body.phoneNumberId !== undefined ? String(req.body.phoneNumberId).trim() : current.phoneNumberId,
@@ -4516,18 +5234,25 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
       geminiModel: req.body.geminiModel !== undefined ? String(req.body.geminiModel).trim() : current.geminiModel,
       voiceEnabled: req.body.voiceEnabled !== undefined ? Boolean(req.body.voiceEnabled) : current.voiceEnabled,
       voiceName: req.body.voiceName !== undefined ? String(req.body.voiceName).trim() : current.voiceName,
-      allowUnregisteredPreview: req.body.allowUnregisteredPreview ?? current.allowUnregisteredPreview,
-      documentTemplateName: req.body.documentTemplateName !== undefined ? String(req.body.documentTemplateName).trim() : current.documentTemplateName,
+      allowUnregisteredPreview: false,
+      patientBookingEnabled: req.body.patientBookingEnabled !== undefined ? Boolean(req.body.patientBookingEnabled) : (current.patientBookingEnabled ?? true),
+      documentTemplateName: req.body.documentTemplateName !== undefined ? String(req.body.documentTemplateName).trim() : (current.documentTemplateName || 'smarthosto_document_patient'),
+      notificationTemplateName: req.body.notificationTemplateName !== undefined ? String(req.body.notificationTemplateName).trim() : (current.notificationTemplateName || 'smarthosto_notification'),
+      tenantId: req.body.tenantId !== undefined ? String(req.body.tenantId).trim() : (current.tenantId || ''),
+      hospitalName: req.body.hospitalName !== undefined ? String(req.body.hospitalName).trim() : (current.hospitalName || ''),
+      hospitalAddress: req.body.hospitalAddress !== undefined ? String(req.body.hospitalAddress).trim() : (current.hospitalAddress || ''),
+      emergencyPhone: req.body.emergencyPhone !== undefined ? String(req.body.emergencyPhone).trim() : (current.emergencyPhone || ''),
       systemPrompt: req.body.systemPrompt !== undefined ? String(req.body.systemPrompt).trim() : current.systemPrompt,
       updatedAt: new Date().toISOString()
     };
 
     cachedWhatsAppConfig = updated;
-    setDoc(doc(db, 'whatsapp_config', 'settings'), updated, { merge: true }).catch(() => {});
+    cachedWhatsAppConfigAt = Date.now();
+    await setDoc(doc(db, 'whatsapp_config', 'settings'), updated, { merge: true }).catch(() => {});
 
     return res.json({
       success: true,
-      message: 'Configuration Meta Cloud API & Gemini enregistrée avec succès',
+      message: 'Configuration WhatsApp Production enregistrée avec succès',
       config: {
         ...updated,
         hasAccessToken: Boolean(updated.accessToken),
@@ -4536,126 +5261,6 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'SAVE_CONFIG_ERROR', message: err?.message });
-  }
-});
-
-// 4. Interactive Simulator & Staff Chat Endpoint
-app.post(['/api/whatsapp/simulate', '/whatsapp/simulate'], async (req, res) => {
-  try {
-    const {
-      message,
-      staffId,
-      phone,
-      staffSnapshot,
-      clientContext,
-      sendToRealWhatsApp,
-      audioBase64,
-      audioMimeType
-    } = req.body || {};
-
-    if ((!message || !String(message).trim()) && !audioBase64) {
-      return res.status(400).json({ error: 'EMPTY_MESSAGE', message: 'Le message ou la note vocale est requis.' });
-    }
-
-    const config = await getWhatsAppConfig();
-    let staffDoc = staffSnapshot || (await findStaffByPhoneOrId(phone, staffId));
-
-    if (!staffDoc) {
-      staffDoc = {
-        id: staffId || 'admin_user_1',
-        name: 'Praticien SMART-HOSTO',
-        role: 'MEDECIN',
-        profession: 'Médecin Généraliste',
-        phone: phone || '+237600000000',
-        quotePartRate: 20
-      };
-    }
-
-    const cleanMessage = audioBase64
-      ? (message && String(message).trim() ? String(message).trim() : `[Note vocale de test de ${staffDoc.name}]`)
-      : String(message).trim();
-    const targetPhone = phone || staffDoc.phone || '+237600000000';
-
-    await logWhatsAppMessage({
-      direction: 'INBOUND',
-      staffId: staffDoc.id,
-      staffName: staffDoc.name,
-      staffRole: staffDoc.role,
-      phone: targetPhone,
-      message: cleanMessage,
-      source: 'SIMULATOR'
-    });
-
-    const audioPayload = audioBase64
-      ? {
-          mimeType: audioMimeType || 'audio/webm',
-          base64Data: String(audioBase64).replace(/^data:audio\/[^;]+;base64,/, '')
-        }
-      : null;
-
-    const { reply, modelUsed, contextSummary } = await generateStaffAgentReply(
-      cleanMessage,
-      staffDoc,
-      config,
-      clientContext,
-      audioPayload
-    );
-
-    let audioUrl: string | undefined;
-    if (config.voiceEnabled || audioBase64) {
-      try {
-        const speechBuf = await synthesizeSpeechAudio(
-          reply,
-          config.voiceName || 'Aoede',
-          config.geminiApiKey || process.env.GEMINI_API_KEY || ''
-        );
-        if (speechBuf) {
-          const audioId = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-          audioVoiceCache.set(audioId, {
-            id: audioId,
-            buffer: speechBuf,
-            mimeType: 'audio/wav',
-            createdAt: Date.now()
-          });
-          pruneOldAudioVoiceEntries();
-          audioUrl = `/api/whatsapp/audio/download?id=${encodeURIComponent(audioId)}`;
-        }
-      } catch (synthErr) {
-        console.warn('Simulator speech synthesis error:', synthErr);
-      }
-    }
-
-    let metaDelivery: { sent: boolean; metaMessageId?: string; error?: string } | null = null;
-    if (sendToRealWhatsApp && targetPhone) {
-      metaDelivery = await sendMetaWhatsAppMessage(targetPhone, reply, config);
-    }
-
-    await logWhatsAppMessage({
-      direction: 'OUTBOUND',
-      staffId: staffDoc.id,
-      staffName: staffDoc.name,
-      staffRole: staffDoc.role,
-      phone: targetPhone,
-      message: reply,
-      source: 'SIMULATOR',
-      aiModel: modelUsed,
-      metaMessageId: metaDelivery?.metaMessageId
-    });
-
-    return res.json({
-      success: true,
-      reply,
-      modelUsed,
-      contextSummary,
-      audioUrl,
-      metaDelivery
-    });
-  } catch (err: any) {
-    console.error('WhatsApp simulation error:', err);
-    return res.status(500).json({
-      error: 'SIMULATION_ERROR',
-      message: err?.message || 'Erreur lors de la génération de la réponse IA'
-    });
   }
 });
 
@@ -4711,41 +5316,92 @@ app.post(['/api/whatsapp/send-notification', '/whatsapp/send-notification'], asy
 // 5b. Send Interactive Patient Booking Invitation via Meta Cloud API
 app.post(['/api/whatsapp/send-booking-invitation', '/whatsapp/send-booking-invitation'], async (req, res) => {
   try {
-    const { phone, patientName } = req.body || {};
+    const { phone, patientName, tenantId } = req.body || {};
     if (!phone) {
       return res.status(400).json({ error: 'MISSING_PHONE', message: 'Le numéro de téléphone est obligatoire.' });
     }
 
     const config = await getWhatsAppConfig();
-    const result = await startPatientInteractiveBooking(phone, patientName, config);
+    const result = await startPatientInteractiveBooking(phone, patientName, config, tenantId);
 
     if (!result.success) {
       return res.status(400).json({
         success: false,
         error: 'META_API_ERROR',
-        message: result.error || 'Échec d’envoi de l’invitation interactive WhatsApp'
+        message: result.error || 'Échec d’envoi de l’invitation WhatsApp'
       });
     }
 
+    const cleanNum = normalizePhone(phone);
     return res.json({
       success: true,
+      deliveryMode: result.deliveryMode,
       metaMessageId: result.metaMessageId,
-      message: `Invitation interactive envoyée avec succès à +${normalizePhone(phone)}`
+      message:
+        result.deliveryMode === 'TEMPLATE'
+          ? `Invitation envoyée via modèle Meta approuvé à +${cleanNum} (hors fenêtre 24h — dès réponse du patient, le menu interactif RDV s'ouvrira automatiquement).`
+          : `Menu interactif de prise de RDV envoyé avec succès à +${cleanNum}.`
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'INVITATION_ERROR', message: err?.message });
   }
 });
 
-// 6. Get Recent WhatsApp Agent Logs
+// 5c. Notify Patient on Appointment Status Change (Accueil Check-in, Doctor Consultation, Update, Cancel, Reminder)
+app.post(['/api/whatsapp/notify-appointment-update', '/whatsapp/notify-appointment-update'], async (req, res) => {
+  try {
+    const { phone, patientName, rdvId, eventType, date, time, department, doctor, reason, note } = req.body || {};
+    if (!phone || !eventType) {
+      return res.status(400).json({
+        success: false,
+        error: 'VALIDATION_ERROR',
+        message: 'Le numéro de téléphone et le type d’événement sont obligatoires.'
+      });
+    }
+
+    const result = await notifyPatientAppointmentUpdate({
+      phone,
+      patientName: patientName || 'Patient',
+      rdvId: rdvId || '',
+      eventType,
+      date,
+      time,
+      department,
+      doctor,
+      reason,
+      note
+    });
+
+    if (!result.sent) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_API_ERROR',
+        message: result.error || 'Impossible de notifier le patient sur WhatsApp.'
+      });
+    }
+
+    return res.json({
+      success: true,
+      deliveryMode: result.deliveryMode,
+      metaMessageId: result.metaMessageId,
+      message: `Notification RDV (${eventType}) envoyée au patient +${normalizePhone(phone)}.`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'NOTIFY_RDV_ERROR', message: err?.message });
+  }
+});
+
+// 6. Get Recent WhatsApp Agent Logs (Production logs only)
 app.get(['/api/whatsapp/logs', '/whatsapp/logs'], async (_req, res) => {
   try {
     let logs: Array<any> = [...memoryWhatsAppLogs];
     try {
-      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(50))), 1500);
+      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(100))), 1500);
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
-      [...logs, ...dbLogs].forEach(item => mergedMap.set(item.id, item));
+      [...logs, ...dbLogs].forEach(item => {
+        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+      });
       logs = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
@@ -4753,22 +5409,24 @@ app.get(['/api/whatsapp/logs', '/whatsapp/logs'], async (_req, res) => {
 
     return res.json({
       success: true,
-      logs: logs.slice(0, 50)
+      logs: logs.slice(0, 80)
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'LOGS_ERROR', message: err?.message });
   }
 });
 
-// 7. Get WhatsApp Conversation Threads (for Live Inbox & Handover)
+// 7. Get WhatsApp Conversation Threads (for Live Inbox & Handover — Production threads only)
 app.get(['/api/whatsapp/threads', '/whatsapp/threads'], async (_req, res) => {
   try {
     let logs: Array<any> = [...memoryWhatsAppLogs];
     try {
-      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(150))), 1500);
+      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(200))), 1500);
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
-      [...logs, ...dbLogs].forEach(item => mergedMap.set(item.id, item));
+      [...logs, ...dbLogs].forEach(item => {
+        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+      });
       logs = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
@@ -4777,9 +5435,9 @@ app.get(['/api/whatsapp/threads', '/whatsapp/threads'], async (_req, res) => {
     const threadsMap = new Map<string, any>();
     for (const log of logs) {
       const phone = normalizePhone(log.phone);
-      if (!phone) continue;
+      if (!phone || phone === '237600000000') continue;
       if (!threadsMap.has(phone)) {
-        const handover = memoryHandovers.get(phone) || { mode: 'AI' };
+        const handover = (await getHandoverStatus(phone)) || { mode: 'AI' as const };
         threadsMap.set(phone, {
           phone,
           contactName: log.staffName || `+${phone}`,
@@ -4813,16 +5471,20 @@ app.get(['/api/whatsapp/threads/:phone/messages', '/whatsapp/threads/:phone/mess
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
-    let logs: Array<any> = memoryWhatsAppLogs.filter(l => normalizePhone(l.phone) === cleanPhone);
+    let logs: Array<any> = memoryWhatsAppLogs.filter(
+      l => normalizePhone(l.phone) === cleanPhone && l.source !== 'SIMULATOR'
+    );
 
     try {
       const snap = await withFastTimeout(
-        getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', cleanPhone), limit(100))),
+        getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', cleanPhone), limit(120))),
         1500
       );
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
-      [...logs, ...dbLogs].forEach(item => mergedMap.set(item.id, item));
+      [...logs, ...dbLogs].forEach(item => {
+        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+      });
       logs = Array.from(mergedMap.values());
     } catch {}
 
@@ -4871,6 +5533,14 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
 
     const config = await getWhatsAppConfig();
     const sendRes = await sendMetaWhatsAppMessage(cleanPhone, String(message).trim(), config);
+
+    if (!sendRes.sent) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_API_ERROR',
+        message: sendRes.error || 'Échec d’envoi du message WhatsApp via Meta Cloud API.'
+      });
+    }
 
     const logEntry = await logWhatsAppMessage({
       direction: 'OUTBOUND',

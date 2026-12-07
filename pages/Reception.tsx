@@ -10,7 +10,7 @@ import {
   User as UserIcon, ArrowRightLeft,
   Scale, Thermometer, Info, Award, Settings,
   TrendingUp, Home, Loader2, ArrowLeft, History,
-  Bed, Syringe, Sparkles, Lock, Mail, Phone, Shield, ShieldCheck, Key, Edit3
+  Bed, Syringe, Sparkles, Lock, Mail, Phone, Shield, ShieldCheck, Key, Edit3, MessageSquare, Bell, XCircle
 } from 'lucide-react';
 import { Patient, VisitMotif, Role, User as UserType, PatientStatus, LabExamRequest, PaymentRequest, Service, MedicalAct } from '../types';
 import LabExamRequestForm from '../components/LabExamRequestForm';
@@ -51,6 +51,7 @@ import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
+import { getApiUrl } from '../src/utils/apiConfig';
 
 interface ReceptionProps {
   user?: UserType;
@@ -1009,7 +1010,24 @@ const Reception: React.FC<ReceptionProps> = ({
   const [soinsSearchQuery, setSoinsSearchQuery] = useState('');
   const [showRdvQueue, setShowRdvQueue] = useState(false);
   const [rdvSearchQuery, setRdvSearchQuery] = useState('');
+  const [rdvViewFilter, setRdvViewFilter] = useState<'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL'>('UPCOMING');
   const [checkingInRdvId, setCheckingInRdvId] = useState<string | null>(null);
+  const [notifyingRdvId, setNotifyingRdvId] = useState<string | null>(null);
+  const [cancelRdvModalTarget, setCancelRdvModalTarget] = useState<any | null>(null);
+
+  useEffect(() => {
+    const handleOpenRdv = () => {
+      setShowRdvQueue(true);
+    };
+    window.addEventListener('open-reception-rdv', handleOpenRdv);
+    return () => window.removeEventListener('open-reception-rdv', handleOpenRdv);
+  }, []);
+
+  useEffect(() => {
+    if ((activeTab as string) === 'rdv') {
+      setShowRdvQueue(true);
+    }
+  }, [activeTab]);
 
   const renderStepper = (activeStep: 1 | 2 | 3) => {
     const steps = [
@@ -1688,12 +1706,140 @@ const Reception: React.FC<ReceptionProps> = ({
     return checkConsultationValidity(currentPatient, selectedMotif);
   }, [currentPatient, selectedMotif, paymentRequests]);
 
+  const isRdvPending = (a: any) => a?.status === 'PENDING' || a?.status === 'SCHEDULED';
+  const isWhatsAppRdv = (a: any) =>
+    a?.source === 'WHATSAPP_INTERACTIVE' || a?.source === 'WHATSAPP' || a?.channel === 'WHATSAPP';
+
   const todaysAppointments = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
     return (appointments || [])
       .filter(a => a.date === todayStr && a.status !== 'CANCELLED')
       .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
   }, [appointments]);
+
+  const upcomingAppointments = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return (appointments || [])
+      .filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= todayStr || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS'))
+      .sort((a, b) => {
+        const dc = String(a.date || '').localeCompare(String(b.date || ''));
+        if (dc !== 0) return dc;
+        return String(a.time || '').localeCompare(String(b.time || ''));
+      });
+  }, [appointments]);
+
+  const whatsappAppointments = useMemo(() => {
+    return (appointments || [])
+      .filter(a => isWhatsAppRdv(a) && a.status !== 'CANCELLED')
+      .sort((a, b) => {
+        const dc = String(b.date || '').localeCompare(String(a.date || ''));
+        if (dc !== 0) return dc;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+  }, [appointments]);
+
+  const displayedRdvList = useMemo(() => {
+    if (rdvViewFilter === 'TODAY') return todaysAppointments;
+    if (rdvViewFilter === 'UPCOMING') return upcomingAppointments;
+    if (rdvViewFilter === 'WHATSAPP') return whatsappAppointments;
+    return (appointments || [])
+      .filter(a => a.status !== 'CANCELLED')
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }, [rdvViewFilter, todaysAppointments, upcomingAppointments, whatsappAppointments, appointments]);
+
+  const handleSendRdvWhatsAppReminder = async (rdv: any) => {
+    const targetPhone = rdv.phone || rdv.contact || patients.find(p => p.id === rdv.patientId || p.patientId === rdv.patientId)?.phone;
+    if (!targetPhone) {
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: { message: `Aucun numéro WhatsApp renseigné pour ${rdv.patient}.`, type: 'error' }
+      }));
+      return;
+    }
+    setNotifyingRdvId(rdv.id);
+    try {
+      const res = await fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: targetPhone,
+          patientName: rdv.patient || `${rdv.lastName || ''} ${rdv.firstName || ''}`.trim(),
+          rdvId: rdv.id,
+          eventType: 'REMINDER',
+          date: rdv.date,
+          time: rdv.time,
+          department: rdv.department || rdv.speciality || rdv.service || 'Consultation',
+          doctor: rdv.doctor
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        window.dispatchEvent(new CustomEvent('app-notification', {
+          detail: `✓ Rappel WhatsApp envoyé à ${rdv.patient} (${targetPhone}).`
+        }));
+      } else {
+        window.dispatchEvent(new CustomEvent('app-notification', {
+          detail: { message: data.message || "Échec d'envoi du rappel WhatsApp.", type: 'error' }
+        }));
+      }
+    } catch {
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: { message: "Erreur réseau lors de l'envoi du rappel WhatsApp.", type: 'error' }
+      }));
+    } finally {
+      setNotifyingRdvId(null);
+    }
+  };
+
+  const handleCancelAppointmentFromReception = async (rdv: any) => {
+    setCheckingInRdvId(rdv.id);
+    try {
+      const nowIso = new Date().toISOString();
+      await Promise.all([
+        setDoc(doc(db, 'appointments', rdv.id), sanitizeData({
+          status: 'CANCELLED',
+          cancelledBy: user?.name || user?.username || 'Agent Accueil',
+          cancelledAt: nowIso
+        }), { merge: true }),
+        setDoc(doc(collection(db, 'notifications')), sanitizeData(stampTenantData({
+          type: 'RDV_CANCELLED',
+          category: 'APPOINTMENT',
+          message: `❌ Rendez-vous annulé par l'Accueil : ${rdv.patient || 'Patient'} (${rdv.date} ${rdv.time || ''}) [${rdv.id}]`,
+          module: 'Reception',
+          targetModules: ['Consultation', 'Doctor', 'Dashboard'],
+          rdvId: rdv.id,
+          patientId: rdv.patientId || '',
+          read: false,
+          createdAt: nowIso
+        }, user, establishment)))
+      ]);
+
+      const targetPhone = rdv.phone || rdv.contact || patients.find(p => p.id === rdv.patientId || p.patientId === rdv.patientId)?.phone;
+      if (targetPhone) {
+        fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: targetPhone,
+            patientName: rdv.patient,
+            rdvId: rdv.id,
+            eventType: 'CANCELLED',
+            date: rdv.date,
+            time: rdv.time,
+            department: rdv.department || rdv.speciality || 'Consultation'
+          })
+        }).catch(() => {});
+      }
+
+      setCancelRdvModalTarget(null);
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: `Rendez-vous ${rdv.id} annulé${targetPhone ? ' et patient notifié sur WhatsApp' : ''}.`
+      }));
+    } catch (err) {
+      console.error('Erreur annulation RDV:', err);
+    } finally {
+      setCheckingInRdvId(null);
+    }
+  };
 
   const handleCheckInAppointment = async (rdv: any) => {
     if (!permissions.canWrite || checkingInRdvId) return;
@@ -1842,12 +1988,15 @@ const Reception: React.FC<ReceptionProps> = ({
           paymentRequestId: createdReq?.id || ''
         }), { merge: true }),
         setDoc(doc(collection(db, 'notifications')), sanitizeData(stampTenantData({
-          message: `✅ Patient RDV arrivé : ${fullName} (Check-in Accueil -> ${queueEntry.service})`,
+          type: 'RDV_CHECKED_IN',
+          category: 'APPOINTMENT',
+          message: `✅ Patient RDV arrivé : ${fullName} (Check-in Accueil -> ${queueEntry.service})${isWhatsAppRdv(rdv) ? ' [WhatsApp]' : ''}`,
           module: 'Reception',
           targetModules: ['Consultation', 'Doctor', 'SoinsInfirmiers'],
           rdvId: rdv.id,
           visite_id: activeVisiteId,
           patientId: pid,
+          read: false,
           createdAt: new Date().toISOString(),
         }, user, establishment))),
         logAudit('Check-in Rendez-vous (Accueil)', {
@@ -1858,6 +2007,28 @@ const Reception: React.FC<ReceptionProps> = ({
           bypassCashier
         })
       ]);
+
+      // Automatically notify patient on WhatsApp that their arrival is registered
+      const patientWaPhone = rdv.phone || rdv.contact || matchedPatient.phone;
+      if (patientWaPhone) {
+        fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: patientWaPhone,
+            patientName: fullName,
+            rdvId: rdv.id,
+            eventType: 'CHECKED_IN',
+            date: rdv.date,
+            time: rdv.time,
+            department: rdv.department || rdv.speciality || queueEntry.service,
+            doctor: rdv.doctor,
+            note: bypassCashier
+              ? 'Vous êtes orienté(e) directement vers le triage / consultation.'
+              : `Merci de passer au guichet Caisse (${fee.toLocaleString()} FCFA) avant la consultation.`
+          })
+        }).catch(() => {});
+      }
 
       window.dispatchEvent(new CustomEvent('app-notification', {
         detail: validity.isFreeFollowUp
@@ -2071,7 +2242,7 @@ const Reception: React.FC<ReceptionProps> = ({
       const todayStr = new Date().toISOString().split('T')[0];
       const fullNameNorm = `${p.lastName || ''} ${p.firstName || ''}`.trim().toLowerCase();
       const matchedRdv = (appointments || []).find((a: any) => {
-        if (a.date !== todayStr || a.status !== 'PENDING') return false;
+        if (a.date !== todayStr || !isRdvPending(a)) return false;
         if (a.patientId && (a.patientId === p.id || a.patientId === p.patientId)) return true;
         const rdvName = String(a.patient || `${a.lastName || ''} ${a.firstName || ''}`).trim().toLowerCase();
         return fullNameNorm.length > 2 && rdvName === fullNameNorm;
@@ -3062,7 +3233,7 @@ const Reception: React.FC<ReceptionProps> = ({
             {[
               { id: 'dashboard', label: 'Dashboard' },
               { id: 'triage', label: `Admissions (${globalWaitingQueue.filter(q => q.status === 'waiting' || q.status === 'waiting_triage').length})` },
-              { id: 'rdv', label: `Rendez-vous du jour (${todaysAppointments.filter(a => a.status === 'PENDING').length})` },
+              { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a)).length})` },
               { id: 'sorties', label: `Sorties (${patientsToDischarge.length})` },
               { id: 'historique', label: 'Archives & Historique' }
             ].map(tab => {
@@ -3111,44 +3282,85 @@ const Reception: React.FC<ReceptionProps> = ({
           <div className={`p-5 sm:p-6 rounded-2xl border shadow-xs ${
             theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
           }`}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-blue-600 text-white rounded-xl flex items-center justify-center shrink-0">
                   <Calendar size={20} />
                 </div>
                 <div>
-                  <h2 className="text-lg font-black tracking-tight">Rendez-vous du jour — Check-in Accueil</h2>
+                  <h2 className="text-lg font-black tracking-tight flex items-center gap-2 flex-wrap">
+                    <span>Rendez-vous & Réservations WhatsApp — Check-in Accueil</span>
+                    {whatsappAppointments.filter(a => isRdvPending(a)).length > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+                        <MessageSquare size={11} /> {whatsappAppointments.filter(a => isRdvPending(a)).length} WhatsApp en attente
+                      </span>
+                    )}
+                  </h2>
                   <p className="text-xs text-slate-500 font-medium">
-                    Tout patient ayant rendez-vous doit être enregistré à l'Accueil avant d'apparaître dans la file du médecin.
+                    Enregistrez l'arrivée des patients (RDV internes ou pris sur WhatsApp). Le patient et le médecin sont notifiés en temps réel.
                   </p>
                 </div>
               </div>
-              <div className="relative w-full sm:w-72">
+              <div className="relative w-full lg:w-72">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                 <input
                   type="text"
                   value={rdvSearchQuery}
                   onChange={(e) => setRdvSearchQuery(e.target.value)}
-                  placeholder="Rechercher patient, motif..."
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                  placeholder="Rechercher patient, réf, service..."
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
                 />
               </div>
             </div>
 
-            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-              {todaysAppointments
+            {/* Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2 pt-3 pb-1">
+              {[
+                { id: 'UPCOMING', label: `À venir (${upcomingAppointments.length})` },
+                { id: 'TODAY', label: `Aujourd'hui (${todaysAppointments.length})` },
+                { id: 'WHATSAPP', label: `WhatsApp (${whatsappAppointments.length})` },
+                { id: 'ALL', label: `Tous (${appointments.filter(a => a.status !== 'CANCELLED').length})` }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setRdvViewFilter(tab.id as any)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                    rdvViewFilter === tab.id
+                      ? tab.id === 'WHATSAPP'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-blue-600 text-white shadow-xs'
+                      : theme === 'dark'
+                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+              {displayedRdvList
                 .filter(rdv => {
                   if (!rdvSearchQuery.trim()) return true;
                   const q = rdvSearchQuery.toLowerCase().trim();
                   const pName = `${rdv.lastName || ''} ${rdv.firstName || ''} ${rdv.patient || ''}`.toLowerCase();
-                  return pName.includes(q) || (rdv.reason || rdv.motif || '').toLowerCase().includes(q) || (rdv.patientId || '').toLowerCase().includes(q);
+                  return (
+                    pName.includes(q) ||
+                    (rdv.reason || rdv.motif || '').toLowerCase().includes(q) ||
+                    (rdv.department || rdv.speciality || '').toLowerCase().includes(q) ||
+                    (rdv.id || '').toLowerCase().includes(q) ||
+                    (rdv.patientId || '').toLowerCase().includes(q) ||
+                    (rdv.phone || '').includes(q)
+                  );
                 })
                 .map((rdv, idx) => {
                   const matchedPatient = patients.find(p => p.id === rdv.patientId || p.patientId === rdv.patientId) || {
                     id: rdv.patientId,
                     patientId: rdv.patientId
                   } as Patient;
-                  const reasonStr = (rdv.reason || rdv.motif || rdv.service || 'Consultation').toLowerCase();
+                  const reasonStr = (rdv.reason || rdv.motif || rdv.department || rdv.service || 'Consultation').toLowerCase();
                   const matchedMotif = activeMotifs.find(m =>
                     (m.category === 'CONSULTATIONS' || m.serviceId === 'SRV-CONSULTATION') &&
                     ((m.label || '').toLowerCase() === reasonStr ||
@@ -3158,24 +3370,36 @@ const Reception: React.FC<ReceptionProps> = ({
                   const validity = checkConsultationValidity(matchedPatient, matchedMotif);
                   const isCheckedIn = rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS' || rdv.status === 'COMPLETED';
                   const isProcessingRdv = checkingInRdvId === rdv.id;
+                  const fromWhatsApp = isWhatsAppRdv(rdv);
+                  const rdvPhone = rdv.phone || rdv.contact || (matchedPatient as any)?.phone || '';
 
                   return (
-                    <div key={rdv.id || idx} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div key={rdv.id || idx} className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
-                        <div className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs font-black text-slate-700 font-mono shrink-0">
-                          {rdv.time || '--:--'}
+                        <div className={`px-2.5 py-1.5 rounded-xl text-center shrink-0 border ${
+                          fromWhatsApp
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                            : 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200'
+                        }`}>
+                          <div className="text-xs font-black font-mono">{rdv.time || '--:--'}</div>
+                          <div className="text-[9px] font-mono opacity-80">{rdv.date || ''}</div>
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
-                              {rdv.lastName || rdv.patient || 'Patient'} {rdv.firstName || ''}
+                              {rdv.patient || `${rdv.lastName || ''} ${rdv.firstName || ''}`.trim() || 'Patient'}
                             </p>
-                            {rdv.patientId && (
-                              <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">{rdv.patientId}</span>
+                            {fromWhatsApp && (
+                              <span className="text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                                <MessageSquare size={10} /> WhatsApp
+                              </span>
                             )}
+                            <span className="text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
+                              {rdv.id}
+                            </span>
                             {validity.isFreeFollowUp ? (
                               <span className="text-[10px] font-black uppercase bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
-                                ✓ Suivi / Contrôle Gratuit ({validity.validiteJours}j)
+                                ✓ Suivi Gratuit ({validity.validiteJours}j)
                               </span>
                             ) : (
                               <span className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
@@ -3183,38 +3407,107 @@ const Reception: React.FC<ReceptionProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Motif : <strong className="text-slate-700 dark:text-slate-300">{rdv.reason || rdv.motif || 'Consultation'}</strong>
-                            {rdv.doctorName && <> • Médecin : <strong className="text-slate-700 dark:text-slate-300">{rdv.doctorName}</strong></>}
+                          <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                            <span>
+                              Service / Motif : <strong className="text-slate-700 dark:text-slate-300">{rdv.department || rdv.speciality || rdv.reason || rdv.motif || 'Consultation'}</strong>
+                            </span>
+                            {rdv.timeSlot && <span>• Créneau : <strong>{rdv.timeSlot}</strong></span>}
+                            {(rdv.doctorName || rdv.doctor) && <span>• Médecin : <strong className="text-slate-700 dark:text-slate-300">{rdv.doctorName || rdv.doctor}</strong></span>}
+                            {rdvPhone && <span className="font-mono text-emerald-600">• 📱 {rdvPhone}</span>}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isCheckedIn ? (
-                          <span className="px-3.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5">
-                            <CheckCircle2 size={14} /> Arrivée Enregistrée
-                          </span>
-                        ) : (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {rdvPhone && !isCheckedIn && (
                           <button
                             type="button"
-                            disabled={!permissions.canWrite || isProcessingRdv}
-                            onClick={() => handleCheckInAppointment(rdv)}
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                            disabled={notifyingRdvId === rdv.id}
+                            onClick={() => handleSendRdvWhatsAppReminder(rdv)}
+                            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            title="Envoyer un rappel WhatsApp au patient"
                           >
-                            {isProcessingRdv ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
-                            <span>Enregistrer l'arrivée</span>
+                            {notifyingRdvId === rdv.id ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />}
+                            <span>Rappel WA</span>
                           </button>
+                        )}
+                        {isCheckedIn ? (
+                          <span className="px-3.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5">
+                            <CheckCircle2 size={14} />
+                            {rdv.status === 'IN_PROGRESS' ? 'En consultation' : rdv.status === 'COMPLETED' ? 'Terminé' : 'Arrivée Enregistrée'}
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={!permissions.canWrite || isProcessingRdv}
+                              onClick={() => handleCheckInAppointment(rdv)}
+                              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                            >
+                              {isProcessingRdv ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
+                              <span>Enregistrer l'arrivée</span>
+                            </button>
+                            {permissions.canWrite && (
+                              <button
+                                type="button"
+                                disabled={isProcessingRdv}
+                                onClick={() => setCancelRdvModalTarget(rdv)}
+                                className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl transition-all cursor-pointer"
+                                title="Annuler ce rendez-vous"
+                              >
+                                <XCircle size={15} />
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
                   );
                 })}
-              {todaysAppointments.length === 0 && (
+              {displayedRdvList.length === 0 && (
                 <div className="py-12 text-center text-slate-400 text-xs font-semibold">
-                  Aucun rendez-vous prévu pour aujourd'hui.
+                  Aucun rendez-vous trouvé pour ce filtre.
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Confirmation Modal: Cancel Appointment from Reception */}
+      {cancelRdvModalTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className={`rounded-3xl border shadow-2xl w-full max-w-md p-6 space-y-4 ${theme === 'dark' ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <XCircle size={20} />
+              </div>
+              <div>
+                <h3 className="text-base font-black">Annuler ce rendez-vous ?</h3>
+                <p className="text-xs text-slate-500">
+                  {cancelRdvModalTarget.patient} • {cancelRdvModalTarget.date} à {cancelRdvModalTarget.time} ({cancelRdvModalTarget.id})
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Le rendez-vous sera marqué comme annulé pour l'Accueil et le médecin. Si le patient dispose d'un numéro WhatsApp, il recevra automatiquement une notification d'annulation.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCancelRdvModalTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Conserver
+              </button>
+              <button
+                type="button"
+                disabled={checkingInRdvId === cancelRdvModalTarget.id}
+                onClick={() => handleCancelAppointmentFromReception(cancelRdvModalTarget)}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                Confirmer l'annulation
+              </button>
             </div>
           </div>
         </div>
@@ -3227,6 +3520,11 @@ const Reception: React.FC<ReceptionProps> = ({
           globalWaitingQueue={globalWaitingQueue}
           patientsToDischarge={patientsToDischarge}
           paymentRequests={paymentRequests}
+          appointments={appointments}
+          onOpenRdv={(filter) => {
+            if (filter) setRdvViewFilter(filter);
+            setShowRdvQueue(true);
+          }}
           onFilterClick={handleDashboardFilterClick}
           activeFilter={dashboardFilter || undefined}
         >
@@ -3460,7 +3758,7 @@ const Reception: React.FC<ReceptionProps> = ({
                         const patientAppointment = appointments.find(a => 
                           (a.patientId === p.id || a.patientId === p.patientId) && 
                           a.date === today && 
-                          (a.status === 'PENDING' || a.status === 'IN_PROGRESS')
+                          (a.status === 'PENDING' || a.status === 'SCHEDULED' || a.status === 'IN_PROGRESS')
                         );
 
                         return (

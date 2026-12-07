@@ -31,7 +31,7 @@ import { useHospitalLicense } from './hooks/useHospitalLicense';
 import { useCustomRoles } from './hooks/useCustomRoles';
 import { auth, db } from './src/firebase';
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { collection, query, onSnapshot, orderBy, doc, getDoc } from 'firebase/firestore';
+import { collection, query, onSnapshot, orderBy, doc, getDoc, limit } from 'firebase/firestore';
 import { applyTheme } from './constants/themes';
 import { getActiveTenantId, belongsToTenant } from './src/utils/tenant';
 import { useFestiveAmbiance } from './contexts/FestiveAmbianceContext';
@@ -248,7 +248,12 @@ const App: React.FC = () => {
         setCurrentModule(targetRole);
 
         if (targetTab) {
-          if (targetRole === Role.RECEPTION) setActiveReceptionTab(targetTab);
+          if (targetRole === Role.RECEPTION) {
+            setActiveReceptionTab(targetTab);
+            if (targetTab === 'rdv') {
+              setTimeout(() => window.dispatchEvent(new CustomEvent('open-reception-rdv')), 80);
+            }
+          }
           else if (targetRole === Role.DOCTOR) setActiveConsultationTab(targetTab);
           else if (targetRole === Role.NURSE) setActiveNurseTab(targetTab);
           else if (targetRole === Role.INPATIENT || targetRole === 'HOSPITALISATION') setActiveInpatientTab(targetTab);
@@ -352,6 +357,60 @@ const App: React.FC = () => {
       console.error("Error setting up service_queues snapshot:", e);
     }
   }, [activeTenantId]);
+
+  // Global Real-time Firestore Notifications Watcher (Live Toast for WhatsApp RDV & Check-ins)
+  const seenNotificationIdsRef = React.useRef<Set<string>>(new Set());
+  const notifInitializedRef = React.useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!user) return;
+    seenNotificationIdsRef.current = new Set();
+    notifInitializedRef.current = false;
+
+    const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(25));
+    const unsubscribe = onSnapshot(
+      q,
+      snapshot => {
+        if (!notifInitializedRef.current) {
+          snapshot.docs.forEach(d => seenNotificationIdsRef.current.add(d.id));
+          notifInitializedRef.current = true;
+          return;
+        }
+
+        const nowMs = Date.now();
+        snapshot.docChanges().forEach(change => {
+          if (change.type !== 'added') return;
+          const id = change.doc.id;
+          if (seenNotificationIdsRef.current.has(id)) return;
+          seenNotificationIdsRef.current.add(id);
+
+          const data = change.doc.data() as any;
+          if (!belongsToTenant(data, activeTenantId)) return;
+          if (!data.message) return;
+
+          const createdMs = data.createdAt ? new Date(data.createdAt).getTime() : nowMs;
+          if (nowMs - createdMs > 5 * 60 * 1000) return;
+
+          const isWaRdv =
+            data.type === 'WHATSAPP_RDV' ||
+            data.type === 'WHATSAPP_RDV_CANCELLED' ||
+            data.source === 'WHATSAPP_INTERACTIVE';
+
+          window.dispatchEvent(
+            new CustomEvent('app-notification', {
+              detail: {
+                message: data.message,
+                type: data.type === 'WHATSAPP_RDV_CANCELLED' ? 'error' : isWaRdv ? 'info' : 'success'
+              }
+            })
+          );
+        });
+      },
+      err => console.warn('Error listening to Firestore notifications:', err)
+    );
+
+    return () => unsubscribe();
+  }, [user, activeTenantId]);
 
   // Global state for financial flow (Strict Tenant Isolation)
   const [paymentRequests, setPaymentRequests] = useState<any[]>([]);

@@ -37,6 +37,7 @@ import {
 } from '../src/utils/hospitalisation';
 import { findActiveVisitForPatient, flagActiveVisitForUrgences } from '../src/utils/visitCycle';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
+import { getApiUrl } from '../src/utils/apiConfig';
 
 interface ConsultationProps {
   user?: UserType;
@@ -115,7 +116,28 @@ const Consultation: React.FC<ConsultationProps> = ({
     (async () => {
       if (rdv.id) {
         try {
-          await updateDoc(doc(db, 'appointments', rdv.id), { status: 'IN_PROGRESS' });
+          await updateDoc(doc(db, 'appointments', rdv.id), {
+            status: 'IN_PROGRESS',
+            doctor: user?.name || rdv.doctor || 'Médecin',
+            doctorId: user?.id || rdv.doctorId || ''
+          });
+          const waPhone = rdv.phone || rdv.contact;
+          if (waPhone) {
+            fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                phone: waPhone,
+                patientName: rdv.patient || `${rdv.lastName || ''} ${rdv.firstName || ''}`.trim(),
+                rdvId: rdv.id,
+                eventType: 'IN_PROGRESS',
+                date: rdv.date,
+                time: rdv.time,
+                department: rdv.department || rdv.speciality || 'Consultation',
+                doctor: user?.name || rdv.doctor
+              })
+            }).catch(() => {});
+          }
         } catch (err) {
           console.error("Error updating appointment status on start:", err);
         }
@@ -2832,7 +2854,7 @@ const Consultation: React.FC<ConsultationProps> = ({
               {[
                 { id: 'dashboard', label: 'Dashboard' },
                 { id: 'WAITING_ROOM', label: `Attente (${consultationWaitingQueue.length})` },
-                { id: 'APPOINTMENTS', label: `RDV (${appointments.filter(a => a.date === new Date().toISOString().split('T')[0] && (a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || a.status === 'COMPLETED' || Boolean(a.checkedInAt))).length})` },
+                { id: 'APPOINTMENTS', label: `RDV (${appointments.filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && (!a.date || a.date >= new Date().toISOString().split('T')[0] || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS')).length})` },
                 { id: 'HISTORY', label: 'Archives & Historique' }
               ].map(tab => (
                 <button
@@ -2859,7 +2881,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             <ConsultationDashboard 
               theme={theme} 
               waitingQueue={consultationWaitingQueue} 
-              appointments={appointments.filter(a => a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || a.status === 'COMPLETED' || Boolean(a.checkedInAt))} 
+              appointments={appointments.filter(a => a.status !== 'CANCELLED')} 
               hospitalizedCount={hospitalizedPatients.length}
               paymentRequests={paymentRequests}
               onNavigateMenu={(menu) => setActiveMenu(menu as any)}

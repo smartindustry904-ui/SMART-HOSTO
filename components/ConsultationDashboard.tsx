@@ -1,6 +1,6 @@
 
 import React, { useMemo } from 'react';
-import { Users, Clock, Calendar, Activity, TrendingUp, AlertCircle, CheckCircle, Lock, Zap } from 'lucide-react';
+import { Users, Clock, Calendar, Activity, CheckCircle, Lock, Zap, MessageSquare } from 'lucide-react';
 import StatCard from './StatCard';
 
 interface ConsultationDashboardProps {
@@ -49,15 +49,20 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
     }
     return false;
   };
-  const validatedAppointments = useMemo(
-    () => (appointments || []).filter(a => a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || a.status === 'COMPLETED' || Boolean(a.checkedInAt)),
-    [appointments]
-  );
+  const activeAppointments = useMemo(() => {
+    const today = new Date().toISOString().split('T')[0];
+    return (appointments || [])
+      .filter(a => a.status !== 'CANCELLED' && (!a.date || a.date >= today || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS'))
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || '')));
+  }, [appointments]);
 
   const stats = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
     const queueCount = waitingQueue.length;
-    const todayApps = validatedAppointments.filter(a => a.date === today).length;
+    const todayApps = activeAppointments.filter(a => a.date === today && a.status !== 'COMPLETED').length;
+    const whatsappUpcomingCount = activeAppointments.filter(
+      a => (a.source === 'WHATSAPP_INTERACTIVE' || a.source === 'WHATSAPP' || a.channel === 'WHATSAPP') && a.status !== 'COMPLETED'
+    ).length;
     const inProgressCount = waitingQueue.filter(q => q.status === 'in_consultation').length;
 
     return [
@@ -81,9 +86,10 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
       {
         title: "Rendez-vous Jour",
         value: todayApps.toString().padStart(2, '0'),
+        change: whatsappUpcomingCount > 0 ? `${whatsappUpcomingCount} WhatsApp` : undefined,
         icon: Calendar,
         color: "bg-indigo-600",
-        subtext: "Confirmés",
+        subtext: `${activeAppointments.filter(a => a.status !== 'COMPLETED').length} à venir`,
         onClick: () => onNavigateMenu?.('APPOINTMENTS')
       },
       {
@@ -95,7 +101,7 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
         onClick: () => onNavigateMenu?.('WAITING_ROOM')
       }
     ];
-  }, [waitingQueue, appointments, hospitalizedCount, onNavigateMenu]);
+  }, [waitingQueue, activeAppointments, hospitalizedCount, onNavigateMenu]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -190,37 +196,56 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
         <div className={`p-8 rounded-[40px] border ${theme === 'dark' ? 'bg-[#0f172a] border-white/10' : 'bg-white border-slate-100 shadow-sm'}`}>
             <div className="flex justify-between items-center mb-6">
               <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-950'} uppercase tracking-tight flex items-center gap-3`}>
-                  <Calendar className="text-blue-600" /> RDV du jour
+                  <Calendar className="text-blue-600" /> Prochains RDV & WhatsApp
               </h3>
               <button onClick={() => onNavigateMenu?.('APPOINTMENTS')} className="text-[10px] font-black text-blue-600 uppercase hover:underline cursor-pointer">
                 Voir tout
               </button>
             </div>
             <div className="space-y-4">
-                {validatedAppointments.filter(a => a.date === new Date().toISOString().split('T')[0]).slice(0, 5).map((a, i) => (
+                {activeAppointments.filter(a => a.status !== 'COMPLETED').slice(0, 6).map((a, i) => {
+                  const isWa = a.source === 'WHATSAPP_INTERACTIVE' || a.source === 'WHATSAPP' || a.channel === 'WHATSAPP';
+                  const isCheckedIn = a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' || Boolean(a.checkedInAt);
+                  return (
                     <div 
-                      key={i} 
+                      key={a.id || i} 
                       onClick={() => onNavigateMenu?.('APPOINTMENTS')}
-                      className={`flex items-center justify-between p-4 rounded-2xl transition-all cursor-pointer hover:scale-[1.01] ${theme === 'dark' ? 'bg-white/5 hover:bg-white/10' : 'bg-slate-50 hover:bg-blue-50/60'}`}
+                      className={`flex items-center justify-between gap-3 p-4 rounded-2xl transition-all cursor-pointer hover:scale-[1.01] ${theme === 'dark' ? 'bg-white/5 hover:bg-white/10' : 'bg-slate-50 hover:bg-blue-50/60'}`}
                     >
-                        <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 rounded-full bg-blue-600/10 flex items-center justify-center text-blue-600">
-                                <Clock size={18} />
+                        <div className="flex items-center gap-4 min-w-0">
+                            <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                              isWa ? 'bg-emerald-500/15 text-emerald-600' : 'bg-blue-600/10 text-blue-600'
+                            }`}>
+                                {isWa ? <MessageSquare size={17} /> : <Clock size={18} />}
                             </div>
-                            <div>
-                                <p className={`font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{a.patient}</p>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">{a.time}</p>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p className={`font-bold truncate ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{a.patient}</p>
+                                  {isWa && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black uppercase">
+                                      WhatsApp
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500 font-medium truncate">
+                                  {a.date} • {a.time || '--:--'} {a.department || a.speciality ? `• ${a.department || a.speciality}` : ''}
+                                </p>
                             </div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                            (a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS') ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-500/10 text-slate-500'
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 ${
+                            a.status === 'IN_PROGRESS'
+                              ? 'bg-indigo-500/15 text-indigo-600'
+                              : isCheckedIn
+                              ? 'bg-emerald-500/15 text-emerald-600'
+                              : 'bg-amber-500/15 text-amber-700'
                         }`}>
-                            {a.status === 'CHECKED_IN' ? 'Validé Accueil' : a.status}
+                            {a.status === 'IN_PROGRESS' ? 'En cours' : isCheckedIn ? 'Présent (Accueil)' : 'Attendu Accueil'}
                         </span>
                     </div>
-                ))}
-                {validatedAppointments.filter(a => a.date === new Date().toISOString().split('T')[0]).length === 0 && (
-                    <p className="text-center py-10 text-slate-400 font-bold uppercase text-xs">Aucun rendez-vous validé</p>
+                  );
+                })}
+                {activeAppointments.filter(a => a.status !== 'COMPLETED').length === 0 && (
+                    <p className="text-center py-10 text-slate-400 font-bold uppercase text-xs">Aucun rendez-vous à venir</p>
                 )}
             </div>
         </div>

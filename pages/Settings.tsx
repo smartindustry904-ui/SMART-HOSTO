@@ -2910,6 +2910,8 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
             <WhatsAppAgentSettings
               currentUser={user}
               usersList={users}
+              establishment={establishment}
+              theme={theme}
               staffOnlyMode={false}
             />
           )}

@@ -1,6 +1,6 @@
 
 import React, { useMemo } from 'react';
-import { Users, Clock, CheckCircle, AlertCircle, TrendingUp } from 'lucide-react';
+import { Users, Clock, CheckCircle, AlertCircle, Calendar, MessageSquare, ArrowRight } from 'lucide-react';
 import StatCard from './StatCard';
 
 interface ReceptionDashboardProps {
@@ -9,6 +9,8 @@ interface ReceptionDashboardProps {
   globalWaitingQueue: any[];
   patientsToDischarge: any[];
   paymentRequests?: any[];
+  appointments?: any[];
+  onOpenRdv?: (filter?: 'TODAY' | 'UPCOMING' | 'WHATSAPP' | 'ALL') => void;
   children?: React.ReactNode;
   onFilterClick?: (filterType: string) => void;
   activeFilter?: string;
@@ -20,10 +22,25 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
   globalWaitingQueue = [], 
   patientsToDischarge = [],
   paymentRequests = [],
+  appointments = [],
+  onOpenRdv,
   children,
   onFilterClick,
   activeFilter
 }) => {
+  const rdvSummary = useMemo(() => {
+    const today = new Date().toISOString().split('T')[0];
+    const upcoming = (appointments || [])
+      .filter(a => a.status !== 'CANCELLED' && a.status !== 'COMPLETED' && (!a.date || a.date >= today))
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || '')));
+    const waPending = upcoming.filter(
+      a =>
+        (a.source === 'WHATSAPP_INTERACTIVE' || a.source === 'WHATSAPP' || a.channel === 'WHATSAPP') &&
+        (a.status === 'PENDING' || a.status === 'SCHEDULED')
+    );
+    return { upcoming, waPending };
+  }, [appointments]);
+
   const stats = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
     const admissionCount = paymentRequests.filter(pr => 
@@ -91,6 +108,94 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
           <StatCard key={stat.title || `stat-${i}`} {...stat} theme={theme} />
         ))}
       </div>
+
+      {/* Live Appointments & WhatsApp Bookings Strip for Reception */}
+      {rdvSummary.upcoming.length > 0 && (
+        <div className={`p-5 rounded-2xl border shadow-xs ${
+          theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Calendar size={17} />
+              </div>
+              <div>
+                <h3 className={`text-sm font-black tracking-tight flex items-center gap-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                  <span>Rendez-vous & Réservations WhatsApp à venir ({rdvSummary.upcoming.length})</span>
+                  {rdvSummary.waPending.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+                      <MessageSquare size={10} /> {rdvSummary.waPending.length} WhatsApp
+                    </span>
+                  )}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Cliquez pour effectuer le check-in Accueil ou envoyer un rappel WhatsApp au patient.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {rdvSummary.waPending.length > 0 && onOpenRdv && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRdv('WHATSAPP')}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                >
+                  <MessageSquare size={12} />
+                  <span>Voir WhatsApp</span>
+                </button>
+              )}
+              {onOpenRdv && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRdv('UPCOMING')}
+                  className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-black flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Ouvrir Check-in</span>
+                  <ArrowRight size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {rdvSummary.upcoming.slice(0, 4).map((rdv: any) => {
+              const isWa = rdv.source === 'WHATSAPP_INTERACTIVE' || rdv.source === 'WHATSAPP' || rdv.channel === 'WHATSAPP';
+              return (
+                <div
+                  key={rdv.id}
+                  onClick={() => onOpenRdv?.(isWa ? 'WHATSAPP' : 'UPCOMING')}
+                  className={`p-3 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] ${
+                    isWa
+                      ? theme === 'dark'
+                        ? 'bg-emerald-950/20 border-emerald-800/60 hover:border-emerald-500'
+                        : 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-400'
+                      : theme === 'dark'
+                      ? 'bg-slate-900/60 border-slate-800 hover:border-blue-500'
+                      : 'bg-slate-50 border-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black font-mono text-slate-500">
+                      {rdv.date} • {rdv.time || '--:--'}
+                    </span>
+                    {isWa && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase">
+                        WhatsApp
+                      </span>
+                    )}
+                  </div>
+                  <div className={`text-xs font-black truncate ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                    {rdv.patient}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">
+                    {rdv.department || rdv.speciality || rdv.reason || 'Consultation'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {children && (
         <div className="mt-6">

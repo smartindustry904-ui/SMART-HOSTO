@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar as CalendarIcon, Clock, User, Plus, Search, Edit2, X, Trash2, Calendar, Activity, RefreshCw, AlertTriangle, ShieldAlert, Zap, MessageSquare } from 'lucide-react';
+import { Calendar as CalendarIcon, Clock, User, Plus, Search, Edit2, X, Trash2, Calendar, Activity, RefreshCw, AlertTriangle, ShieldAlert, Zap, MessageSquare, Bell } from 'lucide-react';
 import { db } from '../../src/firebase';
 import { collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, getDocs } from 'firebase/firestore';
 import { AvatarPlaceholder } from '../../components/common/AvatarPlaceholder';
@@ -38,6 +38,42 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState<any | null>(null);
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<any | null>(null);
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
+  const [notifyingRdvId, setNotifyingRdvId] = useState<string | null>(null);
+
+  const isWhatsAppRdv = (rdv: any) =>
+    rdv?.source === 'WHATSAPP_INTERACTIVE' || rdv?.source === 'WHATSAPP' || rdv?.channel === 'WHATSAPP';
+  const isPendingStatus = (status?: string) => status === 'PENDING' || status === 'SCHEDULED';
+
+  const notifyPatientWhatsApp = async (
+    rdv: any,
+    eventType: 'CHECKED_IN' | 'IN_PROGRESS' | 'UPDATED' | 'POSTPONED' | 'COMPLETED' | 'CANCELLED' | 'REMINDER' | 'CONFIRMED',
+    overrides?: { date?: string; time?: string; doctor?: string }
+  ) => {
+    const waPhone = rdv?.phone || rdv?.contact;
+    if (!waPhone) return false;
+    try {
+      const res = await fetch(getApiUrl('/api/whatsapp/notify-appointment-update'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: waPhone,
+          patientName: rdv.patient || 'Patient',
+          rdvId: rdv.id,
+          eventType,
+          date: overrides?.date || rdv.date,
+          time: overrides?.time || rdv.time,
+          department: rdv.department || rdv.speciality || rdv.service || 'Consultation',
+          doctor: overrides?.doctor || rdv.doctor || user?.name
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      return Boolean(res.ok && data.success);
+    } catch {
+      return false;
+    }
+  };
 
   // WhatsApp Invite State
   const [showWhatsAppInviteModal, setShowWhatsAppInviteModal] = useState(false);
@@ -64,7 +100,8 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           phone: invitePhone.trim(),
-          patientName: invitePatientName.trim()
+          patientName: invitePatientName.trim(),
+          tenantId: activeTenantId
         })
       });
 
@@ -196,6 +233,7 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     const rdvIssuedByNorm = (rdv.issuedBy || '').trim().toLowerCase();
     const userId = user.id;
 
+    if (isWhatsAppRdv(rdv) || !rdv.doctor || rdv.doctor === 'Médecin de garde') return true;
     if (userId && rdv.doctorId === userId) return true;
     if (userNameNorm && rdvDoctorNorm && (rdvDoctorNorm.includes(userNameNorm) || userNameNorm.includes(rdvDoctorNorm))) return true;
     if (userNameNorm && rdvIssuedByNorm && (rdvIssuedByNorm.includes(userNameNorm) || userNameNorm.includes(rdvIssuedByNorm))) return true;
@@ -243,16 +281,17 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     const isPast = isAppointmentPast(rdv.date, rdv.time);
     const status = rdv.status;
 
-    if (status === 'PENDING' && isPast) {
+    if (isPendingStatus(status) && isPast) {
       return 'bg-amber-100 text-amber-800 border-amber-300';
     }
-    if (status === 'PENDING' && !isPast) {
+    if (isPendingStatus(status) && !isPast) {
       return 'bg-blue-100 text-blue-800 border-blue-300';
     }
 
     switch (status) {
       case 'CHECKED_IN': return 'bg-emerald-100 text-emerald-800 border-emerald-300';
-      case 'PENDING': return 'bg-blue-100 text-blue-800 border-blue-300';
+      case 'PENDING':
+      case 'SCHEDULED': return 'bg-blue-100 text-blue-800 border-blue-300';
       case 'IN_PROGRESS': return 'bg-indigo-50 text-indigo-600 border-indigo-100';
       case 'COMPLETED': return 'bg-emerald-50 text-emerald-600 border-emerald-100';
       case 'ABSENT': return 'bg-rose-50 text-rose-600 border-rose-100';
@@ -340,36 +379,56 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     }
   };
 
-  const handleDelete = async (rdvId: string) => {
-    if (!window.confirm("Voulez-vous vraiment annuler/supprimer ce rendez-vous ?")) return;
+  const handleDelete = (rdv: any) => {
+    setDeleteConfirmTarget(rdv);
+  };
+
+  const confirmDeleteAppointment = async () => {
+    if (!deleteConfirmTarget) return;
+    const rdv = deleteConfirmTarget;
     try {
       const today = new Date();
-      await deleteDoc(doc(db, 'appointments', rdvId));
+      await setDoc(
+        doc(db, 'appointments', rdv.id),
+        {
+          status: 'CANCELLED',
+          cancelledBy: user?.name || 'Médecin',
+          cancelledAt: today.toISOString()
+        },
+        { merge: true }
+      );
 
-      await setDoc(doc(collection(db, 'audit_logs')), {
+      await setDoc(doc(collection(db, 'audit_logs')), stampTenantData({
         user: user?.name || 'Docteur Orientation',
         role: 'DOCTOR',
         date: today.toLocaleDateString('fr-FR'),
         time: today.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         timestamp: today.toISOString(),
-        action: `Rendez-vous supprimé - ID: ${rdvId}`,
-        details: { rdvId },
+        action: `Rendez-vous annulé - ID: ${rdv.id}`,
+        details: { rdvId: rdv.id },
         module: 'Consultation'
-      });
+      }, user as any, establishment));
 
-      window.dispatchEvent(new CustomEvent('app-notification', { 
-        detail: `Le rendez-vous ${rdvId} a été correctement archivé/supprimé.` 
+      if (rdv.phone || rdv.contact) {
+        notifyPatientWhatsApp(rdv, 'CANCELLED');
+      }
+
+      setDeleteConfirmTarget(null);
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: `Le rendez-vous ${rdv.id} a été annulé${rdv.phone || rdv.contact ? ' et le patient notifié sur WhatsApp' : ''}.`
       }));
     } catch (e) {
-      console.error("Failed to delete in Firestore: ", e);
-      setAppointments(prev => prev.filter(item => item.id !== rdvId));
+      console.error("Failed to cancel appointment in Firestore: ", e);
+      setDeleteConfirmTarget(null);
     }
   };
 
   const handleCreateAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.patient || !formData.reason) {
-      alert("Le nom du patient et le motif sont obligatoires.");
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: { message: 'Le nom du patient et le motif sont obligatoires.', type: 'error' }
+      }));
       return;
     }
 
@@ -428,7 +487,9 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
       }));
     } catch (e) {
       console.error("Error creating appointment in Firestore: ", e);
-      alert("Erreur lors de la création du rendez-vous.");
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: { message: 'Erreur lors de la création du rendez-vous.', type: 'error' }
+      }));
     } finally {
       setIsSubmitting(false);
     }
@@ -437,9 +498,8 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
   const handleEditClick = (rdv: any) => {
     // Enforce authorization check
     if (!canUserEdit(rdv)) {
-      alert(`Modification refusée: Seul le docteur référent (${rdv.doctor || 'ayant émis le RDV'}) ou un administrateur est autorisé à modifier ce rendez-vous.`);
       window.dispatchEvent(new CustomEvent('app-notification', { 
-        detail: `Accès refusé: Seul ${rdv.doctor || 'le médecin émetteur'} est autorisé à modifier ce rendez-vous.` 
+        detail: { message: `Modification refusée : seul le docteur référent (${rdv.doctor || 'ayant émis le RDV'}) ou un administrateur peut modifier ce rendez-vous.`, type: 'error' }
       }));
       return;
     }
@@ -479,6 +539,22 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
 
       await setDoc(doc(db, 'appointments', selectedAppointment.id), stampTenantData(payload, user as any, establishment), { merge: true });
 
+      // Notify patient on WhatsApp if phone is associated with the appointment
+      if (selectedAppointment.phone || selectedAppointment.contact) {
+        const eventMap: Record<string, any> = {
+          COMPLETED: 'COMPLETED',
+          CANCELLED: 'CANCELLED',
+          POSTPONED: 'POSTPONED',
+          IN_PROGRESS: 'IN_PROGRESS'
+        };
+        const ev = eventMap[formData.status] || 'UPDATED';
+        notifyPatientWhatsApp(selectedAppointment, ev, {
+          date: formData.date,
+          time: formData.time,
+          doctor: formData.doctor
+        });
+      }
+
       await setDoc(doc(collection(db, 'audit_logs')), stampTenantData({
         user: user?.name || 'Docteur Orientation',
         role: 'DOCTOR',
@@ -497,7 +573,9 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
       }));
     } catch (e) {
       console.error("Error updating appointment in Firestore: ", e);
-      alert("Erreur lors de la mise à jour du rendez-vous.");
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: { message: 'Erreur lors de la mise à jour du rendez-vous.', type: 'error' }
+      }));
     } finally {
       setIsSubmitting(false);
     }
@@ -518,7 +596,7 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     if (rdv.status === 'COMPLETED') return 'COMPLETED';
     if (rdv.status === 'CANCELLED' || rdv.status === 'ABSENT' || rdv.status === 'POSTPONED') return 'OTHER';
     const isCheckedIn = rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS' || Boolean(rdv.checkedInAt);
-    if (!isCheckedIn && rdv.status === 'PENDING') return 'EXPECTED';
+    if (!isCheckedIn && isPendingStatus(rdv.status)) return 'EXPECTED';
 
     const pids = [rdv.patientId, rdv.dmeId].filter(Boolean);
     const matchingQueue = liveServiceQueues.find(q => {
@@ -548,7 +626,13 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
   const filteredAppointments = validatedAppointments.filter(rdv => {
     const matchesSearch = (rdv.patient || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
                           (rdv.reason || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (rdv.department || rdv.speciality || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (rdv.phone || '').includes(searchQuery) ||
                           (rdv.id || '').toLowerCase().includes(searchQuery.toLowerCase());
+
+    if (selectedCalendarDate && rdv.date !== selectedCalendarDate) {
+      return false;
+    }
 
     if (dateRange !== 'ALL' && rdv.date) {
       const today = new Date();
@@ -567,8 +651,10 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
     let matchesStatus = false;
     if (filterStatus === 'ALL') {
       matchesStatus = rdv.status !== 'CANCELLED' && rdv.status !== 'ABSENT';
+    } else if (filterStatus === 'WHATSAPP') {
+      matchesStatus = isWhatsAppRdv(rdv) && rdv.status !== 'CANCELLED';
     } else if (filterStatus === 'CHECKED_IN' || filterStatus === 'PENDING') {
-      matchesStatus = rdv.status === 'PENDING' || rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS';
+      matchesStatus = isPendingStatus(rdv.status) || rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS';
     } else if (filterStatus === 'COMPLETED') {
       matchesStatus = rdv.status === 'COMPLETED';
     } else if (filterStatus === 'HISTORY') {
@@ -581,8 +667,9 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
   });
 
   // Calculate live statistics (all scheduled appointments for planning visibility)
-  const totalCount = validatedAppointments.length;
-  const upcomingCount = validatedAppointments.filter(a => a.status === 'PENDING' || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS').length;
+  const totalCount = validatedAppointments.filter(a => a.status !== 'CANCELLED').length;
+  const upcomingCount = validatedAppointments.filter(a => isPendingStatus(a.status) || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS').length;
+  const whatsappCount = validatedAppointments.filter(a => isWhatsAppRdv(a) && a.status !== 'CANCELLED').length;
   const completedCount = validatedAppointments.filter(a => a.status === 'COMPLETED').length;
 
   return (
@@ -630,9 +717,20 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
           <div className="bg-white rounded-[40px] border border-slate-200 p-8 shadow-sm">
             <div className="flex items-center justify-between mb-8">
               <h3 className="text-md font-black text-slate-900 uppercase tracking-widest flex items-center gap-2">
-                <CalendarIcon size={18} className="text-blue-600" /> Calendrier de Suivi
+                <CalendarIcon size={18} className="text-blue-600" />
+                {new Date().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}
               </h3>
-              <span className="text-xs font-black text-slate-400 uppercase">Aujourd'hui</span>
+              {selectedCalendarDate ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCalendarDate(null)}
+                  className="text-[10px] font-black text-rose-600 uppercase hover:underline cursor-pointer"
+                >
+                  Effacer filtre
+                </button>
+              ) : (
+                <span className="text-xs font-black text-slate-400 uppercase">Aujourd'hui</span>
+              )}
             </div>
             <div className="grid grid-cols-7 gap-2 text-center mb-4">
               {['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => (
@@ -640,14 +738,51 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
               ))}
             </div>
             <div className="grid grid-cols-7 gap-2">
-              {Array.from({ length: 30 }).map((_, i) => (
-                <button 
-                  key={i} 
-                  className={`aspect-square rounded-xl flex items-center justify-center text-xs font-black transition-all ${i + 1 === new Date().getDate() ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-600 hover:bg-slate-50'}`}
-                >
-                  {i + 1}
-                </button>
-              ))}
+              {(() => {
+                const now = new Date();
+                const year = now.getFullYear();
+                const month = now.getMonth();
+                const daysInMonth = new Date(year, month + 1, 0).getDate();
+                const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7; // Monday = 0
+                const cells: React.ReactNode[] = [];
+                for (let pad = 0; pad < firstWeekday; pad++) {
+                  cells.push(<div key={`pad-${pad}`} />);
+                }
+                for (let day = 1; day <= daysInMonth; day++) {
+                  const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  const dayApps = validatedAppointments.filter(a => a.date === dateKey && a.status !== 'CANCELLED');
+                  const hasWa = dayApps.some(a => isWhatsAppRdv(a));
+                  const isToday = day === now.getDate();
+                  const isSelected = selectedCalendarDate === dateKey;
+                  cells.push(
+                    <button
+                      key={dateKey}
+                      type="button"
+                      onClick={() => setSelectedCalendarDate(isSelected ? null : dateKey)}
+                      className={`relative aspect-square rounded-xl flex items-center justify-center text-xs font-black transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+                          : isToday
+                          ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
+                          : dayApps.length > 0
+                          ? 'bg-blue-50 text-blue-800 hover:bg-blue-100'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                      title={dayApps.length > 0 ? `${dayApps.length} rendez-vous le ${dateKey}` : undefined}
+                    >
+                      {day}
+                      {dayApps.length > 0 && (
+                        <span
+                          className={`absolute bottom-1 w-1.5 h-1.5 rounded-full ${
+                            isSelected || isToday ? 'bg-white' : hasWa ? 'bg-emerald-500' : 'bg-blue-500'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                }
+                return cells;
+              })()}
             </div>
           </div>
 
@@ -663,10 +798,19 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
                 <span className="text-sm font-black">{totalCount}</span>
               </div>
               <div 
+                onClick={() => setFilterStatus('WHATSAPP')}
+                className={`flex justify-between items-center p-4 rounded-2xl border cursor-pointer transition-colors ${filterStatus === 'WHATSAPP' ? 'bg-emerald-600 border-emerald-500' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
+              >
+                <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                  <MessageSquare size={13} className="text-emerald-400" /> Réservations WhatsApp
+                </span>
+                <span className="text-sm font-black text-emerald-400">{whatsappCount}</span>
+              </div>
+              <div 
                 onClick={() => setFilterStatus('CHECKED_IN')}
                 className={`flex justify-between items-center p-4 rounded-2xl border cursor-pointer transition-colors ${filterStatus === 'CHECKED_IN' || filterStatus === 'PENDING' ? 'bg-amber-600 border-amber-500' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
               >
-                <span className="text-xs font-bold text-slate-300">Validés Accueil (À consulter)</span>
+                <span className="text-xs font-bold text-slate-300">À venir & Validés Accueil</span>
                 <span className="text-sm font-black text-amber-400">{upcomingCount}</span>
               </div>
               <div 
@@ -705,14 +849,21 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
               <div className="w-px h-5 bg-slate-200 mx-1" />
               {[
                 { id: 'ALL', label: 'Tous' },
-                { id: 'CHECKED_IN', label: 'Validés Accueil' },
+                { id: 'WHATSAPP', label: `WhatsApp (${whatsappCount})` },
+                { id: 'CHECKED_IN', label: 'À consulter' },
                 { id: 'COMPLETED', label: 'Terminés' },
                 { id: 'HISTORY', label: 'Historique' }
               ].map((tab) => (
                 <button
                   key={tab.id}
                   onClick={() => setFilterStatus(tab.id)}
-                  className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all whitespace-nowrap cursor-pointer ${filterStatus === tab.id ? 'bg-slate-900 text-white shadow-lg' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                  className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all whitespace-nowrap cursor-pointer ${
+                    filterStatus === tab.id
+                      ? tab.id === 'WHATSAPP'
+                        ? 'bg-emerald-600 text-white shadow-lg'
+                        : 'bg-slate-900 text-white shadow-lg'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
                 >
                   {tab.label}
                 </button>
@@ -746,11 +897,22 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
                       <div className="flex items-center gap-4 min-w-0">
                         <AvatarPlaceholder size={48} iconSize={24} className="rounded-2xl shrink-0" alt={rdv.patient} />
                         <div className="min-w-0">
-                          <h3 className="text-lg font-black text-slate-900 truncate">{rdv.patient}</h3>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-lg font-black text-slate-900 truncate">{rdv.patient}</h3>
+                            {isWhatsAppRdv(rdv) && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black uppercase inline-flex items-center gap-1">
+                                <MessageSquare size={10} /> WhatsApp
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500 font-medium truncate">
-                            {rdv.age} ans • {rdv.gender} • {rdv.reason} <span className="text-slate-400 font-bold ml-1">({rdv.id})</span>
+                            {rdv.age ? `${rdv.age} ans • ` : ''}{rdv.gender ? `${rdv.gender} • ` : ''}{rdv.department || rdv.speciality || rdv.reason} <span className="text-slate-400 font-bold ml-1">({rdv.id})</span>
                           </p>
-                          <p className="text-[10px] text-blue-600 font-bold mt-1">Médecin affecté: {rdv.doctor || 'Dr. Sarr'}</p>
+                          <p className="text-[10px] text-blue-600 font-bold mt-1 flex flex-wrap items-center gap-2">
+                            <span>Médecin affecté: {rdv.doctor || 'Médecin de garde'}</span>
+                            {rdv.timeSlot && <span className="text-slate-500">• {rdv.timeSlot}</span>}
+                            {(rdv.phone || rdv.contact) && <span className="font-mono text-emerald-600">• 📱 {rdv.phone || rdv.contact}</span>}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -795,13 +957,33 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
 
                       {/* Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {rdv.status === 'PENDING' && (
+                        {isPendingStatus(rdv.status) && (
                           <span
                             title="Le patient doit obligatoirement passer par l'Accueil (Enregistrer l'arrivée) avant la consultation."
                             className="px-3 py-2 bg-amber-50 text-amber-700 border border-amber-200 rounded-xl font-black text-[9px] uppercase tracking-widest flex items-center gap-1.5 whitespace-nowrap"
                           >
                             <Clock size={12} /> Attente Check-in Accueil
                           </span>
+                        )}
+                        {(rdv.phone || rdv.contact) && isPendingStatus(rdv.status) && (
+                          <button
+                            type="button"
+                            disabled={notifyingRdvId === rdv.id}
+                            onClick={async () => {
+                              setNotifyingRdvId(rdv.id);
+                              const ok = await notifyPatientWhatsApp(rdv, 'REMINDER');
+                              setNotifyingRdvId(null);
+                              window.dispatchEvent(new CustomEvent('app-notification', {
+                                detail: ok
+                                  ? `✓ Rappel WhatsApp envoyé à ${rdv.patient}.`
+                                  : { message: "Impossible d'envoyer le rappel WhatsApp.", type: 'error' }
+                              }));
+                            }}
+                            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl font-black text-[9px] uppercase tracking-widest flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Envoyer un rappel WhatsApp au patient"
+                          >
+                            <Bell size={12} /> Rappel WA
+                          </button>
                         )}
                         {onStartConsultation && (rdv.status === 'CHECKED_IN' || rdv.status === 'IN_PROGRESS') && (
                           <button 
@@ -825,9 +1007,9 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
                         </button>
 
                         <button 
-                          onClick={() => handleDelete(rdv.id)}
+                          onClick={() => handleDelete(rdv)}
                           className="p-2.5 bg-slate-50 text-slate-400 rounded-xl hover:bg-rose-50 hover:text-rose-600 border border-slate-200 transition-all shrink-0 cursor-pointer" 
-                          title="Annuler/Supprimer"
+                          title="Annuler le rendez-vous"
                         >
                           <Trash2 size={16} />
                         </button>
@@ -1134,6 +1316,47 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
         </div>
       )}
 
+      {/* MODAL: CONFIRMER ANNULATION RDV */}
+      {deleteConfirmTarget && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[32px] border border-slate-200 shadow-2xl w-full max-w-md p-7 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle size={22} />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-slate-900">Annuler ce rendez-vous ?</h3>
+                <p className="text-xs font-semibold text-slate-500">
+                  {deleteConfirmTarget.patient} • {deleteConfirmTarget.date} à {deleteConfirmTarget.time} ({deleteConfirmTarget.id})
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Ce rendez-vous sera marqué comme annulé.
+              {(deleteConfirmTarget.phone || deleteConfirmTarget.contact) && (
+                <> Le patient sera automatiquement notifié sur son numéro WhatsApp (<strong>{deleteConfirmTarget.phone || deleteConfirmTarget.contact}</strong>).</>
+              )}
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="flex-1 py-3 border border-slate-200 text-slate-600 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-slate-50 cursor-pointer"
+              >
+                Conserver
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteAppointment}
+                className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider cursor-pointer"
+              >
+                Confirmer l'annulation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: INVITER RDV WHATSAPP */}
       {showWhatsAppInviteModal && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -1176,7 +1399,7 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
                   type="text"
                   value={invitePatientName}
                   onChange={e => setInvitePatientName(e.target.value)}
-                  placeholder="Ex: Jean Dupont"
+                  placeholder="Nom et prénom du patient"
                   className="w-full px-5 py-4 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-4 focus:ring-emerald-600/10 focus:border-emerald-600 transition-all"
                 />
               </div>
@@ -1188,7 +1411,7 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
                   required
                   value={invitePhone}
                   onChange={e => setInvitePhone(e.target.value)}
-                  placeholder="Ex: 237688252720"
+                  placeholder="Indicatif pays + numéro"
                   className="w-full px-5 py-4 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-4 focus:ring-emerald-600/10 focus:border-emerald-600 transition-all"
                 />
                 <p className="text-[11px] text-slate-400 mt-1 font-semibold">Avec indicatif pays (ex: 237 pour le Cameroun).</p>

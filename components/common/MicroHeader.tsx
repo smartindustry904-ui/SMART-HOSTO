@@ -4,6 +4,7 @@ import { Breadcrumbs, BreadcrumbItem } from './Breadcrumbs';
 import { Avatar } from './Avatar';
 import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../festive/FestiveToggleButton';
+import { HospitalNotificationsBell } from './HospitalNotificationsBell';
 
 export interface QuickStatItem {
   label: string;
@@ -203,6 +204,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
             </>
           )}
         </div>
+
+        {/* Global Real-time Notifications Bell (WhatsApp RDV & Hospital Alerts) */}
+        <HospitalNotificationsBell user={user} theme={theme} />
 
         {/* Global Mode Fêtes Toggle next to User Profile */}
         <FestiveToggleButton variant="compact" theme={theme} />
