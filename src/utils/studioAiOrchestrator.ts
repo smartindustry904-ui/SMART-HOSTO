@@ -28,14 +28,14 @@ export interface StudioOrchestratorResult {
 
 function detectEntity(text: string): LiveQueryEntity {
   const q = text.toLowerCase();
-  if (q.includes('pharm') || q.includes('stock') || q.includes('rupture') || q.includes('médicament') || q.includes('medicament')) return 'pharmacie_stock';
-  if (q.includes('labo') || q.includes('examen') || q.includes('analyse')) return 'labo_examens';
-  if (q.includes('soin') || q.includes('infirm') || q.includes('sla')) return 'soins';
-  if (q.includes('lit') || q.includes('chambre') || q.includes('hospit') || q.includes('vip')) return 'hospitalisations';
-  if (q.includes('urgence') || q.includes('tri ')) return 'urgences';
-  if (q.includes('matern') || q.includes('cpn') || q.includes('accouchement')) return 'maternite';
-  if (q.includes('compta') || q.includes('dépense') || q.includes('depense') || q.includes('charge')) return 'comptabilite';
-  if (q.includes('visite') || q.includes('accueil') || q.includes('patient') || q.includes('consultation')) return 'visites';
+  if (/(pharm|stock|rupture|médicament|medicament|drug|meds|inventory)/i.test(q)) return 'pharmacie_stock';
+  if (/(labo|lab\b|examen|exam|analyse|test|biolog)/i.test(q)) return 'labo_examens';
+  if (/(soin|infirm|nurs|care|sla)/i.test(q)) return 'soins';
+  if (/(lit|lits|bed|beds|chambre|room|hospit|inpatient|vip)/i.test(q)) return 'hospitalisations';
+  if (/(urgence|emergenc|triage|\ber\b)/i.test(q)) return 'urgences';
+  if (/(matern|cpn|accouchement|birth|deliver|pregnan)/i.test(q)) return 'maternite';
+  if (/(compta|account|dépense|depense|expense|charge|payroll|salary|salaire)/i.test(q)) return 'comptabilite';
+  if (/(visite|visit|accueil|reception|patient|consultation|admission)/i.test(q)) return 'visites';
   return 'factures';
 }
 
@@ -828,16 +828,16 @@ Règles :
     };
   }
 
-  // 2f. Create new Live Widget
-  if (/(ajoute|crée|cree|affiche|génère un|genere un|widget|graphique|tableau|kpi|camembert|courbe|composite|note|synthèse visuelle)/i.test(q)) {
+  // 2f. Create new Live Widget (bilingual FR/EN, accurate bed/entity/status detection)
+  if (/(ajoute|crée|cree|affiche|génère un|genere un|add\b|create\b|new widget|widget|graphique|chart|tableau|table|kpi|camembert|courbe|composite|note|synthèse visuelle)/i.test(q)) {
     const entity = detectEntity(q);
     const dateRange = detectDateRange(q);
     const variant = detectChartVariant(q) || 'bar';
     const isComposite = q.includes('composite') || q.includes('complet') || q.includes('vue département');
-    const isTable = q.includes('tableau') || q.includes('liste');
-    const isKpi = q.includes('kpi') || q.includes('compteur') || q.includes('indicateur');
+    const isTable = q.includes('tableau') || q.includes('table') || q.includes('liste') || q.includes('list');
+    const isKpi = q.includes('kpi') || q.includes('compteur') || q.includes('indicateur') || q.includes('total ');
     const isText = q.includes('note') || q.includes('texte') || q.includes('checklist');
-    const isSummary = q.includes('scorecard') || q.includes('alerte') || q.includes('résumé');
+    const isSummary = q.includes('scorecard') || q.includes('alerte') || q.includes('résumé') || q.includes('summary');
 
     const wType: StudioWidgetType = isComposite
       ? 'composite_board'
@@ -852,22 +852,37 @@ Règles :
       : 'chart';
 
     const isMoney = entity === 'factures' || entity === 'comptabilite';
+    let statutFilter: string | undefined;
+    let customTitle: string | undefined;
+
+    if (entity === 'hospitalisations') {
+      if (/(libre|free|available|dispo)/i.test(q)) {
+        statutFilter = 'LIBRE';
+        customTitle = isEnglish ? 'Available Beds' : 'Lits Disponibles';
+      } else if (/(occup|pris)/i.test(q)) {
+        statutFilter = 'OCCUPE';
+        customTitle = isEnglish ? 'Occupied Beds' : 'Lits Occupés';
+      } else {
+        customTitle = isEnglish ? 'Total Hospital Beds' : 'Total des Lits';
+      }
+    }
+
     const titleMap: Record<LiveQueryEntity, string> = {
-      factures: 'Recettes & Facturation Caisse',
-      visites: 'Flux Patients & Visites',
-      hospitalisations: 'Occupation Lits & Séjours',
-      soins: 'Soins Infirmiers & SLA',
-      labo_examens: 'Examens Laboratoire',
-      pharmacie_stock: 'Stock Pharmacie & Alertes',
-      urgences: 'Activité Urgences',
-      maternite: 'Suivi Maternité & CPN',
-      comptabilite: 'Recettes vs Dépenses',
+      factures: isEnglish ? 'Cashier Revenue' : 'Recettes & Facturation Caisse',
+      visites: isEnglish ? 'Patient Visits' : 'Flux Patients & Visites',
+      hospitalisations: customTitle || (isEnglish ? 'Total Hospital Beds' : 'Total des Lits'),
+      soins: isEnglish ? 'Nursing Care & SLA' : 'Soins Infirmiers & SLA',
+      labo_examens: isEnglish ? 'Lab Exams' : 'Examens Laboratoire',
+      pharmacie_stock: isEnglish ? 'Pharmacy Stock & Alerts' : 'Stock Pharmacie & Alertes',
+      urgences: isEnglish ? 'Emergency Cases' : 'Activité Urgences',
+      maternite: isEnglish ? 'Maternity & CPN' : 'Suivi Maternité & CPN',
+      comptabilite: isEnglish ? 'Revenue vs Expenses' : 'Recettes vs Dépenses',
     };
 
     const created = actions.createWidget({
       type: wType,
       title: titleMap[entity],
-      subtitle: `Live DB • ${dateRange}`,
+      subtitle: entity === 'hospitalisations' ? 'Live Hospitalisation' : `Live DB • ${dateRange}`,
       colSpan: desiredSpan || (wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
       chartVariant: variant,
       valueSuffix: isMoney ? ' F' : '',
@@ -880,15 +895,20 @@ Règles :
             entity,
             metrics: [{ field: 'montant', agg: isMoney ? 'SUM' : 'COUNT', alias: 'total' }],
             groupBy: ['service'],
-            filters: { dateRange },
+            filters: {
+              dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' ? 'ALL' : dateRange,
+              ...(statutFilter ? { statut: statutFilter } : {}),
+            },
             orderBy: { field: 'total', dir: 'DESC' },
             limit: 8,
           },
     });
 
     return {
-      reply: `J'ai ajouté le widget **« ${created.title} »** (${wType}) connecté en temps réel à votre base **${hospitalName}**. Vous pouvez le cibler (🎯) pour le personnaliser davantage.`,
-      toolBadges: [`create_widget: ${wType}`],
+      reply: isEnglish
+        ? `Created **"${created.title}"** as a floating preview card! Drag and drop it anywhere on your canvas (or click a placement slot) and all other widgets will align automatically.`
+        : `J'ai préparé le widget flottant **« ${created.title} »** ! Glissez-le où vous souhaitez sur le canevas (ou cliquez sur un emplacement) : tous les autres éléments s'aligneront automatiquement.`,
+      toolBadges: [`create_widget: ${created.title}`],
     };
   }
 

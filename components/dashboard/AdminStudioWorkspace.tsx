@@ -8,6 +8,9 @@ import {
   RotateCcw,
   Radio,
   KeyRound,
+  X,
+  ArrowDownToLine,
+  ArrowUpToLine,
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import {
@@ -143,6 +146,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const [initialized, setInitialized] = useState<boolean>(false);
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(false);
   const [widgets, setWidgets] = useState<StudioWidget[]>([]);
+  const [pendingWidget, setPendingWidget] = useState<StudioWidget | null>(null);
   const [targetWidgetId, setTargetWidgetId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
@@ -256,14 +260,55 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     [localKey, workspaceDocId, tenantId, userId]
   );
 
-  // Always subscribe to active entities used by widgets + core entities for Q&A
+  // Always subscribe to active entities used by widgets + pending floating widget + core entities
   const activeEntities = useMemo<LiveQueryEntity[]>(() => {
     const set = new Set<LiveQueryEntity>(['factures', 'visites', 'hospitalisations', 'pharmacie_stock', 'labo_examens', 'soins']);
     widgets.forEach((w) => {
       if (w.querySpec?.entity) set.add(w.querySpec.entity);
       w.secondarySpecs?.forEach((s) => set.add(s.spec.entity));
     });
+    if (pendingWidget?.querySpec?.entity) set.add(pendingWidget.querySpec.entity);
     return Array.from(set);
+  }, [widgets, pendingWidget]);
+
+  // Compute balanced visual 12-column row spans so widgets NEVER leave haphazard gaps
+  const balancedSpanMap = useMemo(() => {
+    const map: Record<string, StudioColSpan> = {};
+    let row: StudioWidget[] = [];
+    let rowSum = 0;
+
+    const flushRow = () => {
+      if (row.length === 0) return;
+      if (rowSum < 12) {
+        if (row.length === 1) {
+          map[row[0].id] = 12;
+        } else if (row.length === 2) {
+          map[row[0].id] = 6;
+          map[row[1].id] = 6;
+        } else if (row.length === 3) {
+          row.forEach((w) => { map[w.id] = 4; });
+        } else {
+          row.forEach((w) => { map[w.id] = 3; });
+        }
+      } else {
+        row.forEach((w) => { map[w.id] = w.colSpan; });
+      }
+      row = [];
+      rowSum = 0;
+    };
+
+    widgets.forEach((w) => {
+      if (rowSum + w.colSpan > 12) {
+        flushRow();
+      }
+      row.push(w);
+      rowSum += w.colSpan;
+      if (rowSum === 12) {
+        flushRow();
+      }
+    });
+    flushRow();
+    return map;
   }, [widgets]);
 
   const { collectionsData, lastUpdated } = useStudioLiveCollections(tenantId, activeEntities);
@@ -273,6 +318,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     [widgets, targetWidgetId]
   );
 
+  // Newly AI-created widgets start in the Floating Staging Card so the user can drag & drop them exactly where they want
   const createWidget = useCallback(
     (w: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>): StudioWidget => {
       const now = new Date().toISOString();
@@ -283,10 +329,23 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         createdAt: now,
         updatedAt: now,
       };
-      persistWidgets([...widgets, created]);
+      setPendingWidget(created);
       return created;
     },
-    [widgets, persistWidgets]
+    [widgets.length]
+  );
+
+  const placePendingWidget = useCallback(
+    (insertIndex: number) => {
+      if (!pendingWidget) return;
+      const next = [...widgets];
+      const clamped = Math.max(0, Math.min(next.length, insertIndex));
+      next.splice(clamped, 0, pendingWidget);
+      persistWidgets(next);
+      setTargetWidgetId(pendingWidget.id);
+      setPendingWidget(null);
+    },
+    [pendingWidget, widgets, persistWidgets]
   );
 
   const updateWidget = useCallback(
@@ -324,7 +383,15 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   );
 
   const handleDropOn = (targetId: string) => {
-    if (!draggedId || draggedId === targetId) return;
+    if (!draggedId) return;
+    // Dropping the floating newly-created AI widget onto any canvas card inserts it right before that card
+    if (pendingWidget && draggedId === pendingWidget.id) {
+      const toIdx = widgets.findIndex((w) => w.id === targetId);
+      placePendingWidget(toIdx === -1 ? widgets.length : toIdx);
+      setDraggedId(null);
+      return;
+    }
+    if (draggedId === targetId) return;
     const list = [...widgets];
     const fromIdx = list.findIndex((w) => w.id === draggedId);
     const toIdx = list.findIndex((w) => w.id === targetId);
@@ -537,9 +604,78 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* 12-Column Live Widget Canvas */}
+      {/* Floating Staging Card for Newly AI-Created Widget (Drag & Drop onto Canvas) */}
+      {pendingWidget && (
+        <div
+          className={`fixed top-20 left-1/2 -translate-x-1/2 z-[65] w-[calc(100vw-2rem)] max-w-md rounded-3xl border-2 border-blue-500 p-3 shadow-[0_24px_60px_-10px_rgba(37,99,235,0.45)] backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200 ${
+            isDark ? 'bg-[#0f172a]/96 text-white' : 'bg-white/96 text-slate-900'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 px-1 pb-2 mb-2 border-b border-blue-500/20">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-600 dark:text-sky-300">
+              <Sparkles size={13} />
+              <span>Nouveau widget prêt — Glissez-le sur le canevas</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setPendingWidget(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-rose-500 cursor-pointer"
+              title="Annuler"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <StudioWidgetCard
+            widget={pendingWidget}
+            collectionsData={collectionsData}
+            isTargeted={false}
+            isDark={isDark}
+            isFloatingPreview
+            onTarget={() => {}}
+            onMove={() => {}}
+            onDelete={() => setPendingWidget(null)}
+            onDragStart={(id) => setDraggedId(id)}
+            onDropOn={() => {}}
+          />
+
+          <div className="mt-2.5 flex items-center justify-between gap-2 px-1">
+            <span className="text-[10px] font-semibold text-slate-400">
+              Glissez la carte sur n'importe quel widget ou placez-la :
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => placePendingWidget(0)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold cursor-pointer"
+              >
+                <ArrowUpToLine size={11} />
+                <span>En haut</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => placePendingWidget(widgets.length)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-extrabold cursor-pointer"
+              >
+                <ArrowDownToLine size={11} />
+                <span>En bas</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 12-Column Auto-Balanced Live Widget Canvas */}
       {widgets.length === 0 ? (
         <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (pendingWidget && draggedId === pendingWidget.id) {
+              placePendingWidget(0);
+              setDraggedId(null);
+            }
+          }}
           className={`flex-1 min-h-[360px] rounded-2xl border border-dashed flex flex-col items-center justify-center text-center p-8 ${
             isDark ? 'border-white/15 bg-[#0f1422]' : 'border-slate-300 bg-white'
           }`}
@@ -547,22 +683,22 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           <Sparkles size={28} className="text-blue-500 mb-2" />
           <p className="text-sm font-black">Votre canevas Studio IA est vide</p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
-            Utilisez l'Assistant Studio IA en bas à droite pour créer des KPIs, graphiques, tableaux ou rapports (ex: « Ajoute un graphique des recettes par service »).
+            Utilisez l'Assistant Studio IA en bas à droite pour créer des KPIs, graphiques, tableaux ou rapports (ex: « Ajoute un KPI total des lits »).
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-12 gap-4 items-start">
+        <div className="grid grid-cols-12 gap-4 items-stretch">
           {widgets.map((w) => (
             <StudioWidgetCard
               key={w.id}
               widget={w}
+              effectiveColSpan={balancedSpanMap[w.id] ?? w.colSpan}
               collectionsData={collectionsData}
               isTargeted={targetWidgetId === w.id}
               isDark={isDark}
               onTarget={(widget) =>
                 setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
               }
-              onResize={(id, span) => moveResizeWidget(id, span)}
               onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
               onDelete={deleteWidget}
               onDragStart={setDraggedId}

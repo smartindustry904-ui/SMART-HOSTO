@@ -35,11 +35,12 @@ import { executeLiveQuerySpec } from '../../src/utils/liveQueryEngine';
 
 interface StudioWidgetCardProps {
   widget: StudioWidget;
+  effectiveColSpan?: StudioColSpan;
   collectionsData: Record<string, any[]>;
   isTargeted: boolean;
   isDark: boolean;
+  isFloatingPreview?: boolean;
   onTarget: (widget: StudioWidget) => void;
-  onResize: (id: string, colSpan: StudioColSpan) => void;
   onMove: (id: string, dir: 'up' | 'down') => void;
   onDelete: (id: string) => void;
   onDragStart: (id: string) => void;
@@ -55,14 +56,6 @@ const COL_SPAN_CLASS: Record<StudioColSpan, string> = {
   8: 'col-span-12 lg:col-span-8',
   12: 'col-span-12',
 };
-
-const WIDTH_PRESETS: { span: StudioColSpan; label: string }[] = [
-  { span: 3, label: '25%' },
-  { span: 4, label: '33%' },
-  { span: 6, label: '50%' },
-  { span: 8, label: '66%' },
-  { span: 12, label: '100%' },
-];
 
 function badgeClass(status: string): string {
   const s = String(status || '').toUpperCase();
@@ -84,11 +77,12 @@ function fmtVal(val: number, suffix?: string): string {
 
 export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   widget,
+  effectiveColSpan,
   collectionsData,
   isTargeted,
   isDark,
+  isFloatingPreview = false,
   onTarget,
-  onResize,
   onMove,
   onDelete,
   onDragStart,
@@ -96,6 +90,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 }) => {
   const [tableSearch, setTableSearch] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
+  const spanToUse = effectiveColSpan ?? widget.colSpan;
 
   const liveData = useMemo(() => {
     if (!widget.querySpec) return null;
@@ -288,22 +283,27 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         setIsDragOver(false);
         onDropOn(widget.id);
       }}
-      className={`${COL_SPAN_CLASS[widget.colSpan]} group relative rounded-2xl border p-4 flex flex-col transition-all duration-200 ${
+      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-2xl border p-4 flex flex-col transition-all duration-200 ${
         isTargeted
           ? 'ring-2 ring-blue-500 border-blue-400/70 shadow-[0_0_26px_-4px_rgba(37,99,235,0.45)]'
           : isDragOver
-          ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+          ? 'border-blue-500 ring-2 ring-blue-500/40 scale-[1.01]'
           : isDark
           ? 'bg-gradient-to-b from-[#151a28] to-[#0d111b] border-white/12 hover:border-blue-400/40 shadow-[0_12px_28px_-8px_rgba(0,0,0,0.8)]'
           : 'bg-white border-slate-200/90 hover:border-blue-300 shadow-xs'
       }`}
     >
-      {/* Studio Controls Toolbar (visible on hover or when targeted) */}
+      {/* Visual Drop Insertion Indicator when dragging a widget over this card */}
+      {isDragOver && !isFloatingPreview && (
+        <div className="absolute -left-2 inset-y-2 w-1.5 rounded-full bg-blue-500 shadow-[0_0_12px_rgba(37,99,235,0.85)] pointer-events-none" />
+      )}
+
+      {/* Clean Studio Header (No cluttered percentage buttons) */}
       <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-100 dark:border-white/8">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-blue-500 shrink-0"
-            title="Glisser pour réorganiser"
+            title="Glisser pour déplacer"
           >
             <GripVertical size={15} />
           </span>
@@ -320,10 +320,11 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
           </div>
         </div>
 
-        {/* Hover / Active Studio Controls */}
+        {/* Minimal Hover / Active Studio Controls */}
+        {!isFloatingPreview && (
         <div
           className={`flex items-center gap-1 shrink-0 transition-opacity ${
-            isTargeted ? 'opacity-100' : 'opacity-75 group-hover:opacity-100'
+            isTargeted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           }`}
         >
           <button
@@ -341,24 +342,6 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
             <Crosshair size={11} />
             <span className="hidden sm:inline">{isTargeted ? 'Ciblé' : 'Cibler'}</span>
           </button>
-
-          {/* Quick width pills */}
-          <div className="hidden xl:flex items-center bg-slate-100 dark:bg-white/5 rounded-lg p-0.5 border border-slate-200/70 dark:border-white/10">
-            {WIDTH_PRESETS.map((wp) => (
-              <button
-                key={wp.span}
-                type="button"
-                onClick={() => onResize(widget.id, wp.span)}
-                className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold cursor-pointer ${
-                  widget.colSpan === wp.span
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {wp.label}
-              </button>
-            ))}
-          </div>
 
           <button
             type="button"
@@ -385,6 +368,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
             <Trash2 size={12} />
           </button>
         </div>
+        )}
       </div>
 
       {/* Polymorphic Body */}
