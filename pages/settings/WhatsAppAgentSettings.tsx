@@ -31,6 +31,7 @@ import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { db, sanitizeData } from '../../src/firebase';
 import { getApiUrl, BACKEND_URL } from '../../src/utils/apiConfig';
 import { getActiveTenantId } from '../../src/utils/tenant';
+import { HospitalBiAnalystPanel } from '../../components/ai/HospitalBiAnalystPanel';
 import {
   doc,
   setDoc,
@@ -181,6 +182,9 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     () => getActiveTenantId(currentUser as any, establishment as any),
     [currentUser, establishment]
   );
+
+  // Top workspace mode: WhatsApp Messaging OR Live Hospital BI Analyst AI
+  const [workspaceMode, setWorkspaceMode] = useState<'WHATSAPP' | 'BI_ANALYST'>('WHATSAPP');
 
   // Clean sidebar view: CHATS (default WhatsApp Web) or CONTACTS (Staff phone linker)
   const [sidebarView, setSidebarView] = useState<'CHATS' | 'CONTACTS'>('CHATS');
@@ -728,7 +732,68 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   // MAIN AUTHENTIC SOFT WHATSAPP WEB INTERFACE
   // =========================================================
   return (
-    <div className="wa-elegant-ui relative flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
+    <div className="wa-elegant-ui relative flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col gap-2">
+      {/* Compact Workspace Switcher: WhatsApp Messaging vs Live Hospital BI Analyst AI */}
+      <div
+        className={`px-3 py-1.5 rounded-2xl border flex items-center justify-between gap-2 shrink-0 ${
+          isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-slate-200/90 shadow-2xs'
+        }`}
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('WHATSAPP')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              workspaceMode === 'WHATSAPP'
+                ? 'bg-[#00A884] text-white shadow-xs'
+                : isDark
+                ? 'text-slate-300 hover:bg-white/5'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <MessageSquare size={14} />
+            <span>Messagerie WhatsApp</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('BI_ANALYST')}
+            data-guide-title="Analyste BI IA (Données Live)"
+            data-guide-desc="Discutez avec l'Agent IA connecté en temps réel aux données de l'établissement pour obtenir des analyses, synthèses et rapports PDF/Word."
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              workspaceMode === 'BI_ANALYST'
+                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm'
+                : isDark
+                ? 'text-sky-300 hover:bg-white/5'
+                : 'text-blue-700 bg-blue-50/70 hover:bg-blue-100/80 border border-blue-200/60'
+            }`}
+          >
+            <Sparkles size={14} />
+            <span>Analyste BI IA & Rapports</span>
+          </button>
+        </div>
+
+        <span className="hidden sm:inline text-[11px] font-semibold text-slate-400">
+          {workspaceMode === 'BI_ANALYST'
+            ? 'Analyste décisionnel connecté aux données live de l’établissement'
+            : 'Messagerie & Agent WhatsApp Hospitalier'}
+        </span>
+      </div>
+
+      {workspaceMode === 'BI_ANALYST' ? (
+        <div
+          className={`rounded-2xl overflow-hidden border shadow-[0_2px_18px_rgba(11,20,26,0.06)] flex flex-1 min-h-0 min-w-0 w-full max-w-full ${
+            isDark ? 'bg-[#0c131d] border-[#222E35]' : 'bg-white border-[#E2E8F0]'
+          }`}
+        >
+          <HospitalBiAnalystPanel
+            tenantId={activeTenantId}
+            hospitalName={establishment?.name || 'SmartHosto SIH'}
+            userName={currentUser?.name || currentUser?.username}
+            theme={isDark ? 'dark' : 'light'}
+            geminiApiKey={config.geminiApiKey}
+          />
+        </div>
+      ) : (
       <div
         className={`rounded-2xl overflow-hidden border shadow-[0_2px_18px_rgba(11,20,26,0.06)] flex flex-1 min-h-0 min-w-0 w-full max-w-full ${
           isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E2E8F0]'
@@ -1330,6 +1395,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           )}
         </section>
       </div>
+      )}
 
       {/* =========================================================
           DISCREET SETTINGS MODAL (NO TECHNICAL CLUTTER ON MAIN UI)
