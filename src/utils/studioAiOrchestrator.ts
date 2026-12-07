@@ -11,6 +11,7 @@ import {
 } from '../types/studioWorkspace';
 import { executeLiveQuerySpec } from './liveQueryEngine';
 import { fetchLiveHospitalBiSnapshot, fmtFCFA } from './hospitalBiAnalyst';
+import { getApiUrl } from './apiConfig';
 
 export interface StudioMutationActions {
   createWidget: (widget: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>) => StudioWidget;
@@ -195,13 +196,336 @@ export async function runStudioAiTurn(params: {
   collectionsData: Record<string, any[]>;
   actions: StudioMutationActions;
   apiKey?: string;
+  nvidiaApiKey?: string;
+  nvidiaModel?: string;
 }): Promise<StudioOrchestratorResult> {
-  const { prompt, tenantId, hospitalName, widgets, targetWidget, collectionsData, actions, apiKey } = params;
+  const { prompt, tenantId, hospitalName, widgets, targetWidget, collectionsData, actions, apiKey, nvidiaApiKey, nvidiaModel } = params;
   const trimmed = prompt.trim();
   const q = trimmed.toLowerCase();
   const toolBadges: string[] = [];
 
-  // 1. Try Gemini 2.5 Flash Function Calling if API key is available
+  const executeToolCall = async (
+    name: string,
+    args: Record<string, any>
+  ): Promise<{ confirmation?: string; doc?: StudioDocumentAttachment }> => {
+    if (name === 'create_widget') {
+      const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
+      const wType = (args.type as StudioWidgetType) || 'chart';
+      const agg = args.agg || (entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT');
+      const created = actions.createWidget({
+        type: wType,
+        title: args.title || 'Nouveau Widget Live',
+        subtitle: args.subtitle || `Données temps réel (${entity})`,
+        footerLabel: args.footerLabel,
+        colSpan: sanitizeColSpan(args.colSpan, wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
+        chartVariant: (args.chartVariant as StudioChartVariant) || 'bar',
+        valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
+        markdownContent: args.markdownContent,
+        querySpec:
+          wType === 'text_board'
+            ? undefined
+            : {
+                entity,
+                metrics: [{ field: 'montant', agg, alias: args.title || 'total' }],
+                groupBy: [args.groupBy || 'service'],
+                filters: {
+                  dateRange: (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS',
+                  ...(args.statut ? { statut: args.statut } : {}),
+                },
+                orderBy: { field: 'total', dir: 'DESC' },
+                limit: 8,
+              },
+      });
+      toolBadges.push(`create_widget: ${created.title}`);
+      return { confirmation: `Widget **« ${created.title} »** ajouté en temps réel sur votre canevas.` };
+    }
+    if (name === 'update_widget') {
+      const wid = args.widgetId || targetWidget?.id;
+      const existing = widgets.find((w) => w.id === wid);
+      if (existing) {
+        const patch: Partial<StudioWidget> = {};
+        if (args.title) patch.title = args.title;
+        if (args.subtitle) patch.subtitle = args.subtitle;
+        if (args.footerLabel) patch.footerLabel = args.footerLabel;
+        if (args.chartVariant) patch.chartVariant = args.chartVariant;
+        if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
+        if (args.markdownContent) patch.markdownContent = args.markdownContent;
+        if (existing.querySpec && (args.dateRange || args.statut)) {
+          patch.querySpec = {
+            ...existing.querySpec,
+            filters: {
+              ...(existing.querySpec.filters || {}),
+              ...(args.dateRange ? { dateRange: args.dateRange } : {}),
+              ...(args.statut ? { statut: args.statut } : {}),
+            },
+          };
+        }
+        actions.updateWidget(existing.id, patch);
+        toolBadges.push(`update_widget: ${existing.title}`);
+        return { confirmation: `Widget **« ${existing.title} »** mis à jour.` };
+      }
+      return {};
+    }
+    if (name === 'move_resize_widget') {
+      const wid = args.widgetId || targetWidget?.id;
+      const existing = widgets.find((w) => w.id === wid);
+      if (existing) {
+        actions.moveResizeWidget(
+          existing.id,
+          args.colSpan ? sanitizeColSpan(args.colSpan, existing.colSpan) : undefined,
+          args.position
+        );
+        toolBadges.push(`move_resize: ${existing.title}`);
+        return { confirmation: `Position/largeur de **« ${existing.title} »** ajustée.` };
+      }
+      return {};
+    }
+    if (name === 'delete_widget') {
+      const wid = args.widgetId || targetWidget?.id;
+      const existing = widgets.find((w) => w.id === wid);
+      if (existing) {
+        actions.deleteWidget(existing.id);
+        toolBadges.push(`delete_widget: ${existing.title}`);
+        return { confirmation: `Widget **« ${existing.title} »** supprimé du canevas.` };
+      }
+      return {};
+    }
+    if (name === 'generate_document') {
+      const format = (args.format as StudioExportFormat) || 'pdf';
+      const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
+      const dateRange = (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS';
+      const docResult = await buildLiveDocumentAttachment({
+        format,
+        title: args.title || `Rapport ${entity}`,
+        entity,
+        dateRange,
+        tenantId,
+        hospitalName,
+        collectionsData,
+      });
+      toolBadges.push(`generate_document: .${format}`);
+      return {
+        doc: docResult,
+        confirmation: `Votre fichier **${docResult.filename}** a été généré avec les données temps réel.`,
+      };
+    }
+    if (name === 'query_live_analytics') {
+      const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
+      const spec: LiveQuerySpec = {
+        entity,
+        metrics: [{ field: 'montant', agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT', alias: 'total' }],
+        groupBy: [args.groupBy || 'service'],
+        filters: { dateRange: args.dateRange || 'LAST_30_DAYS', ...(args.statut ? { statut: args.statut } : {}) },
+        orderBy: { field: 'total', dir: 'DESC' },
+        limit: 6,
+      };
+      const qRes = executeLiveQuerySpec(spec, collectionsData);
+      const isMoney = entity === 'factures' || entity === 'comptabilite';
+      const topLines = qRes.chartRows
+        .slice(0, 5)
+        .map((r) => `- **${r.name}** : ${isMoney ? fmtFCFA(r.value) : r.value}`)
+        .join('\n');
+      toolBadges.push(`query_live_analytics: ${entity}`);
+      return {
+        confirmation: `Voici les chiffres temps réel (**${entity}** — ${qRes.totalCount} enregistrements) :\n- **Total :** ${
+          isMoney ? fmtFCFA(qRes.primaryValue) : qRes.primaryValue
+        }\n${topLines || '- Aucune donnée sur cette période.'}`,
+      };
+    }
+    return {};
+  };
+
+  // 0. PRIMARY ENGINE: NVIDIA Nemotron 3.5 via SmartHosto Cloud Run Backend (/api/ai/bi-analyst)
+  try {
+    const liveSnap = await fetchLiveHospitalBiSnapshot(tenantId, hospitalName);
+    const canvasSummary = widgets.map((w) => ({
+      id: w.id,
+      type: w.type,
+      title: w.title,
+      colSpan: w.colSpan,
+      chartVariant: w.chartVariant,
+      footerLabel: w.footerLabel,
+      entity: w.querySpec?.entity,
+    }));
+
+    const studioMetaPrompt = `Tu es l'Assistant Studio IA de SmartHosto SIH pour "${hospitalName}".
+Réponds dans la MÊME LANGUE que l'utilisateur (français ou anglais).
+
+CONTEXTE DU CANEVAS STUDIO (12 colonnes) :
+- Widgets actuels : ${JSON.stringify(canvasSummary)}
+- Widget ciblé (@Widget) : ${targetWidget ? JSON.stringify({ id: targetWidget.id, type: targetWidget.type, title: targetWidget.title, colSpan: targetWidget.colSpan, chartVariant: targetWidget.chartVariant, footerLabel: targetWidget.footerLabel, entity: targetWidget.querySpec?.entity }) : 'AUCUN'}
+
+RÈGLES D'EXÉCUTION :
+1. Si l'utilisateur te salue ("hey", "bonjour", "merci") ou pose une question d'analyse/chiffres sans demander de modifier le canevas ni de fichier téléchargeable, réponds directement et naturellement en texte clair (avec les vrais chiffres du snapshot) SANS bloc JSON.
+2. Si l'utilisateur demande d'AJOUTER, MODIFIER (ex: titre, légende/label en bas footerLabel, type de graphique, période), REDIMENSIONNER/DÉPLACER ou SUPPRIMER un widget, OU de GÉNÉRER UN FICHIER TÉLÉCHARGEABLE (pdf, xlsx, docx, csv), inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` au format :
+\`\`\`studio_tool
+{
+  "tool": "create_widget | update_widget | move_resize_widget | delete_widget | generate_document",
+  "args": {
+    "widgetId": "id du widget ciblé si modification/déplacement/suppression",
+    "type": "kpi_single | kpi_group | chart | table | text_board | summary_board | composite_board",
+    "title": "Titre",
+    "subtitle": "Sous-titre optionnel",
+    "footerLabel": "Texte/légende explicative affichée en bas du widget",
+    "colSpan": 3,
+    "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
+    "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite",
+    "dateRange": "TODAY | LAST_7_DAYS | LAST_30_DAYS | ALL",
+    "position": "top | bottom | up | down",
+    "format": "pdf | xlsx | docx | csv"
+  }
+}
+\`\`\`
+
+MESSAGE UTILISATEUR :
+${trimmed}`;
+
+    const backendRes = await fetch(getApiUrl('/api/ai/bi-analyst'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: studioMetaPrompt,
+        history: [],
+        snapshot: liveSnap,
+        userName: 'Direction Studio IA',
+      }),
+    });
+
+    if (backendRes.ok) {
+      const bData = await backendRes.json();
+      if (bData?.success && bData?.text) {
+        const rawReply = String(bData.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        const toolMatch = rawReply.match(/```studio_tool\s*([\s\S]*?)```/i);
+        const visibleText = rawReply.replace(/```studio_tool[\s\S]*?```/gi, '').trim();
+
+        if (toolMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(toolMatch[1].trim());
+            const actionsList = Array.isArray(parsed) ? parsed : [parsed];
+            let generatedDoc: StudioDocumentAttachment | undefined;
+            const confirmations: string[] = [];
+            for (const act of actionsList) {
+              if (act?.tool) {
+                const r = await executeToolCall(act.tool, act.args || {});
+                if (r.doc) generatedDoc = r.doc;
+                if (r.confirmation) confirmations.push(r.confirmation);
+              }
+            }
+            return {
+              reply: visibleText || confirmations.join('\n\n') || 'Action exécutée via NVIDIA Nemotron.',
+              toolBadges: toolBadges.length > 0 ? toolBadges : ['NVIDIA Nemotron 3.5'],
+              document: generatedDoc,
+            };
+          } catch (parseErr) {
+            console.warn('Studio tool JSON parse warning:', parseErr);
+          }
+        }
+
+        if (visibleText) {
+          return {
+            reply: visibleText,
+            toolBadges: [`NVIDIA Nemotron (${String(bData.modelUsed || '3.5').split('/').pop()})`],
+          };
+        }
+      }
+    }
+  } catch (cloudErr) {
+    console.warn('Cloud Run NVIDIA Nemotron Studio endpoint fallback:', cloudErr);
+  }
+
+  // 0b. Direct NVIDIA NIM fallback if local NVIDIA key is set
+  const resolvedNvidiaKey = (nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
+  if (resolvedNvidiaKey && resolvedNvidiaKey !== 'undefined' && resolvedNvidiaKey.length >= 10) {
+    const models = [
+      nvidiaModel || process.env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-3.5-bolt-e4b',
+    ].filter((v, i, a) => v && a.indexOf(v) === i);
+
+    const openAiTools = GEMINI_TOOLS[0].functionDeclarations.map((fn: any) => ({
+      type: 'function',
+      function: {
+        name: fn.name,
+        description: fn.description,
+        parameters: {
+          type: 'object',
+          properties: Object.fromEntries(
+            Object.entries(fn.parameters.properties).map(([k, v]: [string, any]) => [
+              k,
+              { ...v, type: String(v.type || 'string').toLowerCase() },
+            ])
+          ),
+          required: fn.parameters.required || [],
+        },
+      },
+    }));
+
+    const nimSystem = `You are the SmartHosto Studio AI Assistant for "${hospitalName}". Reply in the same language as the user (French or English).
+Rules:
+- For greetings ("hey", "bonjour", "thanks") or casual chat, reply naturally and concisely WITHOUT calling any tool.
+- If a widget is targeted (${targetWidget ? `id="${targetWidget.id}", title="${targetWidget.title}"` : 'none'}), use update_widget / move_resize_widget / delete_widget on that exact widgetId.
+- Current canvas widgets: ${JSON.stringify(widgets.map((w) => ({ id: w.id, type: w.type, title: w.title, colSpan: w.colSpan, chartVariant: w.chartVariant, footerLabel: w.footerLabel })))}.`;
+
+    for (const model of models) {
+      try {
+        const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resolvedNvidiaKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: nimSystem },
+              { role: 'user', content: targetWidget ? `[@Widget: ${targetWidget.title} (id=${targetWidget.id})] ${trimmed}` : trimmed },
+            ],
+            tools: openAiTools,
+            tool_choice: 'auto',
+            temperature: 0.25,
+            max_tokens: 1536,
+            chat_template_kwargs: { enable_thinking: false },
+          }),
+        });
+
+        if (resp.ok) {
+          const data = await resp.json();
+          const msg = data?.choices?.[0]?.message;
+          const calls = msg?.tool_calls || [];
+          const cleanText = String(msg?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+          if (calls.length === 0 && cleanText) {
+            return { reply: cleanText, toolBadges: [`nemotron: ${model.split('/').pop()}`] };
+          }
+
+          if (calls.length > 0) {
+            let generatedDoc: StudioDocumentAttachment | undefined;
+            const confirmations: string[] = [];
+            for (const c of calls) {
+              const fnName = c?.function?.name;
+              let parsedArgs: Record<string, any> = {};
+              try {
+                parsedArgs = typeof c?.function?.arguments === 'string' ? JSON.parse(c.function.arguments) : (c?.function?.arguments || {});
+              } catch {}
+              const r = await executeToolCall(fnName, parsedArgs);
+              if (r.doc) generatedDoc = r.doc;
+              if (r.confirmation) confirmations.push(r.confirmation);
+            }
+            return {
+              reply: cleanText || confirmations.join('\n\n') || 'Action exécutée via NVIDIA Nemotron.',
+              toolBadges,
+              document: generatedDoc,
+            };
+          }
+        }
+      } catch (err) {
+        console.warn(`[Studio NVIDIA] ${model} failed:`, err);
+      }
+    }
+  }
+
+  // 1. Secondary Engine: Gemini 2.5 Flash Function Calling if API key is available
   const resolvedKey = (apiKey || process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
   if (resolvedKey && resolvedKey !== 'undefined' && resolvedKey.length >= 10) {
     try {

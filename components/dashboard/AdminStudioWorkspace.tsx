@@ -147,6 +147,14 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [nvidiaApiKey, setNvidiaApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem('smart_hosto_nvidia_key') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [nvidiaModel, setNvidiaModel] = useState<string>('nvidia/nemotron-3.5-super-vl-120b-a12b');
   const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
     try {
       return localStorage.getItem('smart_hosto_gemini_key') || '';
@@ -156,25 +164,29 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   });
   const [showKeyInput, setShowKeyInput] = useState(false);
 
-  // Auto-load saved Gemini API key from hospital WhatsApp Agent config if present
+  // Auto-load saved NVIDIA Nemotron (primary) & Gemini keys from Firestore whatsapp_agent_config
   useEffect(() => {
-    if (geminiApiKey) return;
+    if (nvidiaApiKey) return;
     let active = true;
-    const loadKey = async () => {
+    const loadKeys = async () => {
       for (const docId of [tenantId, 'default'].filter(Boolean)) {
         try {
           const snap = await getDoc(doc(db, 'whatsapp_agent_config', docId));
-          const k = snap.data()?.geminiApiKey;
-          if (k && typeof k === 'string' && k.trim().length > 10 && active) {
-            setGeminiApiKey(k.trim());
+          const data = snap.data();
+          if (data?.nvidiaApiKey && typeof data.nvidiaApiKey === 'string' && data.nvidiaApiKey.trim().length > 10 && active) {
+            setNvidiaApiKey(data.nvidiaApiKey.trim());
+            if (data.nvidiaModel) setNvidiaModel(String(data.nvidiaModel).trim());
             return;
+          }
+          if (!geminiApiKey && data?.geminiApiKey && typeof data.geminiApiKey === 'string' && data.geminiApiKey.trim().length > 10 && active) {
+            setGeminiApiKey(data.geminiApiKey.trim());
           }
         } catch {}
       }
     };
-    loadKey();
+    loadKeys();
     return () => { active = false; };
-  }, [tenantId, geminiApiKey]);
+  }, [tenantId, nvidiaApiKey, geminiApiKey]);
 
   // Load workspace from localStorage + Firestore admin_ai_workspaces
   useEffect(() => {
@@ -344,6 +356,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         collectionsData,
         actions: { createWidget, updateWidget, moveResizeWidget, deleteWidget },
         apiKey: geminiApiKey,
+        nvidiaApiKey,
+        nvidiaModel,
       });
 
       const aiMsg: StudioChatMessage = {
@@ -448,13 +462,13 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
             <div className="flex items-center gap-1">
               <input
                 type="password"
-                value={geminiApiKey}
+                value={nvidiaApiKey}
                 onChange={(e) => {
-                  setGeminiApiKey(e.target.value);
-                  try { localStorage.setItem('smart_hosto_gemini_key', e.target.value.trim()); } catch {}
+                  setNvidiaApiKey(e.target.value);
+                  try { localStorage.setItem('smart_hosto_nvidia_key', e.target.value.trim()); } catch {}
                 }}
-                placeholder="Clé API Gemini (AIza...)"
-                className={`h-7 px-2 rounded-lg text-[11px] font-mono border w-44 outline-none ${
+                placeholder="Clé NVIDIA Nemotron (nvapi-...)"
+                className={`h-7 px-2 rounded-lg text-[11px] font-mono border w-48 outline-none ${
                   isDark ? 'bg-[#0a0f1c] border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                 }`}
               />
@@ -471,16 +485,16 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               type="button"
               onClick={() => setShowKeyInput(true)}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
-                geminiApiKey
+                nvidiaApiKey
                   ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
                   : isDark
                   ? 'bg-white/5 border-white/12 text-amber-300 hover:text-white'
                   : 'bg-amber-50 border-amber-200 text-amber-700'
               }`}
-              title={geminiApiKey ? 'Clé Gemini IA configurée' : 'Configurer votre clé API Gemini pour le raisonnement LLM complet'}
+              title={nvidiaApiKey ? 'NVIDIA Nemotron 3.5 actif' : 'Configurer votre clé NVIDIA Nemotron (nvapi-...)'}
             >
               <KeyRound size={11} />
-              <span className="hidden md:inline">{geminiApiKey ? 'Gemini Actif' : 'Clé Gemini'}</span>
+              <span className="hidden md:inline">{nvidiaApiKey ? 'Nemotron Actif' : 'Clé NVIDIA'}</span>
             </button>
           )}
           <button
