@@ -65,12 +65,14 @@ function scanUsefulElements(): GuideItem[] {
     }
   });
 
-  // 2. Smart auto-detection for modules without explicit tags (ONLY buttons, filters, search, KPIs, charts, tables — never logos or plain labels)
-  if (found.length < 3) {
+  // 2. Smart auto-detection ONLY for modules that do not yet have explicit data-guide-title tags
+  // Strictly skips <header>, <nav>, <aside>, and MicroHeader navigation buttons
+  if (found.length === 0) {
     // Search inputs
     document
-      .querySelectorAll<HTMLInputElement>('input[type="search"], input[placeholder*="Recherch"], input[placeholder*="Filtrer"]')
+      .querySelectorAll<HTMLInputElement>('main input[type="search"], main input[placeholder*="Recherch"], main input[placeholder*="Filtrer"]')
       .forEach((el) => {
+        if (el.closest('header, nav, aside, .micro-header-compact')) return;
         if (found.length >= 8) return;
         addCandidate(
           el,
@@ -92,22 +94,23 @@ function scanUsefulElements(): GuideItem[] {
     });
 
     // Data Tables
-    document.querySelectorAll<HTMLElement>('table').forEach((el) => {
+    document.querySelectorAll<HTMLElement>('main table').forEach((el) => {
       if (found.length >= 8) return;
       const wrapper = (el.closest('div') as HTMLElement) || el;
       addCandidate(
         wrapper,
-        'Liste / Tableau Opérationnel',
-        'Tableau interactif des dossiers actifs. Cliquez sur une ligne pour ouvrir la fiche ou exécuter une action.',
+        'Tableau Opérationnel',
+        'Liste interactive des dossiers actifs. Cliquez sur une ligne pour ouvrir la fiche ou exécuter une action.',
         'table'
       );
     });
 
-    // Primary functional action buttons (explicitly skipping tiny icon buttons or sidebar/logo buttons)
-    document.querySelectorAll<HTMLButtonElement>('main button, section button').forEach((btn) => {
+    // Primary functional action buttons strictly outside nav/header/aside
+    document.querySelectorAll<HTMLButtonElement>('main button').forEach((btn) => {
       if (found.length >= 8) return;
+      if (btn.closest('header, nav, aside, .micro-header-compact, [role="tablist"]')) return;
       const text = (btn.innerText || '').trim().replace(/\s+/g, ' ');
-      if (!text || text.length < 3 || text.length > 42) return;
+      if (!text || text.length < 4 || text.length > 42) return;
       const cls = btn.className || '';
       const isPrimary =
         cls.includes('bg-blue-600') ||

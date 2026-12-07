@@ -2963,7 +2963,11 @@ const Consultation: React.FC<ConsultationProps> = ({
                     </div>
 
                     {/* Compact Vitals Strip */}
-                    <div className="flex items-center gap-2 bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex-wrap">
+                    <div
+                      data-guide-title="Constantes Vitales du Triage"
+                      data-guide-desc="Affiche les constantes relevées au triage (T°, TA, Pouls, SpO2, IMC) en permanence pendant l'examen clinique."
+                      className="flex items-center gap-2 bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex-wrap"
+                    >
                       <span title="Température"><Thermometer size={11} className="inline text-rose-500 mr-0.5" />{contextData.vitals.temp}°C</span>
                       <span className="text-slate-300 dark:text-slate-600">|</span>
                       <span title="Tension Artérielle"><Activity size={11} className="inline text-blue-500 mr-0.5" />{contextData.vitals.bp}</span>
@@ -2981,7 +2985,11 @@ const Consultation: React.FC<ConsultationProps> = ({
                 <div className="w-full flex flex-col flex-1 min-h-0 space-y-3">
                   {/* Unified Dossier Patient Tab Bar + Single Consolidated Actions Dropdown */}
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900/90 px-2.5 py-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs shrink-0">
-                    <div className="flex items-center gap-1 overflow-x-auto custom-scrollbar">
+                    <div
+                      data-guide-title="Onglets du Dossier Clinique"
+                      data-guide-desc="Accède aux volets métier isolés : Vue générale, Notes & Dictée vocale, Ordonnance Pharmacie, Examens Labo, Soins Infirmiers et Historique."
+                      className="flex items-center gap-1 overflow-x-auto custom-scrollbar"
+                    >
                       {[
                         { id: 'GENERAL', label: 'Vue générale', icon: LayoutDashboard },
                         { id: 'MEDICAL', label: 'Consultation', icon: ClipboardList },
@@ -3011,6 +3019,8 @@ const Consultation: React.FC<ConsultationProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowActionsDropdown(!showActionsDropdown)}
+                          data-guide-title="Actions & Routage Patient"
+                          data-guide-desc="Déclenche les transferts et décisions avec modale de confirmation : Hospitaliser, Transférer aux Urgences, Réorienter, RDV ou Sortie directe."
                           className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-black uppercase tracking-wider border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                           title="Actions dossier & orientation patient"
                         >
@@ -3153,6 +3163,8 @@ const Consultation: React.FC<ConsultationProps> = ({
 
                       <button 
                         type="button"
+                        data-guide-title="Terminer la Consultation"
+                        data-guide-desc="Clôture la consultation active après confirmation des conséquences, met à jour le circuit patient et retourne à la salle d'attente."
                         onClick={() => {
                           const pName = `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() || 'ce patient';
                           setPendingActionConfirm({

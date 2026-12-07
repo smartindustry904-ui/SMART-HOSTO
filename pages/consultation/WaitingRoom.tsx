@@ -128,7 +128,11 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
         </div>
 
         {/* Tab Switcher buttons */}
-        <div className="flex bg-slate-100 p-1.5 rounded-[22px] border border-slate-200 shrink-0 w-full lg:w-auto">
+        <div
+          data-guide-title="Filtres de File Médicale"
+          data-guide-desc="Bascule entre les patients en attente d'appel, les consultations déjà ouvertes à reprendre et les patients hospitalisés à suivre."
+          className="flex bg-slate-100 p-1.5 rounded-[22px] border border-slate-200 shrink-0 w-full lg:w-auto"
+        >
           <button
             onClick={() => setActiveTab('WAITING')}
             className={`flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-3 rounded-[16px] text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer whitespace-nowrap ${

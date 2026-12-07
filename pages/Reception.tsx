@@ -3718,6 +3718,8 @@ const Reception: React.FC<ReceptionProps> = ({
                         <button 
                           type="button"
                           onClick={handleQuickLambdaAdmission}
+                          data-guide-title="Admission Patient Lambda"
+                          data-guide-desc="Admission rapide sans création de dossier DME complet, idéale pour des soins infirmiers ponctuels ou une urgence immédiate."
                           className="px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-black text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
                           title="Admission directe d'un patient anonyme / lambda pour soins infirmiers ou urgences promptes"
                         >
@@ -3731,6 +3733,8 @@ const Reception: React.FC<ReceptionProps> = ({
                             setIsEditingPatientProfile(false);
                             setStep('register'); 
                           }} 
+                          data-guide-title="Nouveau Dossier DME"
+                          data-guide-desc="Crée un dossier médical électronique permanent (N° DME séquentiel) pour un nouveau patient de l'établissement."
                           className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                         >
                           <UserPlus size={15} />
@@ -3746,6 +3750,8 @@ const Reception: React.FC<ReceptionProps> = ({
                       type="text" 
                       value={searchQuery} 
                       onChange={(e) => setSearchQuery(e.target.value)} 
+                      data-guide-title="Recherche Patient (DME)"
+                      data-guide-desc="Identifie un patient existant par nom, prénom, téléphone ou N° DME afin d'ouvrir un nouveau cycle de visite sans doublon."
                       placeholder="Rechercher par Nom, Prénom, Téléphone ou N° DME..." 
                       className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:bg-white transition-all text-sm font-semibold" 
                     />
@@ -4535,7 +4541,11 @@ const Reception: React.FC<ReceptionProps> = ({
           
           {/* Compact Right Column: Salle d'Attente */}
           <div className="lg:col-span-4">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden text-slate-900">
+            <div
+              data-guide-title="File d'Attente & Radar Circuit"
+              data-guide-desc="Suit en temps réel la position de chaque patient admis dans l'hôpital et son statut financier Caisse (À jour / En attente)."
+              className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden text-slate-900"
+            >
               <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex justify-between items-center">
                 <h3 className="font-extrabold text-xs uppercase tracking-wider flex items-center gap-2 text-slate-800">
                   <Activity size={15} className="text-blue-600" /> Salle d'Attente
@@ -4697,6 +4707,8 @@ const Reception: React.FC<ReceptionProps> = ({
                     type="text"
                     value={sortieSearchTerm}
                     onChange={(e) => setSortieSearchTerm(e.target.value)}
+                    data-guide-title="Recherche Sorties Admin"
+                    data-guide-desc="Filtre les dossiers prêts à la sortie par nom, identifiant DME, service d'origine ou médecin."
                     placeholder="Rechercher par nom de patient, identifiant (PAT/DME), service, médecin..."
                     className={`w-full pl-10 pr-9 py-2.5 text-xs font-medium rounded-xl border outline-none transition-all ${
                       theme === 'dark'
