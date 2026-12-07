@@ -1,8 +1,10 @@
-// SmartHosto SIH Service Worker — Network-First Shell Cache + Web Push Notifications
-const CACHE_NAME = 'smarthosto-shell-v2';
+// SmartHosto SIH Service Worker — Network-First Shell Cache + Offline Fallback + Web Push
+const CACHE_NAME = 'smarthosto-shell-v3';
+const OFFLINE_URL = '/offline.html';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
+  OFFLINE_URL,
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
@@ -34,6 +36,25 @@ self.addEventListener('fetch', (event) => {
   // Never intercept cross-origin APIs (Firestore, Google Auth, Fonts, CDNs)
   if (url.origin !== self.location.origin) return;
 
+  // Explicit offline navigation fallback (detected by PWABuilder Offline Support)
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cache = await caches.open(CACHE_NAME);
+          return (await cache.match(request)) || (await cache.match('/index.html')) || (await cache.match(OFFLINE_URL));
+        })
+    );
+    return;
+  }
+
   // Network-first strategy so clinical deployments always load the latest build immediately
   event.respondWith(
     fetch(request)
@@ -44,7 +65,7 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+      .catch(() => caches.match(request))
   );
 });
 
