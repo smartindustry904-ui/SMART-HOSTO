@@ -23,4 +23,19 @@ if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
+
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type === 'NOTIFICATION_NAVIGATE' && event.data.payload?.targetModule) {
+      window.dispatchEvent(
+        new CustomEvent('change-module', {
+          detail: {
+            module: event.data.payload.targetModule,
+            tab: event.data.payload.targetTab,
+            itemId: event.data.payload.targetId,
+            alertId: event.data.payload.alertId,
+          },
+        })
+      );
+    }
+  });
 }

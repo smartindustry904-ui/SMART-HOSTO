@@ -1,5 +1,5 @@
-// SmartHosto SIH Service Worker — Network-First Shell Cache for PWA & Microsoft Store
-const CACHE_NAME = 'smarthosto-shell-v1';
+// SmartHosto SIH Service Worker — Network-First Shell Cache + Web Push Notifications
+const CACHE_NAME = 'smarthosto-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -46,4 +46,74 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
   );
+});
+
+// Handle incoming Web Push messages (FCM / Web Push standard)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'SmartHosto SIH',
+    body: 'Nouvelle notification clinique ou administrative.',
+    tag: 'smarthosto-push',
+    data: {}
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || parsed.notification?.title || payload.title,
+        body: parsed.body || parsed.notification?.body || payload.body,
+        tag: parsed.tag || payload.tag,
+        data: parsed.data || {}
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: payload.tag,
+      renotify: true,
+      requireInteraction: Boolean(payload.data && payload.data.severity === 'critical'),
+      data: payload.data
+    })
+  );
+});
+
+// Focus existing SmartHosto window (or open a new one) when a Windows/OS notification is clicked
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const notifData = event.notification.data || {};
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if (notifData.targetModule) {
+            client.postMessage({
+              type: 'NOTIFICATION_NAVIGATE',
+              payload: notifData
+            });
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('/');
+      }
+    })
+  );
+});
+
+// Allow the app to trigger immediate SW activation or dispatch SW-backed notifications
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });

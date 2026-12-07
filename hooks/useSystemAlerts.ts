@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { db } from '../src/firebase';
 import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import { Role, User } from '../types';
 import { getActiveTenantId, belongsToTenant } from '../src/utils/tenant';
+import { sendDesktopNotification, isDesktopNotificationsEnabled } from '../src/utils/desktopNotifications';
 
 export interface SystemAlert {
   id: string;
@@ -351,6 +352,56 @@ export const useSystemAlerts = (user: User | null) => {
   const infoCount = useMemo(() => {
     return userAlerts.filter(a => a.severity === 'info').length;
   }, [userAlerts]);
+
+  // Dispatch native Windows / OS desktop notifications for newly arriving critical/warning alerts
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const alertsHydratedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!user) {
+      seenAlertIdsRef.current.clear();
+      alertsHydratedRef.current = false;
+      return;
+    }
+
+    // First snapshot populates baseline without spamming existing alerts
+    if (!alertsHydratedRef.current) {
+      if (userAlerts.length > 0) {
+        userAlerts.forEach(a => seenAlertIdsRef.current.add(a.id));
+        alertsHydratedRef.current = true;
+      }
+      const timer = window.setTimeout(() => {
+        alertsHydratedRef.current = true;
+      }, 4000);
+      return () => window.clearTimeout(timer);
+    }
+
+    const newAlerts = userAlerts.filter(a => !seenAlertIdsRef.current.has(a.id));
+    if (newAlerts.length === 0) return;
+
+    newAlerts.forEach(a => seenAlertIdsRef.current.add(a.id));
+
+    if (!isDesktopNotificationsEnabled()) return;
+
+    // Notify for up to 2 newly arrived critical/warning alerts at a time
+    newAlerts
+      .filter(a => a.severity === 'critical' || a.severity === 'warning')
+      .slice(0, 2)
+      .forEach((alert) => {
+        sendDesktopNotification({
+          title: `${alert.sourceLabel} — ${alert.title}`,
+          body: alert.message,
+          tag: `smarthosto-alert-${alert.id}`,
+          severity: alert.severity,
+          data: {
+            targetModule: String(alert.targetModule),
+            targetTab: alert.targetTab,
+            targetId: alert.targetId,
+            alertId: alert.id,
+          },
+        });
+      });
+  }, [user, userAlerts]);
 
   const markAsRead = useCallback((id: string) => {
     setReadAlertIds(prev => {

@@ -24,6 +24,7 @@ import {
 import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
 import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
+import { DesktopNotificationToggle } from '../components/common/DesktopNotificationToggle';
 import { Role, User } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { SystemAlertsDropdown } from '../components/SystemAlertsDropdown';
@@ -175,6 +176,9 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
           <div className="flex items-center gap-2.5 sm:gap-3">
             {/* Global Festive Mode Toggle */}
             <FestiveToggleButton variant="pill" theme={theme} />
+
+            {/* Native Windows / Desktop Push Notification Opt-in */}
+            <DesktopNotificationToggle variant="pill" theme={theme} />
 
             {/* Theme Toggle */}
             <button 
