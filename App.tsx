@@ -1,26 +1,27 @@
 
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { lazyWithRetry, ChunkErrorBoundary } from './src/utils/lazyWithRetry';
 import { Role, User, EmergencySubMenu, NurseSubMenu, ReceptionSubMenu, CashierSubMenu, LabSubMenu, InpatientSubMenu, PharmacySubMenu, AccountingSubMenu, ConsultationSubMenu, MaternitySubMenu } from './types';
 import Sidebar from './components/Sidebar';
 import Landing from './pages/Landing';
 import ModuleSelector from './pages/ModuleSelector';
 
-// Code-split dynamic page loading for performance optimization
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const Reception = lazy(() => import('./pages/Reception'));
-const SoinsInfirmiers = lazy(() => import('./pages/SoinsInfirmiers'));
-const Consultation = lazy(() => import('./pages/Consultation'));
-const Inpatient = lazy(() => import('./pages/Inpatient'));
-const Lab = lazy(() => import('./pages/Lab'));
-const Maternity = lazy(() => import('./pages/Maternity'));
-const Pharmacy = lazy(() => import('./pages/Pharmacy'));
-const Cashier = lazy(() => import('./pages/Cashier'));
-const Accounting = lazy(() => import('./pages/Accounting').then(m => ({ default: m.Accounting })));
-const Personnel = lazy(() => import('./pages/Personnel'));
-const Emergency = lazy(() => import('./pages/Emergency'));
-const Settings = lazy(() => import('./pages/Settings'));
-const ComingSoon = lazy(() => import('./pages/ComingSoon'));
-const ControlCenter = lazy(() => import('./pages/ControlCenter').then(m => ({ default: m.ControlCenter })));
+// Code-split dynamic page loading with automatic stale-chunk reload recovery
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'));
+const Reception = lazyWithRetry(() => import('./pages/Reception'));
+const SoinsInfirmiers = lazyWithRetry(() => import('./pages/SoinsInfirmiers'));
+const Consultation = lazyWithRetry(() => import('./pages/Consultation'));
+const Inpatient = lazyWithRetry(() => import('./pages/Inpatient'));
+const Lab = lazyWithRetry(() => import('./pages/Lab'));
+const Maternity = lazyWithRetry(() => import('./pages/Maternity'));
+const Pharmacy = lazyWithRetry(() => import('./pages/Pharmacy'));
+const Cashier = lazyWithRetry(() => import('./pages/Cashier'));
+const Accounting = lazyWithRetry(() => import('./pages/Accounting').then(m => ({ default: m.Accounting })));
+const Personnel = lazyWithRetry(() => import('./pages/Personnel'));
+const Emergency = lazyWithRetry(() => import('./pages/Emergency'));
+const Settings = lazyWithRetry(() => import('./pages/Settings'));
+const ComingSoon = lazyWithRetry(() => import('./pages/ComingSoon'));
+const ControlCenter = lazyWithRetry(() => import('./pages/ControlCenter').then(m => ({ default: m.ControlCenter })));
 
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
 import { UserProfileModal } from './components/profile/UserProfileModal';
@@ -1141,9 +1142,11 @@ const App: React.FC = () => {
         )}
         <div className="max-w-[1600px] mx-auto">
           {/* renderModule handles its own header for Dashboard */}
-          <Suspense fallback={<ModuleLoadingFallback theme={theme} />}>
-            {renderModule()}
-          </Suspense>
+          <ChunkErrorBoundary theme={theme}>
+            <Suspense fallback={<ModuleLoadingFallback theme={theme} />}>
+              {renderModule()}
+            </Suspense>
+          </ChunkErrorBoundary>
         </div>
         
         {/* Notifications persistantes contextuelles */}

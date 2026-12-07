@@ -1,5 +1,5 @@
 // SmartHosto SIH Service Worker — Network-First Shell Cache + Offline Fallback + Web Push
-const CACHE_NAME = 'smarthosto-shell-v3';
+const CACHE_NAME = 'smarthosto-shell-v4';
 const OFFLINE_URL = '/offline.html';
 const SHELL_ASSETS = [
   '/',
@@ -55,13 +55,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first strategy so clinical deployments always load the latest build immediately
+  // Network-first strategy for assets; never cache HTML error/rewrite fallbacks for JS/CSS chunks
   event.respondWith(
     fetch(request)
       .then((response) => {
+        const contentType = response.headers.get('content-type') || '';
+        const isAssetScriptOrStyle = /\.(js|mjs|css)(\?|$)/i.test(url.pathname);
         if (response && response.status === 200 && response.type === 'basic') {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+          if (!(isAssetScriptOrStyle && contentType.includes('text/html'))) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+          }
         }
         return response;
       })

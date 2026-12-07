@@ -4,6 +4,20 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { FestiveAmbianceProvider } from './contexts/FestiveAmbianceContext';
+import { isChunkLoadError, triggerSafeChunkReload } from './src/utils/lazyWithRetry';
+
+// Auto-recover seamlessly if a new Firebase deployment invalidated old hashed JS chunks
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  triggerSafeChunkReload();
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (isChunkLoadError(event.reason)) {
+    event.preventDefault();
+    triggerSafeChunkReload();
+  }
+});
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
