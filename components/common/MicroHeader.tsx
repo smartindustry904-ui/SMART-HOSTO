@@ -5,6 +5,7 @@ import { Avatar } from './Avatar';
 import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../festive/FestiveToggleButton';
 import { DesktopNotificationToggle } from './DesktopNotificationToggle';
+import { GuideToggleButton } from '../guide/GuideToggleButton';
 import { HospitalNotificationsBell } from './HospitalNotificationsBell';
 
 export interface QuickStatItem {
@@ -208,6 +209,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
 
         {/* Global Real-time Notifications Bell (WhatsApp RDV & Hospital Alerts) */}
         <HospitalNotificationsBell user={user} theme={theme} />
+
+        {/* Interactive In-App Guide / Annotate Toggle */}
+        <GuideToggleButton variant="compact" theme={theme} />
 
         {/* Native Windows / Desktop Notification Toggle */}
         <DesktopNotificationToggle variant="compact" theme={theme} />

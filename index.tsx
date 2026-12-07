@@ -4,6 +4,8 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { FestiveAmbianceProvider } from './contexts/FestiveAmbianceContext';
+import { GuideOverlayProvider } from './contexts/GuideOverlayContext';
+import { InteractiveGuideOverlay } from './components/guide/InteractiveGuideOverlay';
 import { isChunkLoadError, triggerSafeChunkReload } from './src/utils/lazyWithRetry';
 
 // Auto-recover seamlessly if a new Firebase deployment invalidated old hashed JS chunks
@@ -28,7 +30,10 @@ const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <FestiveAmbianceProvider>
-      <App />
+      <GuideOverlayProvider>
+        <App />
+        <InteractiveGuideOverlay />
+      </GuideOverlayProvider>
     </FestiveAmbianceProvider>
   </React.StrictMode>
 );

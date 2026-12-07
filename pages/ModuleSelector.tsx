@@ -25,6 +25,7 @@ import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
 import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
 import { DesktopNotificationToggle } from '../components/common/DesktopNotificationToggle';
+import { GuideToggleButton } from '../components/guide/GuideToggleButton';
 import { Role, User } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { SystemAlertsDropdown } from '../components/SystemAlertsDropdown';
@@ -162,6 +163,8 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
                 type="text" 
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
+                data-guide-title="Recherche de Module"
+                data-guide-desc="Filtre instantanément les services hospitaliers affichés ci-dessous par nom ou fonctionnalité."
                 placeholder="Rechercher un service ou module..." 
                 className={`w-72 ${
                   theme === 'dark' 
@@ -174,6 +177,9 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Interactive In-App Guide / Annotate Toggle */}
+            <GuideToggleButton variant="pill" theme={theme} />
+
             {/* Global Festive Mode Toggle */}
             <FestiveToggleButton variant="pill" theme={theme} />
 
@@ -197,6 +203,8 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
             <div className="relative">
               <button 
                 onClick={() => setShowAlerts(!showAlerts)}
+                data-guide-title="Alertes Temps Réel"
+                data-guide-desc="Affiche les alertes urgentes liées à votre rôle (urgences, ruptures pharmacie, examens labo, lits) avec accès direct en 1 clic."
                 className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all relative border cursor-pointer ${
                   totalCount > 0 
                     ? criticalCount > 0 
@@ -309,7 +317,11 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({ user, onSelectModule, o
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16">
+              <div
+                data-guide-title="Modules Autorisés (RBAC)"
+                data-guide-desc="Affiche uniquement les modules activés pour cet hôpital et autorisés pour votre rôle. Cliquez sur une carte pour ouvrir directement sa file d'attente."
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-16"
+              >
                 {filteredModules.map((module, idx) => {
                   const IconComponent = moduleIcons[module.role as string] || Activity;
                   const isSpecial = module.isSpecialAdmin;

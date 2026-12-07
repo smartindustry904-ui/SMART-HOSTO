@@ -22,6 +22,7 @@ import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
 import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
 import { SnowfallOverlay } from '../components/festive/SnowfallOverlay';
+import { GuideToggleButton } from '../components/guide/GuideToggleButton';
 
 interface LandingProps {
   onLogin: (user: UserType) => void;
@@ -558,6 +559,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
         </div>
 
         <div className="flex items-center gap-2.5 sm:gap-3.5">
+          <GuideToggleButton variant="pill" theme={theme} />
           <FestiveToggleButton variant="pill" theme={theme} />
 
           <button 
@@ -633,6 +635,8 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
             <div className="flex flex-wrap items-center gap-3">
               <button 
                 onClick={() => setShowLogin(true)}
+                data-guide-title="Connexion au Portail"
+                data-guide-desc="Ouvre la fenêtre d'authentification sécurisée (PBKDF2) réservée au personnel autorisé de l'établissement."
                 className="px-6 py-3 rounded-xl font-bold text-sm bg-blue-600 hover:bg-blue-700 text-white border border-blue-500/40 shadow-md transition-all flex items-center gap-2.5 cursor-pointer"
               >
                 {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
@@ -642,6 +646,8 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 <button
                   type="button"
                   onClick={handleInstallApp}
+                  data-guide-title="Installation Bureau (PWA)"
+                  data-guide-desc="Installe SmartHosto en 1 clic comme application Windows autonome dans le Menu Démarrer et la barre des tâches."
                   className={`px-4 py-3 rounded-xl font-bold text-sm border transition-all flex items-center gap-2 cursor-pointer ${
                     isDarkOrFestive
                       ? 'bg-slate-800/80 hover:bg-slate-700/80 text-sky-200 border-sky-300/30'

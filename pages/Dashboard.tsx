@@ -42,6 +42,7 @@ import {
   DashboardPeriod,
   DashboardKpi,
 } from '../hooks/useAdminDashboardData';
+import { GuideToggleButton } from '../components/guide/GuideToggleButton';
 
 interface ModuleFilterDef {
   key: AdminModuleKey;
@@ -273,9 +274,11 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           </span>
         </div>
 
-        {/* Right: Period Filter + Customize Popover */}
+        {/* Right: Period Filter + Customize Popover + Guide Toggle */}
         <div className="flex items-center gap-2 shrink-0">
           <div
+            data-guide-title="Filtre de Période"
+            data-guide-desc="Actualise tous les KPIs, graphiques et tableaux sur Aujourd'hui, 7 jours, 30 jours ou une plage de dates personnalisée."
             className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
               isDark ? 'bg-[#0b0d14] border-white/12' : 'bg-slate-100 border-slate-200'
             }`}
@@ -332,6 +335,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             <button
               type="button"
               onClick={() => setShowCustomize((v) => !v)}
+              data-guide-title="Personnaliser le Cockpit"
+              data-guide-desc="Permet d'épingler ou masquer des modules dans votre barre de filtres et de définir votre vue par défaut à l'ouverture."
               className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                 showCustomize
                   ? 'bg-blue-600 text-white border-blue-500'
@@ -433,6 +438,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
               </div>
             )}
           </div>
+
+          <GuideToggleButton variant="compact" theme={theme} />
         </div>
       </header>
 
@@ -465,6 +472,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       {/* ===================================================================== */}
       <nav
         aria-label="Filtrer par module"
+        data-guide-title="Filtres par Module"
+        data-guide-desc="Cliquez sur un module activé pour transformer instantanément les 4 KPIs, le graphique et le tableau en vue spécialisée."
         className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0 no-scrollbar"
       >
         {visiblePills.map((mod) => {
@@ -513,7 +522,11 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       {/* ===================================================================== */}
       {/* 3. STRICT 4-CARD KPI GRID (Identical Fixed Height, Zero Wrapping)     */}
       {/* ===================================================================== */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 shrink-0">
+      <section
+        data-guide-title="4 Indicateurs Clés (KPI)"
+        data-guide-desc="Compteurs temps réel calculés sur les données de l'établissement et la période choisie. S'adaptent automatiquement au module filtré."
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 shrink-0"
+      >
         {viewModel.kpis.map((kpi, idx) => {
           const st = ACCENT_STYLES[kpi.accent] || ACCENT_STYLES.blue;
           return (
@@ -572,6 +585,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       <section className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[420px]">
         {/* Left Panel (5 cols): Primary Breakdown Chart */}
         <div
+          data-guide-title="Graphique Analytique"
+          data-guide-desc="Répartition visuelle temps réel (recettes par service, activité médecins, triage, standing chambres ou stocks) sur la période active."
           className={`lg:col-span-5 rounded-2xl border p-4 flex flex-col min-h-[380px] ${
             isDark
               ? 'bg-gradient-to-b from-[#151926] to-[#0e111a] border-white/12 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.8)]'
@@ -664,6 +679,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
 
         {/* Right Panel (7 cols): Operational Detail Table */}
         <div
+          data-guide-title="Tableau Opérationnel Temps Réel"
+          data-guide-desc="Liste détaillée des activités prioritaires du module sélectionné avec montants, horodatage, agent responsable et badges de statut."
           className={`lg:col-span-7 rounded-2xl border p-4 flex flex-col min-h-[380px] overflow-hidden ${
             isDark
               ? 'bg-gradient-to-b from-[#151926] to-[#0e111a] border-white/12 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.8)]'
