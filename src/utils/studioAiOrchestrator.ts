@@ -137,6 +137,8 @@ const GEMINI_TOOLS = [
           properties: {
             widgetId: { type: 'STRING' },
             title: { type: 'STRING' },
+            subtitle: { type: 'STRING' },
+            footerLabel: { type: 'STRING', description: 'Texte ou légende explicative affichée en bas du widget' },
             chartVariant: { type: 'STRING', enum: ['bar', 'stacked_bar', 'line', 'area', 'pie', 'donut', 'combo'] },
             colSpan: { type: 'INTEGER' },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
@@ -272,6 +274,8 @@ Règles :
             if (existing) {
               const patch: Partial<StudioWidget> = {};
               if (args.title) patch.title = args.title;
+              if (args.subtitle) patch.subtitle = args.subtitle;
+              if (args.footerLabel) patch.footerLabel = args.footerLabel;
               if (args.chartVariant) patch.chartVariant = args.chartVariant;
               if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
               if (args.markdownContent) patch.markdownContent = args.markdownContent;
@@ -361,11 +365,15 @@ Règles :
     }
   }
 
-  // 2. Deterministic Multi-Intent Local Orchestrator (100% functional without API key)
-  // 2a. Natural greetings & casual conversation (NEVER generate unwanted widgets)
-  if (/^(bonjour|bonsoir|salut|hello|hi|coucou|merci|ok|super|parfait|aide|help)\b/i.test(q) && q.length < 48) {
+  // 2. Deterministic Bilingual (FR/EN) Multi-Intent Local Orchestrator
+  const isEnglish = /\b(hey|hi|hello|add|change|update|remove|delete|show|what|which|how many|label|bottom|chart|table|report|please|thanks)\b/i.test(q);
+
+  // 2a. Natural greetings & casual conversation (NEVER dump DB overview or create widgets)
+  if (/^(hey|hi|hello|yo|bonjour|bonsoir|salut|coucou|merci|thanks|thank you|ok|okay|super|parfait|aide|help|how are you|ca va|ça va)\b/i.test(q) && q.length < 55) {
     return {
-      reply: `Bonjour ! Je suis votre **Assistant Studio IA** connecté en temps réel à **${hospitalName}**.\n\nJe peux :\n- Répondre à vos questions sur les chiffres temps réel (recettes, lits, stocks, labo, soins)\n- Générer un rapport téléchargeable (**PDF, Excel, Word, CSV**)\n- Créer, modifier, redimensionner ou supprimer des widgets dynamiques sur votre canevas.`,
+      reply: isEnglish
+        ? `Hey! I'm your **SmartHosto Studio AI Assistant** connected live to **${hospitalName}**.\n\nYou can:\n- Ask live questions (*"Which service generated the most revenue?"*, *"How many beds are free?"*)\n- Target any widget (🎯) to edit its label, chart type, size, or position\n- Create new live widgets or export **PDF / Excel / Word / CSV** reports.`
+        : `Bonjour ! Je suis votre **Assistant Studio IA** connecté en temps réel à **${hospitalName}**.\n\nJe peux :\n- Répondre à vos questions sur les chiffres en direct (recettes, lits, stocks, labo, soins)\n- Modifier un widget ciblé (🎯) : légende, titre, type de graphique, taille ou position\n- Créer des widgets live ou générer un rapport téléchargeable (**PDF, Excel, Word, CSV**).`,
       toolBadges: [],
     };
   }
@@ -374,50 +382,99 @@ Règles :
   if (/(supprime|efface|retire|enlève|enleve|delete|remove)/i.test(q) && targetWidget) {
     actions.deleteWidget(targetWidget.id);
     return {
-      reply: `Le widget **« ${targetWidget.title} »** a été supprimé du canevas.`,
+      reply: isEnglish
+        ? `Widget **"${targetWidget.title}"** has been removed from your canvas.`
+        : `Le widget **« ${targetWidget.title} »** a été supprimé du canevas.`,
       toolBadges: [`delete_widget: ${targetWidget.title}`],
     };
   }
 
   // 2c. Move / Resize targeted widget
   const desiredSpan = detectColSpan(q);
-  const desiredPos = q.includes('tout en haut') || q.includes('en haut') || q.includes('premier')
+  const desiredPos = q.includes('tout en haut') || q.includes('en haut') || q.includes('premier') || q.includes('top')
     ? 'top'
-    : q.includes('en bas') || q.includes('dernier')
+    : q.includes('en bas') || q.includes('dernier') || q.includes('bottom') && /(move|put|mets|place|déplace)/i.test(q)
     ? 'bottom'
-    : q.includes('monte')
+    : q.includes('monte') || q.includes('move up')
     ? 'up'
-    : q.includes('descend')
+    : q.includes('descend') || q.includes('move down')
     ? 'down'
     : undefined;
 
-  if (targetWidget && (desiredSpan || desiredPos) && !/(ajoute|crée|cree|nouveau)/i.test(q)) {
+  if (targetWidget && (desiredSpan || desiredPos) && !/(ajoute|crée|cree|nouveau|add label|label)/i.test(q)) {
     actions.moveResizeWidget(targetWidget.id, desiredSpan, desiredPos);
     return {
-      reply: `Le widget **« ${targetWidget.title} »** a été mis à jour (${desiredSpan ? `largeur ${Math.round((desiredSpan / 12) * 100)}%` : ''}${desiredSpan && desiredPos ? ', ' : ''}${desiredPos ? `position: ${desiredPos}` : ''}).`,
+      reply: isEnglish
+        ? `Updated **"${targetWidget.title}"** layout (${desiredSpan ? `width ${Math.round((desiredSpan / 12) * 100)}%` : ''}${desiredSpan && desiredPos ? ', ' : ''}${desiredPos ? `position: ${desiredPos}` : ''}).`
+        : `Le widget **« ${targetWidget.title} »** a été mis à jour (${desiredSpan ? `largeur ${Math.round((desiredSpan / 12) * 100)}%` : ''}${desiredSpan && desiredPos ? ', ' : ''}${desiredPos ? `position: ${desiredPos}` : ''}).`,
       toolBadges: [`move_resize: ${targetWidget.title}`],
     };
   }
 
-  // 2d. Edit targeted widget chart variant or filters
+  // 2d. Edit targeted widget (label/footer, title, subtitle, chart variant, or date filter)
   const desiredVariant = detectChartVariant(q);
-  if (targetWidget && (desiredVariant || /(modifie|change|transforme|passe en|ajoute une colonne)/i.test(q))) {
+  const wantsFooterOrLabel = /(label|légende|legende|caption|footer|bottom|bas|description|explique|specifies|sous-titre|subtitle)/i.test(q);
+  const wantsRename = /(renomme|rename|change title|titre en)/i.test(q);
+
+  if (targetWidget && (desiredVariant || wantsFooterOrLabel || wantsRename || /(modifie|change|transforme|passe en|edit|update|add )/i.test(q))) {
     const patch: Partial<StudioWidget> = {};
-    if (desiredVariant) patch.chartVariant = desiredVariant;
-    if (q.includes('7 jour') || q.includes('semaine')) {
+    const changes: string[] = [];
+
+    if (desiredVariant) {
+      patch.chartVariant = desiredVariant;
+      changes.push(`type → **${desiredVariant}**`);
+    }
+
+    if (wantsFooterOrLabel) {
+      const entityLabelMap: Record<LiveQueryEntity, string> = {
+        factures: 'Total des encaissements validés en caisse (FCFA) sur la période sélectionnée.',
+        visites: 'Nombre cumulé de cycles et passages patients enregistrés à l’accueil.',
+        hospitalisations: 'Nombre de lits actuellement occupés dans l’établissement.',
+        soins: 'Actes de soins infirmiers planifiés et exécutés avec suivi SLA.',
+        labo_examens: 'Examens biologiques prescrits et suivis au laboratoire.',
+        pharmacie_stock: 'État temps réel des références en stock et alertes de rupture.',
+        urgences: 'Dossiers actifs pris en charge au service des urgences.',
+        maternite: 'Suivis prénatals (CPN) et accouchements enregistrés en maternité.',
+        comptabilite: 'Synthèse des recettes encaissées et charges comptables.',
+      };
+      const quoted = trimmed.match(/["«“]([^"»”]+)["»”]/);
+      const footerText = quoted?.[1]
+        || (targetWidget.querySpec?.entity ? entityLabelMap[targetWidget.querySpec.entity] : `Indicateur temps réel : ${targetWidget.title}`);
+      patch.footerLabel = footerText;
+      changes.push(`légende ajoutée en bas : *« ${footerText} »*`);
+    }
+
+    if (wantsRename) {
+      const quoted = trimmed.match(/["«“]([^"»”]+)["»”]/);
+      if (quoted?.[1]) {
+        patch.title = quoted[1];
+        changes.push(`titre → **${quoted[1]}**`);
+      }
+    }
+
+    if (q.includes('7 jour') || q.includes('semaine') || q.includes('7 days') || q.includes('week')) {
       patch.querySpec = targetWidget.querySpec
         ? { ...targetWidget.querySpec, filters: { ...targetWidget.querySpec.filters, dateRange: 'LAST_7_DAYS' } }
         : undefined;
-    } else if (q.includes("aujourd'hui")) {
+      patch.subtitle = 'Live DB • 7 jours';
+      changes.push('période → **7 jours**');
+    } else if (q.includes("aujourd'hui") || q.includes('today')) {
       patch.querySpec = targetWidget.querySpec
         ? { ...targetWidget.querySpec, filters: { ...targetWidget.querySpec.filters, dateRange: 'TODAY' } }
         : undefined;
+      patch.subtitle = "Live DB • Aujourd'hui";
+      changes.push("période → **Aujourd'hui**");
     }
-    actions.updateWidget(targetWidget.id, patch);
-    return {
-      reply: `Le widget **« ${targetWidget.title} »** a été modifié${desiredVariant ? ` (mode **${desiredVariant}**)` : ''} et reste connecté aux données en temps réel.`,
-      toolBadges: [`update_widget: ${targetWidget.title}`],
-    };
+
+    if (Object.keys(patch).length > 0) {
+      actions.updateWidget(targetWidget.id, patch);
+      return {
+        reply: isEnglish
+          ? `Updated **"${targetWidget.title}"** (${changes.join(', ')}).`
+          : `Widget **« ${targetWidget.title} »** mis à jour (${changes.join(', ')}).`,
+        toolBadges: [`update_widget: ${targetWidget.title}`],
+      };
+    }
   }
 
   // 2e. Downloadable Document Generation (.pdf, .xlsx, .docx, .csv)

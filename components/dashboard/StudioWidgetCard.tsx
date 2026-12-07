@@ -488,6 +488,14 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Optional Custom Footer Label / Caption (editable via AI @Widget targeting) */}
+      {widget.footerLabel && (
+        <div className="mt-3 pt-2 border-t border-slate-100 dark:border-white/8 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <span className="w-1.5 h-1.5 rounded-full bg-blue-500/70 shrink-0" />
+          <span>{widget.footerLabel}</span>
+        </div>
+      )}
     </div>
   );
 };

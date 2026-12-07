@@ -60,6 +60,7 @@ export interface StudioWidget {
   type: StudioWidgetType;
   title: string;
   subtitle?: string;
+  footerLabel?: string;
   colSpan: StudioColSpan;
   rowSpan?: 1 | 2;
   order: number;

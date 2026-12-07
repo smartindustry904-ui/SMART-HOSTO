@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   RotateCcw,
   Radio,
+  KeyRound,
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import {
@@ -146,6 +147,34 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem('smart_hosto_gemini_key') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [showKeyInput, setShowKeyInput] = useState(false);
+
+  // Auto-load saved Gemini API key from hospital WhatsApp Agent config if present
+  useEffect(() => {
+    if (geminiApiKey) return;
+    let active = true;
+    const loadKey = async () => {
+      for (const docId of [tenantId, 'default'].filter(Boolean)) {
+        try {
+          const snap = await getDoc(doc(db, 'whatsapp_agent_config', docId));
+          const k = snap.data()?.geminiApiKey;
+          if (k && typeof k === 'string' && k.trim().length > 10 && active) {
+            setGeminiApiKey(k.trim());
+            return;
+          }
+        } catch {}
+      }
+    };
+    loadKey();
+    return () => { active = false; };
+  }, [tenantId, geminiApiKey]);
 
   // Load workspace from localStorage + Firestore admin_ai_workspaces
   useEffect(() => {
@@ -314,6 +343,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         targetWidget,
         collectionsData,
         actions: { createWidget, updateWidget, moveResizeWidget, deleteWidget },
+        apiKey: geminiApiKey,
       });
 
       const aiMsg: StudioChatMessage = {
@@ -414,6 +444,45 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {showKeyInput ? (
+            <div className="flex items-center gap-1">
+              <input
+                type="password"
+                value={geminiApiKey}
+                onChange={(e) => {
+                  setGeminiApiKey(e.target.value);
+                  try { localStorage.setItem('smart_hosto_gemini_key', e.target.value.trim()); } catch {}
+                }}
+                placeholder="Clé API Gemini (AIza...)"
+                className={`h-7 px-2 rounded-lg text-[11px] font-mono border w-44 outline-none ${
+                  isDark ? 'bg-[#0a0f1c] border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowKeyInput(false)}
+                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowKeyInput(true)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                geminiApiKey
+                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                  : isDark
+                  ? 'bg-white/5 border-white/12 text-amber-300 hover:text-white'
+                  : 'bg-amber-50 border-amber-200 text-amber-700'
+              }`}
+              title={geminiApiKey ? 'Clé Gemini IA configurée' : 'Configurer votre clé API Gemini pour le raisonnement LLM complet'}
+            >
+              <KeyRound size={11} />
+              <span className="hidden md:inline">{geminiApiKey ? 'Gemini Actif' : 'Clé Gemini'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
