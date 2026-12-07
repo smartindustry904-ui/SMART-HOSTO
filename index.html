@@ -47,11 +47,13 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@100..900&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&family=Inter:wght@300;400;500;600;700&family=Outfit:wght@100..900&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=swap" rel="stylesheet">
     <style>
         :root {
           --font-heading: 'Bricolage Grotesque', sans-serif;
           --font-body: 'Plus Jakarta Sans', sans-serif;
+          --font-whatsapp: 'DM Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+          --font-whatsapp-heading: 'Plus Jakarta Sans', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
         }
         body { 
           font-family: var(--font-body);
@@ -61,6 +63,28 @@
         }
         h1, h2, h3, h4, h5, h6, .font-heading { 
           font-family: var(--font-heading);
+        }
+        .wa-elegant-ui {
+          font-family: var(--font-whatsapp);
+          font-optical-sizing: auto;
+          -webkit-font-smoothing: antialiased;
+          -moz-osx-font-smoothing: grayscale;
+          text-rendering: optimizeLegibility;
+          letter-spacing: -0.008em;
+        }
+        .wa-elegant-ui h1,
+        .wa-elegant-ui h2,
+        .wa-elegant-ui h3,
+        .wa-elegant-ui h4,
+        .wa-elegant-ui .wa-heading {
+          font-family: var(--font-whatsapp-heading);
+          letter-spacing: -0.018em;
+        }
+        .wa-elegant-ui input,
+        .wa-elegant-ui textarea,
+        .wa-elegant-ui select,
+        .wa-elegant-ui button {
+          font-family: var(--font-whatsapp);
         }
     </style>
 <script type="importmap">

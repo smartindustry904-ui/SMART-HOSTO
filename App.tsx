@@ -1021,7 +1021,7 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`min-h-screen flex transition-colors duration-300 relative ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#F1F5F9] text-slate-900'}`}>
+    <div className={`min-h-screen w-full max-w-[100vw] overflow-x-hidden flex transition-colors duration-300 relative ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#F1F5F9] text-slate-900'}`}>
       {/* Global Festive Winter Night Backdrop (behind clinical modules) & Adaptive Snowfall Overlay */}
       {isFestive && currentModule !== 'DASHBOARD' && <WinterNightBackdrop variant="app" />}
       {isFestive && <SnowfallOverlay />}
@@ -1132,7 +1132,7 @@ const App: React.FC = () => {
         />
       )}
       
-      <main className={`flex-1 min-h-screen relative transition-all duration-300 ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'md:pl-[308px]' : 'md:pl-[112px]') : 'pl-0'}`}>
+      <main className={`app-main-shell flex-1 min-h-screen relative ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'app-main-with-sidebar-expanded md:pl-[316px]' : 'app-main-with-sidebar-collapsed md:pl-[120px]') : 'pl-0'}`}>
         {!isSidebarOpen && currentModule !== 'DASHBOARD' && (
           <button 
             onClick={() => setIsSidebarOpen(true)}
@@ -1141,7 +1141,7 @@ const App: React.FC = () => {
             <LayoutDashboard size={20} />
           </button>
         )}
-        <div className="max-w-[1600px] mx-auto">
+        <div className="w-full max-w-[1600px] mx-auto min-w-0 box-border">
           {/* renderModule handles its own header for Dashboard */}
           <ChunkErrorBoundary theme={theme}>
             <Suspense fallback={<ModuleLoadingFallback theme={theme} />}>

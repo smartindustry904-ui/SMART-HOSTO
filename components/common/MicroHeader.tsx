@@ -78,7 +78,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
       }`} />
 
       {/* Left side: Navigation & Clean Context */}
-      <div className="flex items-center gap-2.5 min-w-0 relative z-10">
+      <div className="flex items-center gap-2 min-w-0 shrink-0 max-w-[42%] relative z-10">
         {onHomeClick && (
           <button
             onClick={onHomeClick}
@@ -130,10 +130,10 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
       </div>
 
       {/* Right side: Essential Actions, Sync Badge & User Identity */}
-      <div className="flex items-center gap-2 shrink-0 relative z-10 [&_button]:!text-xs [&_button]:!py-1 [&_button]:!px-2.5 [&_button]:!rounded-lg">
+      <div className="flex items-center justify-end gap-2 flex-1 min-w-0 relative z-10 [&_button]:!text-xs [&_button]:!py-1 [&_button]:!px-2.5 [&_button]:!rounded-lg">
         {/* Custom Actions (Navigation tabs, Action triggers) */}
         {actions && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 max-w-full overflow-x-auto scrollbar-hide">
             {actions}
           </div>
         )}
@@ -182,7 +182,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
               ? 'Synchronisation temps réel active (Cache local + Cloud Firestore)'
               : 'Mode Hors-Ligne actif : vos actions sont enregistrées en 0ms dans le cache local et synchronisées dès le retour du réseau'
           }
-          className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-bold select-none ${
+          className={`hidden xl:inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-bold select-none ${
             isOnline
               ? isDark
                 ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.12),inset_0_1px_0_rgba(255,255,255,0.1)]'
@@ -225,7 +225,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('open-user-profile'))}
             title="Ouvrir Mon Profil & Mes Activités"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border transition-all cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-xl border transition-all cursor-pointer ${
               isDark 
                 ? 'bg-gradient-to-b from-zinc-800/90 to-zinc-900/90 border-white/15 text-zinc-100 hover:border-blue-400/50 shadow-[0_2px_8px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.15)]' 
                 : 'bg-white border-slate-200/90 text-slate-800 hover:border-blue-300 hover:bg-blue-50/40 shadow-2xs'

@@ -1052,11 +1052,11 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     cashier_settings: 'Caisse',
     services: 'Services',
     protocols: 'Protocoles',
-    whatsapp_agent: 'Agent WhatsApp IA'
+    whatsapp_agent: 'WhatsApp'
   };
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden p-3 sm:p-5 font-sans bg-slate-50 text-slate-900">
+    <div className="h-screen w-full min-w-0 max-w-full box-border flex flex-col overflow-hidden p-2.5 sm:p-4 font-sans bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100">
       <MicroHeader
         icon={Database}
         title={tabLabels[activeTab] || 'Paramètres'}
@@ -1068,12 +1068,13 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         onHomeClick={onBackToDashboard}
         onBackClick={activeTab !== 'users' ? () => setActiveTab('users') : undefined}
         user={{ name: user?.name || 'Administrateur', role: 'Super Admin' }}
+        theme={theme}
         quickStats={[
           { label: 'Utilisateurs', value: users.length, onClick: () => setActiveTab('users'), active: activeTab === 'users' },
           { label: 'Rôles', value: roles.length, onClick: () => setActiveTab('roles'), active: activeTab === 'roles' }
         ]}
         actions={
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-[740px]">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full min-w-0 scrollbar-hide">
             {[
               { id: 'users', label: 'Utilisateurs & RH' },
               { id: 'roles', label: 'Rôles' },
@@ -1085,14 +1086,16 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               { id: 'protocols', label: 'Protocoles' },
               { id: 'appearance', label: '🎨 Thèmes' },
               { id: 'licence', label: '💳 Licence' },
-              { id: 'whatsapp_agent', label: '💬 WhatsApp IA' }
+              { id: 'whatsapp_agent', label: '💬 WhatsApp' }
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
                 className={`px-2.5 py-1 rounded-xl font-bold text-xs transition-all shrink-0 cursor-pointer ${
                   activeTab === tab.id
-                    ? 'bg-rose-600 text-white shadow-xs'
+                    ? tab.id === 'whatsapp_agent'
+                      ? 'bg-[#00A884] text-white shadow-xs'
+                      : 'bg-rose-600 text-white shadow-xs'
                     : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
@@ -1110,9 +1113,9 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         </div>
       )}
 
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar mt-3">
+      <main className={`flex-1 min-h-0 min-w-0 w-full custom-scrollbar ${activeTab === 'whatsapp_agent' ? 'overflow-hidden mt-2 flex flex-col' : 'overflow-y-auto mt-3'}`}>
         {/* Content Area */}
-        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 min-h-[500px]">
+        <div className={activeTab === 'whatsapp_agent' ? 'flex-1 min-h-0 min-w-0 w-full flex flex-col' : 'bg-white rounded-3xl border border-slate-100 shadow-sm p-6 min-h-[500px] min-w-0 w-full'}>
           {activeTab === 'roles' && (
             <RolesPermissions roles={roles} setRoles={setRoles} users={users} setUsers={setUsers} showMessage={showMessage} currentUser={user} />
           )}

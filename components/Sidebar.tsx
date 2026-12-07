@@ -169,7 +169,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'cashier_settings', label: 'Paramètres de la caisse', icon: CreditCard },
     { id: 'protocols', label: 'Catalogue Protocoles', icon: FileText },
     { id: 'appearance', label: 'Thèmes & Couleurs', icon: Palette },
-    { id: 'whatsapp_agent', label: 'Agent WhatsApp IA', icon: MessageSquare },
+    { id: 'whatsapp_agent', label: 'WhatsApp', icon: MessageSquare },
   ];
 
   const maternityMenu = [

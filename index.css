@@ -32,17 +32,98 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   letter-spacing: -0.02em;
 }
 
-/* Enforce bold, readable minimum font sizes across main content views (excluding compact MicroHeader) */
-:not(.micro-header-compact):not(.micro-header-compact *).text-\[8px\],
-:not(.micro-header-compact):not(.micro-header-compact *).text-\[9px\],
-:not(.micro-header-compact):not(.micro-header-compact *).text-\[10px\] {
+/* Enforce bold, readable minimum font sizes across main content views (excluding compact MicroHeader & WhatsApp UI) */
+:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[8px\],
+:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[9px\],
+:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[10px\] {
   font-size: 12px !important;
   line-height: 1.4 !important;
 }
 
-:not(.micro-header-compact):not(.micro-header-compact *).text-\[11px\] {
+:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[11px\] {
   font-size: 13px !important;
   line-height: 1.45 !important;
+}
+
+/* Guaranteed floating-sidebar clearance so the fixed sidebar never masks main content */
+html, body, #root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.app-main-shell {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  transition: padding-left 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 768px) {
+  .app-main-with-sidebar-collapsed {
+    padding-left: 120px !important; /* 16px left + 88px sidebar + 16px gap */
+  }
+  .app-main-with-sidebar-expanded {
+    padding-left: 316px !important; /* 16px left + 284px sidebar + 16px gap */
+  }
+}
+
+/* Soft, refined editorial typography & focus polish exclusively for the WhatsApp workspace */
+.wa-elegant-ui {
+  font-family: 'DM Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif !important;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  letter-spacing: -0.008em;
+}
+
+.wa-elegant-ui h1,
+.wa-elegant-ui h2,
+.wa-elegant-ui h3,
+.wa-elegant-ui h4,
+.wa-elegant-ui .wa-heading {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  letter-spacing: -0.018em;
+}
+
+.wa-elegant-ui input,
+.wa-elegant-ui textarea,
+.wa-elegant-ui select,
+.wa-elegant-ui button {
+  font-family: 'DM Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
+.wa-elegant-ui input:focus,
+.wa-elegant-ui select:focus,
+.wa-elegant-ui textarea:focus {
+  box-shadow: 0 0 0 2px rgba(0, 168, 132, 0.18) !important;
+  border-color: rgba(0, 168, 132, 0.55) !important;
+}
+
+.wa-elegant-ui .wa-search-input:focus {
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+
+.wa-elegant-ui ::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.wa-elegant-ui ::-webkit-scrollbar-thumb {
+  background: rgba(134, 150, 160, 0.32);
+  border-radius: 9999px;
+}
+
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
 }
 
 /* Tabular numerals for clinical vitals, financial amounts, and dates */
@@ -65,35 +146,35 @@ html.dark body {
 }
 
 /* Automatically convert any hardcoded white/slate light backgrounds inside Dark Mode
-   into rich elevated dark surfaces with shiny specular borders (excluding print receipts) */
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white {
+   into rich elevated dark surfaces with shiny specular borders (excluding print receipts & native-dark WhatsApp UI) */
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white {
   background-color: #11131a !important;
   color: #f4f4f5 !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.12) !important;
 }
 
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/95,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/90,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/80 {
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/95,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/90,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/80 {
   background-color: rgba(17, 19, 26, 0.92) !important;
   color: #f4f4f5 !important;
   border-color: rgba(255, 255, 255, 0.14) !important;
   box-shadow: 0 12px 35px -5px rgba(0, 0, 0, 0.8), inset 0 1px 0 0 rgba(255, 255, 255, 0.15) !important;
 }
 
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/50,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/70,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/80 {
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/50,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/70,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/80 {
   background-color: #0b0d13 !important;
   color: #e4e4e7 !important;
   border-color: rgba(255, 255, 255, 0.09) !important;
 }
 
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100\/80,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100\/90 {
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/80,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/90 {
   background-color: #161923 !important;
   color: #f4f4f5 !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
@@ -453,28 +534,28 @@ html.festive-mode body {
 }
 
 /* Solid high-contrast dark surfaces for clinical tables, cards & modals with subtle frosty/champagne rim */
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/95,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/90,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-white\/80 {
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/95,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/90,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/80 {
   background-color: rgba(15, 23, 42, 0.95) !important;
   color: #f1f5f9 !important;
   border-color: rgba(125, 211, 252, 0.2) !important;
   box-shadow: 0 10px 28px -6px rgba(2, 6, 23, 0.78), inset 0 1px 0 0 rgba(253, 230, 138, 0.14) !important;
 }
 
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/50,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/70,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-50\/80 {
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/50,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/70,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/80 {
   background-color: rgba(11, 18, 36, 0.92) !important;
   color: #e2e8f0 !important;
   border-color: rgba(125, 211, 252, 0.14) !important;
 }
 
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100\/80,
-html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).bg-slate-100\/90 {
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/80,
+html.festive-mode :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/90 {
   background-color: rgba(19, 29, 53, 0.94) !important;
   color: #f1f5f9 !important;
   border-color: rgba(253, 230, 138, 0.16) !important;

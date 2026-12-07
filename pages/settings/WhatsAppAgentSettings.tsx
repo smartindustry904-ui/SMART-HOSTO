@@ -22,9 +22,12 @@ import {
   ArrowLeft,
   Sparkles,
   FileText,
-  ArrowUpRight
+  ArrowUpRight,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { User, EstablishmentConfig, Role } from '../../types';
+import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { db, sanitizeData } from '../../src/firebase';
 import { getApiUrl, BACKEND_URL } from '../../src/utils/apiConfig';
 import { getActiveTenantId } from '../../src/utils/tenant';
@@ -172,7 +175,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   theme = 'light',
   onUserPhoneUpdated
 }) => {
-  const isDark = theme === 'dark';
+  const { isFestive } = useFestiveAmbiance();
+  const isDark = theme === 'dark' || isFestive;
   const activeTenantId = useMemo(
     () => getActiveTenantId(currentUser as any, establishment as any),
     [currentUser, establishment]
@@ -180,6 +184,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
 
   // Clean sidebar view: CHATS (default WhatsApp Web) or CONTACTS (Staff phone linker)
   const [sidebarView, setSidebarView] = useState<'CHATS' | 'CONTACTS'>('CHATS');
+  const [isContactsCollapsed, setIsContactsCollapsed] = useState(false);
 
   // Discreet Settings Modal (no technical clutter on main canvas)
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -604,7 +609,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   if (staffOnlyMode) {
     const waLink = officialPhone ? `https://wa.me/${normalizePhoneDigits(officialPhone)}` : '';
     return (
-      <div className="space-y-4">
+      <div className="wa-elegant-ui space-y-4 w-full min-w-0 max-w-full">
         {/* Soft Personal Phone Card */}
         <div
           className={`p-5 rounded-2xl border ${
@@ -695,10 +700,10 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                 return (
                   <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[82%] px-3.5 py-2 rounded-[14px] text-[12.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
+                      className={`max-w-[82%] px-3.5 py-2 rounded-[14px] text-[13px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
                         isMine
-                          ? 'bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-tr-[4px]'
-                          : 'bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-tl-[4px]'
+                          ? `${isDark ? 'bg-[#005C4B] text-[#E9EDEF]' : 'bg-[#D9FDD3] text-[#111B21]'} rounded-tr-[4px]`
+                          : `${isDark ? 'bg-[#202C33] text-[#E9EDEF]' : 'bg-white text-[#111B21]'} rounded-tl-[4px]`
                       }`}
                     >
                       <div className="break-words">{renderWhatsAppFormattedText(m.message)}</div>
@@ -723,29 +728,30 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
   // MAIN AUTHENTIC SOFT WHATSAPP WEB INTERFACE
   // =========================================================
   return (
-    <div className="relative">
+    <div className="wa-elegant-ui relative flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
       <div
-        className={`rounded-2xl overflow-hidden border shadow-[0_2px_16px_rgba(11,20,26,0.06)] flex h-[calc(100vh-148px)] min-h-[600px] ${
+        className={`rounded-2xl overflow-hidden border shadow-[0_2px_18px_rgba(11,20,26,0.06)] flex flex-1 min-h-0 min-w-0 w-full max-w-full ${
           isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         {/* =====================================================
             LEFT PANE: CONTACTS & CHATS SIDEBAR (WHATSAPP WEB)
         ===================================================== */}
+        {!isContactsCollapsed && (
         <aside
-          className={`w-full md:w-[340px] lg:w-[375px] flex flex-col border-r shrink-0 ${
+          className={`w-full md:w-[245px] lg:w-[275px] xl:w-[305px] flex flex-col border-r shrink-0 min-w-0 overflow-hidden transition-all duration-200 ${
             selectedPhone ? 'hidden md:flex' : 'flex'
           } ${isDark ? 'bg-[#111B21] border-[#222E35]' : 'bg-white border-[#E9EDEF]'}`}
         >
           {/* Sidebar Header */}
           <div
-            className={`h-[60px] px-4 flex items-center justify-between shrink-0 ${
+            className={`h-[58px] px-3.5 flex items-center justify-between gap-2 shrink-0 ${
               isDark ? 'bg-[#202C33]' : 'bg-[#F0F2F5]'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="relative w-9 h-9 rounded-full bg-[#00A884] text-white flex items-center justify-center shrink-0">
-                <MessageSquare size={18} />
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="relative w-9 h-9 rounded-full bg-[#00A884] text-white flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(0,168,132,0.28)]">
+                <MessageSquare size={17} />
                 <span
                   title={metaConnected ? 'Connecté' : 'Statut en cours de vérification'}
                   className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 ${
@@ -754,28 +760,28 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                 />
               </div>
               <div className="min-w-0">
-                <h2 className={`text-[15px] font-semibold leading-tight truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
+                <h2 className={`wa-heading text-[15px] font-semibold leading-tight truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
                   WhatsApp
                 </h2>
-                <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
+                <p className="text-[11px] tabular-nums text-[#667781] dark:text-[#8696A0] truncate">
                   {officialPhone || (metaConnected ? 'En ligne' : 'Connexion...')}
                 </p>
               </div>
             </div>
 
             {/* Minimal Soft Header Actions */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setSidebarView(sidebarView === 'CONTACTS' ? 'CHATS' : 'CONTACTS')}
                 title={sidebarView === 'CONTACTS' ? 'Retour aux discussions' : 'Contacts du personnel'}
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   sidebarView === 'CONTACTS'
                     ? 'bg-[#D9FDD3] text-[#008069] dark:bg-[#005C4B] dark:text-white'
                     : 'text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10'
                 }`}
               >
-                <Users size={18} />
+                <Users size={17} />
               </button>
               <button
                 type="button"
@@ -785,9 +791,9 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                   setShowInviteModal(true);
                 }}
                 title="Inviter un patient à prendre rendez-vous"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
-                <Calendar size={18} />
+                <Calendar size={17} />
               </button>
               <button
                 type="button"
@@ -796,9 +802,9 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                   setShowSettingsModal(true);
                 }}
                 title="Préférences WhatsApp"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
-                <Settings size={18} />
+                <Settings size={17} />
               </button>
             </div>
           </div>
@@ -806,7 +812,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           {/* Search & Soft Filter Chips */}
           <div className={`px-3 pt-2.5 pb-2 space-y-2 border-b ${isDark ? 'border-[#222E35]' : 'border-[#F0F2F5]'}`}>
             <div
-              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl transition-colors ${
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl transition-all focus-within:ring-1 focus-within:ring-[#00A884]/45 ${
                 isDark ? 'bg-[#202C33]' : 'bg-[#F0F2F5]'
               }`}
             >
@@ -816,7 +822,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder={sidebarView === 'CONTACTS' ? 'Rechercher un collaborateur...' : 'Rechercher une discussion...'}
-                className="bg-transparent w-full text-[13px] outline-none text-[#111B21] dark:text-[#E9EDEF] placeholder-[#667781] dark:placeholder-[#8696A0]"
+                className="wa-search-input bg-transparent w-full min-w-0 text-[13px] outline-none text-[#111B21] dark:text-[#E9EDEF] placeholder-[#667781] dark:placeholder-[#8696A0]"
               />
               {searchQuery && (
                 <button
@@ -916,20 +922,20 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                       >
                         <div className="flex items-baseline justify-between gap-2">
                           <span
-                            className={`text-[14.5px] truncate ${
+                            className={`wa-heading text-[14px] truncate ${
                               t.unread
                                 ? isDark
                                   ? 'font-semibold text-white'
                                   : 'font-semibold text-[#111B21]'
                                 : isDark
-                                ? 'font-normal text-[#E9EDEF]'
-                                : 'font-normal text-[#111B21]'
+                                ? 'font-medium text-[#E9EDEF]'
+                                : 'font-medium text-[#111B21]'
                             }`}
                           >
                             {t.contactName}
                           </span>
                           <span
-                            className={`text-[11px] shrink-0 ${
+                            className={`text-[11px] tabular-nums shrink-0 ${
                               t.unread ? 'text-[#1FA855] font-medium' : 'text-[#667781] dark:text-[#8696A0]'
                             }`}
                           >
@@ -1058,46 +1064,55 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
             )}
           </div>
         </aside>
+        )}
 
         {/* =====================================================
             RIGHT PANE: AUTHENTIC SOFT WHATSAPP WEB CHAT CANVAS
         ===================================================== */}
         <section
-          className={`flex-1 flex flex-col min-w-0 ${
-            selectedPhone ? 'flex' : 'hidden md:flex'
+          className={`flex-1 flex flex-col min-w-0 w-full overflow-hidden ${
+            selectedPhone || isContactsCollapsed ? 'flex' : 'hidden md:flex'
           }`}
         >
           {activeThread ? (
             <>
               {/* Chat Header */}
               <div
-                className={`h-[60px] px-4 flex items-center justify-between gap-3 border-b shrink-0 ${
+                className={`h-[58px] px-3.5 sm:px-4 flex items-center justify-between gap-2 border-b shrink-0 min-w-0 ${
                   isDark ? 'bg-[#202C33] border-[#222E35]' : 'bg-[#F0F2F5] border-[#E9EDEF]'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => setSelectedPhone(null)}
-                    className="md:hidden p-1.5 rounded-full text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 cursor-pointer"
+                    className="md:hidden p-1.5 rounded-full text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 cursor-pointer shrink-0"
                   >
                     <ArrowLeft size={18} />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsContactsCollapsed(v => !v)}
+                    title={isContactsCollapsed ? 'Afficher les discussions' : 'Masquer la liste des discussions'}
+                    className="hidden md:flex w-8 h-8 rounded-full items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                  >
+                    {isContactsCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+                  </button>
                   <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 ${getAvatarTone(
+                    className={`w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 ${getAvatarTone(
                       activeThread.contactName || activeThread.phone
                     )}`}
                   >
                     {getInitials(activeThread.contactName || activeThread.phone)}
                   </div>
-                  <div className="min-w-0">
-                    <div className={`text-[14.5px] font-semibold truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className={`wa-heading text-[14.5px] font-semibold truncate ${isDark ? 'text-[#E9EDEF]' : 'text-[#111B21]'}`}>
                       {activeThread.contactName}
                     </div>
-                    <div className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate flex items-center gap-1.5">
-                      <span>+{activeThread.phone}</span>
-                      <span>·</span>
-                      <span className={activeThread.mode === 'HUMAN' ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-[#008069] dark:text-[#25D366]'}>
+                    <div className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate flex items-center gap-1.5 tabular-nums">
+                      <span className="truncate">+{activeThread.phone}</span>
+                      <span className="shrink-0">·</span>
+                      <span className={`truncate ${activeThread.mode === 'HUMAN' ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-[#008069] dark:text-[#25D366]'}`}>
                         {activeThread.mode === 'HUMAN'
                           ? `Prise en main (${activeThread.assignedStaffName || 'Soignant'})`
                           : 'Assistant automatique actif'}
@@ -1107,7 +1122,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                 </div>
 
                 {/* Soft Header Controls */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1116,14 +1131,14 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                       setShowInviteModal(true);
                     }}
                     title="Proposer un rendez-vous"
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`px-2.5 xl:px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       isDark
                         ? 'bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374852]'
                         : 'bg-white text-[#54656F] hover:text-[#111B21] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                     }`}
                   >
-                    <Calendar size={14} className="text-[#00A884]" />
-                    <span className="hidden sm:inline">Inviter RDV</span>
+                    <Calendar size={14} className="text-[#00A884] shrink-0" />
+                    <span className="hidden xl:inline">Inviter RDV</span>
                   </button>
 
                   {activeThread.mode === 'HUMAN' ? (
@@ -1131,24 +1146,24 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                       type="button"
                       disabled={isTogglingMode}
                       onClick={() => handleToggleHandover(activeThread.phone, 'AI')}
-                      className="px-3.5 py-1.5 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      className="px-3 py-1.5 rounded-full bg-[#00A884] hover:bg-[#008F6F] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                      <Bot size={14} />
-                      <span>Réactiver Auto</span>
+                      <Bot size={14} className="shrink-0" />
+                      <span className="hidden sm:inline">Réactiver Auto</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       disabled={isTogglingMode}
                       onClick={() => handleToggleHandover(activeThread.phone, 'HUMAN')}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                         isDark
                           ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
                           : 'bg-amber-100/90 text-amber-800 hover:bg-amber-200/80'
                       }`}
                     >
-                      <UserCheck size={14} />
-                      <span>Prendre la main</span>
+                      <UserCheck size={14} className="shrink-0" />
+                      <span className="hidden sm:inline">Prendre la main</span>
                     </button>
                   )}
                 </div>
@@ -1156,7 +1171,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
 
               {/* Messages Canvas (Authentic WhatsApp Wallpaper + Soft Bubbles) */}
               <div
-                className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 py-5 space-y-1.5 custom-scrollbar"
+                className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-10 py-5 space-y-1.5 custom-scrollbar"
                 style={{
                   backgroundColor: isDark ? '#0B141A' : '#EFEAE2',
                   backgroundImage: isDark ? WHATSAPP_WALLPAPER_DARK : WHATSAPP_WALLPAPER_LIGHT
@@ -1164,7 +1179,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
               >
                 {activeMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
-                    <div className="px-4 py-2 rounded-xl bg-white/85 dark:bg-[#182229] text-xs text-[#54656F] dark:text-[#8696A0] shadow-xs">
+                    <div className={`px-4 py-2 rounded-xl text-xs shadow-xs ${isDark ? 'bg-[#182229] text-[#8696A0]' : 'bg-white/85 text-[#54656F]'}`}>
                       Aucun message dans cette discussion.
                     </div>
                   </div>
@@ -1190,36 +1205,36 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                       <React.Fragment key={m.id || idx}>
                         {showDateDivider && (
                           <div className="flex justify-center py-2.5">
-                            <span className="px-3 py-1 rounded-lg bg-white/90 dark:bg-[#182229] text-[#54656F] dark:text-[#8696A0] text-[11px] font-medium shadow-[0_1px_0.5px_rgba(11,20,26,0.1)]">
+                            <span className={`px-3 py-1 rounded-lg text-[11px] font-medium shadow-[0_1px_0.5px_rgba(11,20,26,0.1)] ${isDark ? 'bg-[#182229] text-[#8696A0]' : 'bg-white/90 text-[#54656F]'}`}>
                               {dayChip}
                             </span>
                           </div>
                         )}
 
-                        <div className={`flex ${isInbound ? 'justify-start' : 'justify-end'} ${isGroupedWithPrev ? 'mt-0.5' : 'mt-2'}`}>
+                        <div className={`flex min-w-0 ${isInbound ? 'justify-start' : 'justify-end'} ${isGroupedWithPrev ? 'mt-0.5' : 'mt-2'}`}>
                           <div
-                            className={`relative max-w-[82%] sm:max-w-[70%] px-3.5 py-2 text-[13.5px] leading-[1.45] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
+                            className={`relative min-w-0 max-w-[85%] sm:max-w-[74%] px-3.5 py-2 text-[13.8px] leading-[1.52] font-normal shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
                               isInbound
-                                ? `bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] ${
+                                ? `${isDark ? 'bg-[#202C33] text-[#E9EDEF]' : 'bg-white text-[#111B21]'} ${
                                     isGroupedWithPrev ? 'rounded-[14px]' : 'rounded-[14px] rounded-tl-[4px]'
                                   }`
-                                : `bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] ${
+                                : `${isDark ? 'bg-[#005C4B] text-[#E9EDEF]' : 'bg-[#D9FDD3] text-[#111B21]'} ${
                                     isGroupedWithPrev ? 'rounded-[14px]' : 'rounded-[14px] rounded-tr-[4px]'
                                   }`
                             }`}
                           >
                             {sourceCaption && (
-                              <div className="text-[10.5px] font-semibold text-[#008069] dark:text-[#66E3C4] mb-0.5 flex items-center gap-1">
+                              <div className="text-[10.5px] font-medium text-[#008069] dark:text-[#66E3C4] mb-0.5 flex items-center gap-1">
                                 {m.source === 'DOCUMENT_DISPATCH' && <FileText size={11} />}
                                 {m.source === 'BOOKING_FLOW' || m.source === 'RDV_UPDATE' ? <Calendar size={11} /> : null}
                                 <span>{sourceCaption}</span>
                               </div>
                             )}
 
-                            <div className="break-words">{renderWhatsAppFormattedText(m.message)}</div>
+                            <div className="break-words [overflow-wrap:anywhere]">{renderWhatsAppFormattedText(m.message)}</div>
 
                             <div className="flex items-center justify-end gap-1 mt-1 -mb-0.5 select-none">
-                              <span className="text-[10.5px] text-[#667781] dark:text-[#99BEB7]">
+                              <span className="text-[10.5px] tabular-nums text-[#667781] dark:text-[#99BEB7]">
                                 {m.createdAt
                                   ? new Date(m.createdAt).toLocaleTimeString('fr-FR', {
                                       hour: '2-digit',
@@ -1270,18 +1285,30 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           ) : (
             /* Calm WhatsApp Web Welcome Canvas */
             <div
-              className="flex-1 flex flex-col items-center justify-center p-8 text-center"
+              className="flex-1 flex flex-col items-center justify-center p-6 sm:p-8 text-center relative"
               style={{
                 backgroundColor: isDark ? '#222E35' : '#F0F2F5'
               }}
             >
+              {isContactsCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setIsContactsCollapsed(false)}
+                  className={`absolute top-4 left-4 px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer shadow-xs ${
+                    isDark ? 'bg-[#202C33] text-[#E9EDEF]' : 'bg-white text-[#54656F]'
+                  }`}
+                >
+                  <PanelLeftOpen size={15} />
+                  <span>Discussions</span>
+                </button>
+              )}
               <div className="w-20 h-20 rounded-full bg-[#00A884]/12 text-[#00A884] flex items-center justify-center mb-5">
-                <MessageSquare size={38} />
+                <MessageSquare size={36} />
               </div>
-              <h3 className={`text-xl font-light tracking-tight ${isDark ? 'text-[#E9EDEF]' : 'text-[#41525D]'}`}>
+              <h3 className={`wa-heading text-[22px] font-normal tracking-tight ${isDark ? 'text-[#E9EDEF]' : 'text-[#41525D]'}`}>
                 SMART-HOSTO WhatsApp
               </h3>
-              <p className="text-[13px] text-[#667781] dark:text-[#8696A0] max-w-md mt-2 leading-relaxed">
+              <p className="text-[13.5px] text-[#667781] dark:text-[#8696A0] max-w-md mt-2 leading-relaxed">
                 Sélectionnez une discussion à gauche pour suivre les échanges avec vos patients et votre équipe en temps réel.
               </p>
 
@@ -1291,7 +1318,9 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                   window.dispatchEvent(new CustomEvent('change-module', { detail: { module: Role.RECEPTION, tab: 'rdv' } }));
                   setTimeout(() => window.dispatchEvent(new CustomEvent('open-reception-rdv')), 80);
                 }}
-                className="mt-6 px-4 py-2 rounded-full bg-white dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366] text-xs font-medium shadow-xs hover:shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+                className={`mt-6 px-4 py-2 rounded-full text-xs font-medium shadow-xs hover:shadow-sm transition-all flex items-center gap-1.5 cursor-pointer ${
+                  isDark ? 'bg-[#2A3942] text-[#25D366]' : 'bg-white text-[#008069]'
+                }`}
               >
                 <Calendar size={14} />
                 <span>Valider les demandes de RDV à l'Accueil</span>
