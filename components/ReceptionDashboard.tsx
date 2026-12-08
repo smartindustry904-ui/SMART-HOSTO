@@ -70,7 +70,9 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
         color: "bg-blue-600",
         subtext: "Flux total du jour",
         onClick: onFilterClick ? () => onFilterClick('admissions') : undefined,
-        active: activeFilter === 'admissions'
+        active: activeFilter === 'admissions',
+        guideTitle: "Admissions Aujourd'hui",
+        guideDesc: "Total des admissions enregistrées aujourd'hui (+ nombre de nouveaux dossiers DME créés). Cliquez pour filtrer la liste en dessous."
       },
       {
         id: 'waiting',
@@ -81,7 +83,9 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
         color: "bg-amber-500",
         subtext: "En salle d'attente",
         onClick: onFilterClick ? () => onFilterClick('waiting') : undefined,
-        active: activeFilter === 'waiting'
+        active: activeFilter === 'waiting',
+        guideTitle: "Patients en Attente (Global)",
+        guideDesc: "Nombre total de patients actuellement en salle d'attente ou en attente de triage. Cliquez pour ouvrir la file d'attente."
       },
       {
         id: 'discharges',
@@ -92,7 +96,9 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
         color: "bg-emerald-600",
         subtext: "Administratif",
         onClick: onFilterClick ? () => onFilterClick('discharges') : undefined,
-        active: activeFilter === 'discharges'
+        active: activeFilter === 'discharges',
+        guideTitle: "Sorties Administratives à Valider",
+        guideDesc: "Nombre de dossiers patients prêts pour la sortie administrative et l'édition de quittance. Cliquez pour ouvrir l'onglet Sorties."
       },
       {
         id: 'emergencies',
@@ -103,7 +109,9 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
         color: "bg-rose-600",
         subtext: "Prioritaire",
         onClick: onFilterClick ? () => onFilterClick('emergencies') : undefined,
-        active: activeFilter === 'emergencies'
+        active: activeFilter === 'emergencies',
+        guideTitle: "Urgences Signalées",
+        guideDesc: "Compteur temps réel des patients en attente marqués prioritaires ou critiques. Cliquez pour filtrer les cas urgents."
       }
     ];
   }, [patients, globalWaitingQueue, patientsToDischarge, paymentRequests, onFilterClick, activeFilter]);
@@ -118,7 +126,10 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
 
       {/* Live Appointments & WhatsApp Bookings Strip for Reception */}
       {rdvSummary.upcoming.length > 0 && (
-        <div className={`p-5 rounded-2xl border shadow-xs ${
+        <div
+          data-guide-title="Rendez-vous & Réservations WhatsApp"
+          data-guide-desc="Aperçu en direct des 4 prochains rendez-vous planifiés ou reçus via WhatsApp (badge À valider ou WhatsApp). Cliquez sur une carte pour l'ouvrir."
+          className={`p-5 rounded-2xl border shadow-xs ${
           theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
         }`}>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -140,7 +151,11 @@ const ReceptionDashboard: React.FC<ReceptionDashboardProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div
+              data-guide-title="Actions Rapides Rendez-vous & Check-in"
+              data-guide-desc="Permet de valider immédiatement les demandes WhatsApp en attente ou d'ouvrir le guichet Check-in pour admettre un patient arrivé."
+              className="flex items-center gap-2"
+            >
               {rdvSummary.toValidate.length > 0 && onOpenRdv && (
                 <button
                   type="button"

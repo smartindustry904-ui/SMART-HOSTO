@@ -3380,11 +3380,11 @@ const Reception: React.FC<ReceptionProps> = ({
         actions={
           <div className="flex items-center gap-1.5 overflow-x-auto">
             {[
-              { id: 'dashboard', label: 'Dashboard' },
-              { id: 'triage', label: `Admissions (${globalWaitingQueue.filter(q => q.status === 'waiting' || q.status === 'waiting_triage').length})` },
-              { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a) || isRdvAwaitingValidation(a)).length})` },
-              { id: 'sorties', label: `Sorties (${patientsToDischarge.length})` },
-              { id: 'historique', label: 'Archives & Historique' }
+              { id: 'dashboard', label: 'Dashboard', guideTitle: 'Onglet Dashboard Accueil', guideDesc: 'Vue temps réel des flux d’accueil, du radar des patients actifs et des orientations du jour.' },
+              { id: 'triage', label: `Admissions (${globalWaitingQueue.filter(q => q.status === 'waiting' || q.status === 'waiting_triage').length})`, guideTitle: 'Onglet Admissions & Triage', guideDesc: 'Enregistrement des patients (DME ou Lambda), triage initial et orientation vers les services.' },
+              { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a) || isRdvAwaitingValidation(a)).length})`, guideTitle: 'Onglet Rendez-vous & WhatsApp', guideDesc: 'Gestion des rendez-vous planifiés, validation des réservations WhatsApp et check-in d’arrivée.' },
+              { id: 'sorties', label: `Sorties (${patientsToDischarge.length})`, guideTitle: 'Onglet Sorties Administratives', guideDesc: 'Contrôle triple validation (médical, séjour, caisse) et délivrance des quittances de sortie.' },
+              { id: 'historique', label: 'Archives & Historique', guideTitle: 'Onglet Archives & Historique', guideDesc: 'Recherche globale dans les dossiers patients et consultation de l’historique complet des visites.' }
             ].map(tab => {
               const isTabActive = tab.id === 'rdv' ? showRdvQueue : (!showRdvQueue && activeTab === tab.id);
               return (
@@ -3399,6 +3399,8 @@ const Reception: React.FC<ReceptionProps> = ({
                   if (tab.id === 'historique') setSelectedPatientForHistory(null);
                   setActiveTab(tab.id as any);
                 }}
+                data-guide-title={tab.guideTitle}
+                data-guide-desc={tab.guideDesc}
                 className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer whitespace-nowrap ${
                   isTabActive
                     ? 'bg-blue-600 text-white shadow-xs'
@@ -3836,7 +3838,10 @@ const Reception: React.FC<ReceptionProps> = ({
           activeFilter={dashboardFilter || undefined}
         >
           {/* Real-Time Radar: Active Visit Cycles (Position & Statut Caisse) */}
-          <div className={`rounded-2xl border shadow-xs overflow-hidden mt-6 ${
+          <div
+            data-guide-title="Radar Patients Actifs — Temps Réel"
+            data-guide-desc="Suivi en direct de chaque cycle patient ouvert dans l'hôpital : service d'entrée, position clinique actuelle et statut Caisse (À jour ou En attente de règlement)."
+            className={`rounded-2xl border shadow-xs overflow-hidden mt-6 ${
             theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
           }`}>
             <div className={`px-6 py-4 border-b flex justify-between items-center ${
@@ -3916,7 +3921,10 @@ const Reception: React.FC<ReceptionProps> = ({
           </div>
 
           {/* Table section for Dashboard */}
-          <div className={`rounded-2xl border shadow-xs overflow-hidden mt-6 ${
+          <div
+            data-guide-title="Admissions & Orientations Récentes"
+            data-guide-desc="Liste temps réel des 15 dernières orientations et facturations du jour. Cliquez sur une ligne pour ouvrir la proforma ou le reçu."
+            className={`rounded-2xl border shadow-xs overflow-hidden mt-6 ${
             theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
           }`}>
             <div className={`px-6 py-4 border-b flex justify-between items-center ${
@@ -3927,7 +3935,12 @@ const Reception: React.FC<ReceptionProps> = ({
               }`}>
                 <Users size={16} className="text-blue-500" /> Admissions & Orientations Récentes (Temps Réel)
               </h3>
-              <button onClick={() => { setSelectedPatientForHistory(null); setActiveTab('historique'); }} className="text-xs font-semibold text-blue-500 hover:underline flex items-center gap-1 cursor-pointer">
+              <button
+                onClick={() => { setSelectedPatientForHistory(null); setActiveTab('historique'); }}
+                data-guide-title="Consulter Tout l'Historique"
+                data-guide-desc="Ouvre les archives complètes de tous les patients enregistrés et l'historique chronologique de leurs visites."
+                className="text-xs font-semibold text-blue-500 hover:underline flex items-center gap-1 cursor-pointer"
+              >
                 Consulter Tout l'Historique →
               </button>
             </div>

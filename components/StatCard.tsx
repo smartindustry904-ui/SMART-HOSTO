@@ -11,6 +11,8 @@ interface StatCardProps {
   theme: 'light' | 'dark';
   onClick?: () => void;
   active?: boolean;
+  guideTitle?: string;
+  guideDesc?: string;
 }
 
 const StatCard: React.FC<StatCardProps> = ({
@@ -23,6 +25,8 @@ const StatCard: React.FC<StatCardProps> = ({
   theme,
   onClick,
   active = false,
+  guideTitle,
+  guideDesc,
 }) => {
   const isDark = theme === 'dark';
 
@@ -31,6 +35,8 @@ const StatCard: React.FC<StatCardProps> = ({
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
+      data-guide-title={guideTitle}
+      data-guide-desc={guideDesc}
       onKeyDown={(e) => {
         if (onClick && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
