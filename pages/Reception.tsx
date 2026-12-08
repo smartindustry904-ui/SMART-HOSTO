@@ -3458,6 +3458,8 @@ const Reception: React.FC<ReceptionProps> = ({
                   type="text"
                   value={rdvSearchQuery}
                   onChange={(e) => setRdvSearchQuery(e.target.value)}
+                  data-guide-title="Recherche Rendez-vous"
+                  data-guide-desc="Filtre instantanément la liste par nom de patient, téléphone, référence RDV, motif ou service."
                   placeholder="Rechercher patient, réf, service..."
                   className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
                 />
@@ -3465,7 +3467,11 @@ const Reception: React.FC<ReceptionProps> = ({
             </div>
 
             {/* Filter Pills */}
-            <div className="flex flex-wrap items-center gap-2 pt-3 pb-1">
+            <div
+              data-guide-title="Filtres Rapides Rendez-vous"
+              data-guide-desc="Isolez en 1 clic les demandes WhatsApp à valider, les rendez-vous d'aujourd'hui, à venir ou l'ensemble des réservations."
+              className="flex flex-wrap items-center gap-2 pt-3 pb-1"
+            >
               {[
                 { id: 'TO_VALIDATE', label: `À valider WhatsApp (${awaitingValidationAppointments.length})` },
                 { id: 'UPCOMING', label: `À venir (${upcomingAppointments.length})` },
@@ -3496,7 +3502,11 @@ const Reception: React.FC<ReceptionProps> = ({
               ))}
             </div>
 
-            <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            <div
+              data-guide-title="Liste des Rendez-vous & Validité Suivi"
+              data-guide-desc="Affiche l'horaire, le canal WhatsApp, le service/médecin et détecte automatiquement si le patient bénéficie d'un Suivi Gratuit ou d'une facturation."
+              className="mt-3 divide-y divide-slate-100 dark:divide-slate-800"
+            >
               {displayedRdvList
                 .filter(rdv => {
                   if (!rdvSearchQuery.trim()) return true;
@@ -3598,6 +3608,8 @@ const Reception: React.FC<ReceptionProps> = ({
                               type="button"
                               disabled={!permissions.canWrite || isProcessingRdv}
                               onClick={() => openValidateRdvModal(rdv)}
+                              data-guide-title={idx === 0 ? "Valider & Confirmer WhatsApp" : undefined}
+                              data-guide-desc={idx === 0 ? "Confirme le créneau dans l'agenda médical et envoie immédiatement la confirmation officielle sur WhatsApp au patient." : undefined}
                               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
                             >
                               <CheckCircle2 size={14} />
@@ -3625,6 +3637,8 @@ const Reception: React.FC<ReceptionProps> = ({
                                 type="button"
                                 disabled={notifyingRdvId === rdv.id}
                                 onClick={() => handleSendRdvWhatsAppReminder(rdv)}
+                                data-guide-title={idx === 0 ? "Envoyer un Rappel WhatsApp" : undefined}
+                                data-guide-desc={idx === 0 ? "Envoie en 1 clic un message WhatsApp de rappel de rendez-vous directement sur le téléphone du patient." : undefined}
                                 className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                                 title="Envoyer un rappel WhatsApp au patient"
                               >
@@ -3643,6 +3657,8 @@ const Reception: React.FC<ReceptionProps> = ({
                                   type="button"
                                   disabled={!permissions.canWrite || isProcessingRdv}
                                   onClick={() => handleCheckInAppointment(rdv)}
+                                  data-guide-title={idx === 0 ? "Enregistrer l'Arrivée (Check-in)" : undefined}
+                                  data-guide-desc={idx === 0 ? "Confirme l'arrivée physique du patient le jour J, ouvre son cycle de visite et lance son orientation vers la Caisse / Consultation." : undefined}
                                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
                                 >
                                   {isProcessingRdv ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
@@ -3656,6 +3672,8 @@ const Reception: React.FC<ReceptionProps> = ({
                                       setCancelReason('');
                                       setCancelRdvModalTarget(rdv);
                                     }}
+                                    data-guide-title={idx === 0 ? "Annuler le Rendez-vous" : undefined}
+                                    data-guide-desc={idx === 0 ? "Ouvre la boîte de confirmation pour annuler ce rendez-vous avec enregistrement du motif." : undefined}
                                     className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl transition-all cursor-pointer"
                                     title="Annuler ce rendez-vous"
                                   >
