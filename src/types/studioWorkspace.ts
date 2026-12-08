@@ -73,6 +73,8 @@ export interface StudioWidget {
   fallbackChartRows?: { name: string; value: number }[];
   /** Optional interactive filter bar fields displayed on the widget (e.g. ['service', 'statut', 'agent']) */
   interactiveFilters?: string[];
+  /** Show direct data labels on chart slices / bars (e.g. room standards + counts/percentages on donut charts) */
+  showDataLabels?: boolean;
   /** Optional secondary metrics for kpi_group or composite_board */
   secondarySpecs?: { label: string; spec: LiveQuerySpec; suffix?: string }[];
   createdAt: string;

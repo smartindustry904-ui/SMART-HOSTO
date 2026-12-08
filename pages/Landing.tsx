@@ -11,7 +11,13 @@ import {
   AlertCircle,
   ArrowRight,
   Zap,
-  Sun
+  Sun,
+  Moon,
+  LayoutDashboard,
+  Stethoscope,
+  Microscope,
+  MessageSquare,
+  Database
 } from 'lucide-react';
 import { Role, User as UserType } from '../types';
 import { auth, db, sanitizeData } from '../src/firebase';
@@ -504,295 +510,351 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
   };
 
   return (
-    <div className={`h-screen max-h-screen ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#f1f5f9] text-slate-900'} selection:bg-blue-500/30 overflow-hidden font-sans relative flex flex-col transition-colors duration-500`}>
-      {/* Festive Winter Night Scene & Atmospheric Snowfall */}
+    <div className={`min-h-screen lg:h-screen lg:max-h-screen ${isFestive ? 'bg-[#060a17] text-slate-100' : theme === 'dark' ? 'bg-[#1f1f21] text-zinc-100' : 'bg-[#f3f4f8] text-slate-900'} selection:bg-[#3b9eff]/25 lg:overflow-hidden font-sans relative flex flex-col transition-colors duration-300`}>
+      {/* Festive Winter Night Scene OR Subtle Windows 11 Mica Ambient Glow */}
       {isFestive ? (
         <>
           <WinterNightBackdrop variant="landing" />
           <SnowfallOverlay intensity="full" />
         </>
       ) : (
-        /* Immersive Background System */
         <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-          {/* Background Image Layer */}
-          <div className="absolute inset-0 z-0">
-            <img 
-              src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=2000&auto=format&fit=crop" 
-              alt="Medical Facility Background"
-              className={`w-full h-full object-cover mix-blend-overlay scale-105 transition-opacity duration-1000 ${theme === 'dark' ? 'opacity-20' : 'opacity-10'}`}
-              referrerPolicy="no-referrer"
-            />
-            <div className={`absolute inset-0 bg-gradient-to-b ${theme === 'dark' ? 'from-[#050508] via-[#050508]/60 to-[#050508]' : 'from-slate-100/90 via-white/60 to-slate-100/90'}`}></div>
-          </div>
-
-          <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] ${theme === 'dark' ? 'bg-blue-600/15' : 'bg-blue-300/20'} rounded-full blur-[140px] animate-pulse`}></div>
-          <div className={`absolute bottom-[-10%] right-[-10%] w-[60%] h-[60%] ${theme === 'dark' ? 'bg-emerald-600/10' : 'bg-emerald-300/15'} rounded-full blur-[160px]`}></div>
+          <div className={`absolute -top-48 left-1/4 w-[640px] h-[420px] rounded-full blur-[160px] ${theme === 'dark' ? 'bg-[#0078d4]/[0.09]' : 'bg-[#0078d4]/[0.09]'}`} />
+          <div className={`absolute bottom-0 right-1/4 w-[540px] h-[360px] rounded-full blur-[160px] ${theme === 'dark' ? 'bg-indigo-500/[0.08]' : 'bg-sky-400/[0.1]'}`} />
         </div>
       )}
 
-      {/* Navigation */}
-      <nav className={`relative z-50 flex items-center justify-between px-6 sm:px-10 h-20 sm:h-22 border-b backdrop-blur-xl transition-all ${
+      {/* TOP FLUENT CHROME BAR (Harmonized with Main Home Dashboard) */}
+      <nav className={`relative z-50 flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 transition-colors ${
         isFestive
-          ? 'bg-gradient-to-b from-[#0d1730]/92 to-[#091124]/90 border-sky-300/20 shadow-[0_12px_36px_-6px_rgba(2,6,23,0.85),inset_0_1px_0_0_rgba(253,230,138,0.2)]'
-          : theme === 'dark' 
-          ? 'bg-gradient-to-b from-[#171a26]/95 to-[#0f111a]/95 border-white/15 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.18)]' 
-          : 'bg-gradient-to-b from-white/95 to-slate-50/95 border-slate-200/90 shadow-[0_8px_24px_-4px_rgba(15,23,42,0.06)]'
+          ? 'bg-[#091024]/80 backdrop-blur-xl border-b border-sky-300/18'
+          : theme === 'dark'
+          ? 'bg-[#1f1f21]/95'
+          : 'bg-[#f3f4f8]/95'
       }`}>
-        <div className="flex items-center gap-10">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-700 rounded-2xl border border-blue-400/40 flex items-center justify-center shadow-[0_8px_20px_-4px_rgba(37,99,235,0.6),inset_0_1px_0_0_rgba(255,255,255,0.35)]">
-              <Activity className="text-white" size={24} />
-            </div>
-            <div>
-              <span className={`text-xl font-black tracking-tight block leading-none ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                Smart<span className="text-blue-500">Hosto</span>
-              </span>
-              <span className="text-xs font-extrabold text-blue-500 uppercase tracking-widest mt-1 block">SIH Hospitalier</span>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 bg-gradient-to-br from-[#2899f5] to-[#005fb8] rounded-xl flex items-center justify-center shadow-[0_3px_12px_rgba(0,120,212,0.45),inset_0_1px_0_rgba(255,255,255,0.35)]">
+            <Activity className="text-white" size={19} />
           </div>
-          
-          <div className={`hidden md:flex items-center gap-7 text-sm font-bold ${theme === 'dark' ? 'text-zinc-300' : 'text-slate-600'}`}>
-            <button className="hover:text-blue-500 transition-colors cursor-pointer">{content.navAbout}</button>
-            <button className="hover:text-blue-500 transition-colors cursor-pointer">{content.navServices}</button>
-            <button className="hover:text-blue-500 transition-colors cursor-pointer">{content.navModules}</button>
+          <div>
+            <span className={`text-[15px] font-bold tracking-tight block leading-none ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
+              Smart<span className="text-[#3b9eff]">Hosto</span>
+            </span>
+            <span className={`text-[10.5px] font-semibold uppercase tracking-wider mt-0.5 block ${isDarkOrFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>
+              SIH Hospitalier
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-3.5">
-          <GuideToggleButton variant="pill" theme={theme} />
-          <FestiveToggleButton variant="pill" theme={theme} />
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="hidden md:flex items-center gap-2">
+            <GuideToggleButton variant="pill" theme={theme} />
+            <FestiveToggleButton variant="pill" theme={theme} />
+          </div>
 
-          <button 
+          <button
             onClick={toggleTheme}
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all border cursor-pointer ${
-              theme === 'dark' 
-                ? 'bg-gradient-to-b from-zinc-800 to-zinc-900 text-amber-400 border-white/15 shadow-[0_4px_12px_rgba(0,0,0,0.5),inset_0_1px_0_0_rgba(255,255,255,0.15)] hover:border-amber-400/50' 
-                : 'bg-white text-slate-700 border-slate-200/90 shadow-sm hover:bg-slate-50'
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all border cursor-pointer ${
+              isDarkOrFestive
+                ? 'bg-white/[0.06] text-amber-300 border-white/[0.14] hover:bg-white/[0.12]'
+                : 'bg-white text-slate-700 border-slate-300/85 shadow-2xs hover:border-[#0078d4]'
             }`}
+            title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
           >
-            {theme === 'dark' ? <Zap size={20} /> : <Sun size={20} />}
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
-          <div className={`flex items-center gap-1 p-1 rounded-2xl border ${
-            theme === 'dark' ? 'bg-zinc-900/90 border-white/15 shadow-inner' : 'bg-slate-100 border-slate-200'
+          <div className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
+            isDarkOrFestive ? 'bg-[#2b2b2e] border-white/[0.14]' : 'bg-white border-slate-300/85'
           }`}>
-            <button 
+            <button
               onClick={() => setLang('FR')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${lang === 'FR' ? 'bg-blue-600 text-white shadow-sm' : theme === 'dark' ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${lang === 'FR' ? 'bg-[#0078d4] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
             >
               FR
             </button>
-            <button 
+            <button
               onClick={() => setLang('EN')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${lang === 'EN' ? 'bg-blue-600 text-white shadow-sm' : theme === 'dark' ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${lang === 'EN' ? 'bg-[#0078d4] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
             >
               EN
             </button>
           </div>
-          <button 
+
+          <button
             onClick={() => setShowLogin(true)}
-            className="px-6 py-3 bg-gradient-to-b from-blue-500 to-blue-700 hover:from-blue-400 hover:to-blue-600 text-white font-extrabold text-sm rounded-2xl border border-blue-400/40 transition-all shadow-[0_8px_20px_-4px_rgba(37,99,235,0.55),inset_0_1px_0_0_rgba(255,255,255,0.3)] active:scale-95 cursor-pointer"
+            className="px-5 py-2 bg-[#0078d4] hover:bg-[#106ebe] text-white font-bold text-xs sm:text-sm rounded-xl border border-[#60cdff]/35 shadow-[0_6px_18px_-4px_rgba(0,120,212,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all active:scale-95 cursor-pointer"
           >
             {content.connexion}
           </button>
         </div>
       </nav>
 
-      {/* Hero Body */}
-      <main className="relative z-10 flex-1 flex flex-col justify-center container mx-auto px-6 sm:px-10">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <motion.div 
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.6 }}
-            className="space-y-8"
-          >
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-2 px-3 py-1 text-[11px] font-bold uppercase tracking-wider rounded-lg border ${
-                  isDarkOrFestive 
-                    ? 'bg-slate-800/80 text-slate-200 border-sky-300/20' 
-                    : 'bg-slate-100 text-slate-700 border-slate-200'
-                }`}>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+      {/* MAIN SCULPTED FLUENT MICA WORKSPACE FRAME */}
+      <main className="relative z-10 flex-1 flex flex-col px-3 sm:px-5 pb-3 overflow-y-auto custom-scrollbar">
+        <div
+          className={`flex-1 flex flex-col justify-between rounded-[24px] border p-4 sm:p-6 lg:p-7 max-w-[1560px] w-full mx-auto transition-all ${
+            isFestive
+              ? 'bg-[#091124]/72 backdrop-blur-md border-sky-300/25 shadow-[0_18px_46px_-8px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(253,230,138,0.2)]'
+              : theme === 'dark'
+              ? 'bg-[#242426] border-white/[0.16] shadow-[0_18px_48px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.18)]'
+              : 'bg-[#f8f9fc] border-slate-300/85 shadow-[0_14px_38px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_#ffffff]'
+          }`}
+        >
+          {/* ROW 1: ASYMMETRIC 7:5 MICROSOFT STORE FLUENT BENTO SHOWCASE */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch flex-1">
+            {/* LEFT: VIBRANT FLUENT HERO SHOWCASE CARD */}
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+              className="xl:col-span-7 relative rounded-[22px] overflow-hidden bg-gradient-to-br from-[#0066d6] via-[#0142a8] to-[#00256e] border border-white/[0.24] shadow-[0_20px_48px_-10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.3)] p-7 sm:p-10 flex flex-col justify-between min-h-[360px]"
+            >
+              {/* Soft ambient lighting inside hero */}
+              <div className="absolute -right-14 -top-14 w-96 h-96 rounded-full bg-white/[0.12] blur-[95px] pointer-events-none" />
+              <div className="absolute left-1/3 bottom-0 w-72 h-72 rounded-full bg-black/25 blur-[95px] pointer-events-none" />
+
+              {/* Top Pills */}
+              <div className="relative z-10 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-[11px] font-bold text-white uppercase tracking-wider">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   {lang === 'FR' ? "Système d'Information Hospitalier (SIH)" : 'Hospital Information System (HIS)'}
                 </span>
                 {isFestive && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold rounded-lg border border-amber-200/35 bg-amber-300/10 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.18)]">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold rounded-full border border-amber-200/40 bg-amber-300/15 text-amber-100">
                     <Sparkles size={12} className="text-amber-300" />
                     {lang === 'FR' ? "Joyeuses Fêtes de fin d'année" : 'Season’s Greetings'}
                   </span>
                 )}
               </div>
-              <h1 className={`text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
-                SmartHosto <span className={isFestive ? 'text-sky-400' : 'text-blue-600'}>SIH</span>
-              </h1>
-              <p className={`text-sm sm:text-base font-medium max-w-lg leading-relaxed ${isDarkOrFestive ? 'text-slate-300' : 'text-slate-600'}`}>
-                {content.heroDesc}
-              </p>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button 
-                onClick={() => setShowLogin(true)}
-                data-guide-title="Connexion au Portail"
-                data-guide-desc="Ouvre la fenêtre d'authentification sécurisée (PBKDF2) réservée au personnel autorisé de l'établissement."
-                className="px-6 py-3 rounded-xl font-bold text-sm bg-blue-600 hover:bg-blue-700 text-white border border-blue-500/40 shadow-md transition-all flex items-center gap-2.5 cursor-pointer"
-              >
-                {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
-                <ArrowRight size={17} />
-              </button>
-              {deferredInstallPrompt && (
-                <button
-                  type="button"
-                  onClick={handleInstallApp}
-                  data-guide-title="Installation Bureau (PWA)"
-                  data-guide-desc="Installe SmartHosto en 1 clic comme application Windows autonome dans le Menu Démarrer et la barre des tâches."
-                  className={`px-4 py-3 rounded-xl font-bold text-sm border transition-all flex items-center gap-2 cursor-pointer ${
-                    isDarkOrFestive
-                      ? 'bg-slate-800/80 hover:bg-slate-700/80 text-sky-200 border-sky-300/30'
-                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300 shadow-xs'
-                  }`}
-                >
-                  <Download size={16} />
-                  {lang === 'FR' ? "Installer sur ce poste" : 'Install Desktop App'}
-                </button>
-              )}
-            </div>
+              {/* Center Split: Headline + CTA left, Floating Fluent Emblem Orb right */}
+              <div className="relative z-10 flex items-center justify-between gap-6 my-6">
+                <div className="max-w-lg space-y-4">
+                  <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1] drop-shadow-sm">
+                    SmartHosto <span className="text-[#7dd3fc]">SIH</span>
+                  </h1>
+                  <p className="text-sm sm:text-[15.5px] text-white/88 leading-relaxed">
+                    {content.heroDesc}
+                  </p>
 
-            {/* Operational Scope Overview */}
-            <div className="grid grid-cols-3 gap-3 pt-1 max-w-xl">
-              {[
-                { label: lang === 'FR' ? 'Circuit Clinique' : 'Clinical Care', val: 'DME', sub: lang === 'FR' ? 'Accueil, Consult., Soins' : 'Intake, Consult, Nursing' },
-                { label: lang === 'FR' ? 'Plateau Technique' : 'Diagnostics', val: 'Lab / Rx', sub: lang === 'FR' ? 'Examens & Pharmacie' : 'Lab Exams & Pharmacy' },
-                { label: lang === 'FR' ? 'Gestion & Caisse' : 'Billing', val: 'Audit', sub: lang === 'FR' ? 'Facturation & Séjours' : 'Cashier & Inpatient' }
-              ].map((m, i) => (
-                <div key={i} className={`p-3.5 border rounded-2xl transition-all ${
-                  isFestive
-                    ? 'bg-[#0e172c]/90 backdrop-blur-md border-amber-200/25 festive-card-rim'
-                    : theme === 'dark' 
-                    ? 'bg-[#121622] border-white/10' 
-                    : 'bg-white border-slate-200/90 shadow-2xs'
-                }`}>
-                  <p className={`text-lg font-black ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>{m.val}</p>
-                  <p className={`text-xs font-bold mt-0.5 ${isFestive ? 'text-sky-300' : theme === 'dark' ? 'text-blue-400' : 'text-blue-600'}`}>{m.label}</p>
-                  <p className={`text-[11px] font-medium mt-0.5 ${isDarkOrFestive ? 'text-slate-400' : 'text-slate-500'}`}>{m.sub}</p>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-
-          {/* App Visualization with Pertinent Info */}
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.7, delay: 0.15 }}
-            className="relative hidden lg:block"
-          >
-            <div className={`rounded-[32px] p-3.5 border overflow-hidden relative ${
-              isFestive
-                ? 'bg-gradient-to-b from-[#121e3b]/95 to-[#091124]/95 border-amber-200/30 festive-card-rim'
-                : theme === 'dark' 
-                ? 'bg-gradient-to-b from-[#1a1d2d] to-[#0d0f17] border-white/20 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_0_rgba(255,255,255,0.22)]' 
-                : 'bg-white/95 border-slate-200/90 shadow-2xl'
-            }`}>
-              <div className="bg-[#07090e] rounded-[24px] aspect-video overflow-hidden border border-white/12 flex relative">
-                {/* Side Bar */}
-                <div className="w-18 bg-gradient-to-b from-[#161926] to-[#0d0f17] border-r border-white/12 p-4 flex flex-col items-center gap-5 pt-6">
-                   <div className="w-11 h-11 bg-gradient-to-br from-blue-500 to-blue-700 rounded-2xl border border-blue-400/40 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-                     <Activity className="text-white" size={22} />
-                   </div>
-                   {[User, Calendar, Lock, Phone].map((Icon, i) => (
-                     <div key={i} className="w-11 h-11 bg-zinc-800/90 rounded-2xl border border-white/15 flex items-center justify-center text-zinc-300 shadow-md">
-                        <Icon size={19} />
-                     </div>
-                   ))}
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                    <button
+                      onClick={() => setShowLogin(true)}
+                      data-guide-title="Connexion au Portail"
+                      data-guide-desc="Ouvre la fenêtre d'authentification sécurisée (PBKDF2) réservée au personnel autorisé de l'établissement."
+                      className="px-7 py-2.5 rounded-xl font-bold text-sm bg-[#3b9eff] hover:bg-[#53abff] text-white border border-white/25 shadow-[0_10px_26px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.35)] transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                    >
+                      {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
+                      <ArrowRight size={17} />
+                    </button>
+                    {deferredInstallPrompt && (
+                      <button
+                        type="button"
+                        onClick={handleInstallApp}
+                        data-guide-title="Installation Bureau (PWA)"
+                        data-guide-desc="Installe SmartHosto en 1 clic comme application Windows autonome dans le Menu Démarrer et la barre des tâches."
+                        className="px-4 py-2.5 rounded-xl font-bold text-sm bg-white/15 hover:bg-white/25 backdrop-blur-md text-white border border-white/25 transition-all flex items-center gap-2 cursor-pointer"
+                      >
+                        <Download size={16} />
+                        {lang === 'FR' ? 'Installer sur ce poste' : 'Install Desktop App'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Main Dashboard Area */}
-                <div className="flex-1 p-6 flex flex-col gap-5">
-                   <div className="flex justify-between items-center">
-                     <div>
-                       <h3 className="text-lg font-black text-white">Cockpit Hospitalier Temps Réel</h3>
-                       <p className="text-xs font-semibold text-zinc-400 mt-0.5">Synchronisation Firestore & Cache Local</p>
-                     </div>
-                     <div className="px-4 py-1.5 bg-emerald-500/15 border border-emerald-400/30 rounded-xl flex items-center gap-2">
-                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                       <span className="text-emerald-300 text-xs font-extrabold">Synchronisé</span>
-                     </div>
-                   </div>
-
-                   <div className="grid grid-cols-4 gap-3.5">
-                     {[
-                       { label: "Admissions", val: "Temps réel", trend: "Accueil", col: "blue" },
-                       { label: "Consultations", val: "Clôture", trend: "Praticien", col: "emerald" },
-                       { label: "Soins & Labo", val: "Traçabilité", trend: "Directe", col: "amber" },
-                       { label: "Facturation", val: "Caisse", trend: "Certifiée", col: "blue" }
-                     ].map((stat, i) => (
-                       <div key={i} className="bg-gradient-to-b from-[#171a26] to-[#10121b] p-4 rounded-2xl border border-white/15 shadow-lg">
-                          <p className="text-xs font-bold text-zinc-400 mb-1">{stat.label}</p>
-                          <p className="text-sm font-black text-white">{stat.val}</p>
-                          <span className="text-xs font-bold text-blue-400">{stat.trend}</span>
-                       </div>
-                     ))}
-                   </div>
-
-                   <div className="flex-1 bg-gradient-to-b from-[#171a26] to-[#10121b] rounded-2xl border border-white/15 p-5 flex flex-col gap-4 relative overflow-hidden shadow-lg">
-                      <div className="flex justify-between items-center">
-                        <p className="text-xs font-bold text-zinc-300">Flux d'Activité Clinique (24h)</p>
-                        <span className="text-xs font-extrabold text-emerald-400">100% Base de Données Réelle</span>
-                      </div>
-                      <div className="flex-1 flex items-end gap-2.5 px-2">
-                        {[40, 70, 45, 90, 65, 80, 55, 60, 35, 85, 50, 75, 95, 65].map((h, i) => (
-                          <motion.div 
-                            key={i} 
-                            initial={{ height: 0 }}
-                            animate={{ height: `${h}%` }}
-                            transition={{ delay: 0.2 + i * 0.03 }}
-                            className={`flex-1 rounded-t-lg ${i === 12 ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]' : 'bg-blue-500/60'}`}
-                          />
-                        ))}
-                      </div>
-                   </div>
+                {/* Iconic Luminous Floating Squircle Emblem */}
+                <div className="hidden md:flex items-center justify-center shrink-0 pr-2">
+                  <div className="w-44 h-44 lg:w-52 lg:h-52 rounded-[44px] bg-gradient-to-br from-[#38bdf8] to-[#0058d6] border border-white/30 shadow-[0_26px_64px_rgba(0,0,0,0.45),inset_0_2px_0_rgba(255,255,255,0.45)] flex flex-col items-center justify-center gap-2">
+                    <Activity size={68} strokeWidth={1.7} className="text-white drop-shadow-md" />
+                    <span className="text-xs font-bold tracking-wider uppercase text-white/95">
+                      SmartHosto
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </motion.div>
+
+              {/* Bottom Institutional Metadata Strip */}
+              <div className="relative z-10 grid grid-cols-3 gap-2.5 pt-4 border-t border-white/15">
+                {[
+                  { code: 'DME', label: lang === 'FR' ? 'Circuit Clinique' : 'Clinical Care', sub: lang === 'FR' ? 'Accueil, Consult., Soins' : 'Intake, Consult, Care' },
+                  { code: 'LAB', label: lang === 'FR' ? 'Plateau Technique' : 'Diagnostics', sub: lang === 'FR' ? 'Analyses & Pharmacie' : 'Lab & Pharmacy' },
+                  { code: 'FIN', label: lang === 'FR' ? 'Gestion & Caisse' : 'Billing & Audit', sub: lang === 'FR' ? 'Facturation & Séjours' : 'Cashier & Stays' },
+                ].map((item, idx) => (
+                  <div key={idx} className="flex items-center gap-2.5 bg-white/[0.1] backdrop-blur-sm rounded-xl p-2.5 border border-white/15">
+                    <span className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center text-[10.5px] font-black text-white shrink-0">
+                      {item.code}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">{item.label}</p>
+                      <p className="text-[10.5px] text-white/75 truncate">{item.sub}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+
+            {/* RIGHT STACK: OBSIDIAN SPOTLIGHT CARD + 2 VIBRANT FEATURE CARDS */}
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.1 }}
+              className="xl:col-span-5 flex flex-col gap-4"
+            >
+              {/* Top-Right Obsidian Spotlight (Direct homage to main dashboard spotlight) */}
+              <div
+                onClick={() => setShowLogin(true)}
+                className="group relative rounded-[22px] overflow-hidden p-6 flex items-center justify-between gap-4 border border-white/[0.22] shadow-[0_18px_42px_-8px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.25)] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 min-h-[195px] bg-[radial-gradient(ellipse_at_top_left,#34353c_0%,#15161a_52%,#08080a_100%)]"
+              >
+                <div className="relative z-10 min-w-0 flex-1">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                    {lang === 'FR' ? 'Copilote Direction IA' : 'AI Executive Copilot'}
+                  </h2>
+                  <p className="text-xs text-zinc-300 mt-1 leading-relaxed">
+                    {lang === 'FR'
+                      ? 'Studio analytique temps réel, diagrammes live & rapports PDF/Excel.'
+                      : 'Real-time analytics studio, live charts & PDF/Excel reports.'}
+                  </p>
+                  <div className="mt-4">
+                    <span className="inline-flex items-center justify-center px-6 py-1.5 rounded-lg bg-white/[0.2] group-hover:bg-white/[0.3] backdrop-blur-md text-white text-xs font-semibold transition-colors">
+                      {content.connexion}
+                    </span>
+                  </div>
+                  <div className="mt-4 flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-md bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                      IA
+                    </span>
+                    <span className="text-[11px] text-zinc-400 truncate">
+                      {lang === 'FR' ? 'Synchronisé Firestore 0ms • Audit complet' : '0ms Firestore Sync • Full Audit'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Iconic Crisp White Squircle Tile */}
+                <div className="fluent-spotlight-tile relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] bg-white shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center shrink-0 group-hover:scale-[1.04] transition-transform duration-300">
+                  <LayoutDashboard size={46} strokeWidth={1.8} className="text-[#111318]" />
+                </div>
+              </div>
+
+              {/* Bottom 2 Side-by-Side Vibrant Feature Cards */}
+              <div className="grid grid-cols-2 gap-4 flex-1">
+                <div
+                  onClick={() => setShowLogin(true)}
+                  className="group relative min-h-[155px] rounded-[20px] overflow-hidden p-5 flex flex-col justify-between bg-gradient-to-br from-[#0d9488] via-[#0f766e] to-[#042f2e] border border-white/[0.22] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all hover:-translate-y-0.5"
+                >
+                  <Stethoscope
+                    size={84}
+                    strokeWidth={1.35}
+                    className="absolute -right-3 -top-2 text-white/[0.18] rotate-6 group-hover:scale-110 transition-transform pointer-events-none"
+                  />
+                  <div className="relative z-10 w-9 h-9 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center">
+                    <Stethoscope size={18} className="text-white" />
+                  </div>
+                  <div className="relative z-10 mt-auto">
+                    <h3 className="text-[15px] font-bold text-white leading-snug">
+                      {lang === 'FR' ? 'Parcours Clinique' : 'Clinical Journey'}
+                    </h3>
+                    <p className="text-[11.5px] text-white/80 mt-0.5">
+                      {lang === 'FR' ? 'Consultations, Urgences, Lits & Maternité' : 'Consults, ER, Beds & Maternity'}
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => setShowLogin(true)}
+                  className="group relative min-h-[155px] rounded-[20px] overflow-hidden p-5 flex flex-col justify-between bg-gradient-to-br from-[#4f46e5] via-[#3730a3] to-[#17153b] border border-white/[0.22] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all hover:-translate-y-0.5"
+                >
+                  <Microscope
+                    size={84}
+                    strokeWidth={1.35}
+                    className="absolute -right-3 -top-2 text-white/[0.18] rotate-6 group-hover:scale-110 transition-transform pointer-events-none"
+                  />
+                  <div className="relative z-10 w-9 h-9 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center">
+                    <Microscope size={18} className="text-white" />
+                  </div>
+                  <div className="relative z-10 mt-auto">
+                    <h3 className="text-[15px] font-bold text-white leading-snug">
+                      {lang === 'FR' ? 'Plateau & WhatsApp' : 'Labs & WhatsApp'}
+                    </h3>
+                    <p className="text-[11.5px] text-white/80 mt-0.5">
+                      {lang === 'FR' ? 'Labo, Pharmacie, Caisse & RDV WhatsApp' : 'Lab, Pharmacy, Billing & WhatsApp'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+
+          {/* ROW 2: SHINY MICA HIGHLIGHTS BAR */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
+            {[
+              { icon: Database, color: 'from-[#2899f5] to-[#005fb8]', title: lang === 'FR' ? 'Temps Réel 0ms' : '0ms Real-Time', desc: lang === 'FR' ? 'Cache local & Cloud Firestore' : 'Offline-first & Firestore' },
+              { icon: ShieldCheck, color: 'from-[#10b981] to-[#047857]', title: lang === 'FR' ? 'Sécurité RBAC' : 'RBAC Security', desc: lang === 'FR' ? 'Isolation multi-tenant & PBKDF2' : 'Tenant isolation & PBKDF2' },
+              { icon: Sparkles, color: 'from-[#6366f1] to-[#3730a3]', title: lang === 'FR' ? 'Studio BI IA' : 'AI BI Studio', desc: lang === 'FR' ? 'Graphiques live & PDF exécutifs' : 'Live charts & Executive PDFs' },
+              { icon: MessageSquare, color: 'from-[#059669] to-[#065f46]', title: 'WhatsApp Business', desc: lang === 'FR' ? 'Confirmations RDV & campagnes' : 'Bookings & patient outreach' },
+            ].map((feat, idx) => {
+              const FeatIcon = feat.icon;
+              return (
+                <div
+                  key={idx}
+                  className={`flex items-center gap-3 p-3.5 rounded-[18px] border transition-all ${
+                    isFestive
+                      ? 'bg-[#0e1933]/85 border-sky-300/25 shadow-[0_8px_22px_-6px_rgba(2,6,23,0.75),inset_0_1px_0_rgba(253,230,138,0.18)]'
+                      : theme === 'dark'
+                      ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.16] shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.2)]'
+                      : 'bg-white border-slate-300/85 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${feat.color} flex items-center justify-center text-white shrink-0 shadow-[0_4px_12px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.3)]`}>
+                    <FeatIcon size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className={`text-xs font-bold truncate ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>{feat.title}</p>
+                    <p className={`text-[11px] truncate ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-500'}`}>{feat.desc}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* COMPACT FOOTER INSIDE FRAME */}
+          <div className={`mt-4 pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+            isDarkOrFestive ? 'border-white/[0.1] text-zinc-400' : 'border-slate-200/90 text-slate-500'
+          }`}>
+            <span>{content.footerDesc}</span>
+            <span className="inline-flex items-center gap-2 font-semibold">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className={isDarkOrFestive ? 'text-zinc-200' : 'text-slate-700'}>
+                {lang === 'FR' ? 'Système Opérationnel' : 'System Operational'}
+              </span>
+            </span>
+          </div>
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className={`relative z-20 px-6 sm:px-10 py-4 border-t backdrop-blur-md flex justify-between items-center ${isFestive ? 'border-sky-300/20 bg-[#070d1d]/85' : theme === 'dark' ? 'border-white/15 bg-[#0a0c12]/90' : 'border-slate-200/80 bg-white/90'}`}>
-        <p className={`text-xs sm:text-sm font-semibold ${isDarkOrFestive ? 'text-slate-300' : 'text-slate-600'}`}>{content.footerDesc}</p>
-        <div className="flex gap-3 items-center">
-           <span className={`text-xs sm:text-sm font-bold ${isDarkOrFestive ? 'text-slate-200' : 'text-slate-700'}`}>Système Opérationnel</span>
-           <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse"></div>
-        </div>
-      </footer>
-
-      {/* Login Modal */}
+      {/* SHINY FLUENT LOGIN MODAL */}
       <AnimatePresence>
         {showLogin && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowLogin(false)} className="absolute inset-0 bg-black/80 backdrop-blur-md" />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.96 }} 
-              animate={{ opacity: 1, scale: 1 }} 
-              exit={{ opacity: 0, scale: 0.96 }} 
-              className={`relative w-full max-w-md rounded-[32px] p-8 sm:p-10 border ${
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowLogin(false)} className="absolute inset-0 bg-black/75 backdrop-blur-md" />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className={`relative w-full max-w-md rounded-[26px] p-8 sm:p-9 border ${
                 isFestive
-                  ? 'bg-gradient-to-b from-[#111c36] to-[#091124] border-amber-200/30 text-white festive-card-rim'
-                  : theme === 'dark' 
-                  ? 'bg-gradient-to-b from-[#181b28] to-[#0d0f17] border-white/20 text-white shadow-[0_24px_60px_rgba(0,0,0,0.9),inset_0_1px_0_0_rgba(255,255,255,0.2)]' 
-                  : 'bg-white text-slate-900 shadow-2xl border-slate-200'
+                  ? 'bg-gradient-to-b from-[#111c36] to-[#091124] border-sky-300/30 text-white shadow-[0_24px_60px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(253,230,138,0.25)]'
+                  : theme === 'dark'
+                  ? 'bg-gradient-to-b from-[#313136] to-[#242428] border-white/[0.2] text-white shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.26)]'
+                  : 'bg-white text-slate-900 shadow-2xl border-slate-300/90'
               }`}
             >
               <div className="text-center space-y-2.5 mb-7">
-                <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-blue-700 rounded-2xl mx-auto flex items-center justify-center border border-blue-400/40 shadow-lg shadow-blue-600/30">
-                  <Activity className="text-white" size={30} />
+                <div className="w-14 h-14 bg-gradient-to-br from-[#2899f5] to-[#005fb8] rounded-2xl mx-auto flex items-center justify-center border border-white/30 shadow-[0_10px_24px_rgba(0,120,212,0.45),inset_0_1px_0_rgba(255,255,255,0.35)]">
+                  <Activity className="text-white" size={28} />
                 </div>
-                <h2 className="text-2xl font-black tracking-tight">{content.loginTitle}</h2>
-                <p className={`text-xs font-extrabold uppercase tracking-wider ${theme === 'dark' ? 'text-blue-400' : 'text-blue-600'}`}>{content.loginSub}</p>
+                <h2 className="text-2xl font-bold tracking-tight">{content.loginTitle}</h2>
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${theme === 'dark' ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>{content.loginSub}</p>
               </div>
 
               <form onSubmit={handleLogin} className="space-y-4">
@@ -807,9 +869,9 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder={content.placeholderUser}
                       autoFocus
-                      className={`w-full px-4 py-3.5 rounded-2xl focus:outline-none transition-all font-bold text-sm border ${
-                        theme === 'dark' 
-                          ? 'bg-[#090b10] border-white/15 text-white placeholder-zinc-500 focus:border-blue-400' 
+                      className={`w-full px-4 py-3 rounded-xl focus:outline-none transition-all font-semibold text-sm border ${
+                        theme === 'dark'
+                          ? 'bg-[#1f1f22] border-white/[0.16] text-white placeholder-zinc-500 focus:border-[#60cdff]'
                           : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
                       }`}
                       required
@@ -824,9 +886,9 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={content.placeholderPass}
-                      className={`w-full px-4 py-3.5 rounded-2xl focus:outline-none transition-all font-bold text-sm border ${
-                        theme === 'dark' 
-                          ? 'bg-[#090b10] border-white/15 text-white placeholder-zinc-500 focus:border-blue-400' 
+                      className={`w-full px-4 py-3 rounded-xl focus:outline-none transition-all font-semibold text-sm border ${
+                        theme === 'dark'
+                          ? 'bg-[#1f1f22] border-white/[0.16] text-white placeholder-zinc-500 focus:border-[#60cdff]'
                           : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
                       }`}
                       required
@@ -835,7 +897,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 </div>
 
                 {error && (
-                  <div className="p-3.5 bg-rose-500/15 border border-rose-500/30 text-rose-400 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-2.5">
+                  <div className="p-3.5 bg-rose-500/15 border border-rose-500/35 text-rose-400 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2.5">
                     <AlertCircle size={18} className="shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -844,7 +906,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-4 rounded-2xl font-extrabold text-sm bg-gradient-to-b from-blue-500 to-blue-700 hover:from-blue-400 hover:to-blue-600 text-white border border-blue-400/40 shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50 cursor-pointer mt-2"
+                  className="w-full py-3.5 rounded-xl font-bold text-sm bg-gradient-to-b from-[#2899f5] to-[#0078d4] hover:from-[#3ba5fa] hover:to-[#106ebe] text-white border border-white/25 shadow-[0_10px_24px_-4px_rgba(0,120,212,0.5),inset_0_1px_0_rgba(255,255,255,0.3)] transition-all disabled:opacity-50 cursor-pointer mt-2"
                 >
                   {loading ? "Connexion en cours..." : content.connexion}
                 </button>
@@ -856,15 +918,15 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                   type="button"
                   onClick={() => setShowForgotModal(true)}
                   className={`text-xs font-semibold transition-colors cursor-pointer ${
-                    theme === 'dark' ? 'text-slate-400 hover:text-blue-400' : 'text-slate-500 hover:text-blue-600'
+                    theme === 'dark' ? 'text-zinc-400 hover:text-[#60cdff]' : 'text-slate-500 hover:text-[#0067c0]'
                   }`}
                 >
                   Mot de passe ou identifiant oublié ?
                 </button>
               </div>
 
-              <div className={`mt-6 pt-5 border-t text-center ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
-                <p className={`text-xs font-medium flex items-center justify-center gap-1.5 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+              <div className={`mt-5 pt-4 border-t text-center ${theme === 'dark' ? 'border-white/[0.1]' : 'border-slate-200'}`}>
+                <p className={`text-xs font-medium flex items-center justify-center gap-1.5 ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-500'}`}>
                   <ShieldCheck size={14} className="text-emerald-500" />
                   Accès sécurisé synchronisé avec Firestore
                 </p>
@@ -878,36 +940,38 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
       <AnimatePresence>
         {showForgotModal && (
           <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowForgotModal(false)} className="absolute inset-0 bg-black/80 backdrop-blur-xl" />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }} 
-              animate={{ opacity: 1, scale: 1 }} 
-              exit={{ opacity: 0, scale: 0.95 }} 
-              className={`relative w-full max-w-md rounded-3xl p-8 border ${
-                theme === 'dark' ? 'bg-[#111111] border-zinc-800 text-zinc-100' : 'bg-white text-slate-950 shadow-2xl border-slate-100'
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowForgotModal(false)} className="absolute inset-0 bg-black/75 backdrop-blur-xl" />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className={`relative w-full max-w-md rounded-[24px] p-8 border ${
+                theme === 'dark'
+                  ? 'bg-gradient-to-b from-[#313136] to-[#242428] border-white/[0.2] text-zinc-100 shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.24)]'
+                  : 'bg-white text-slate-950 shadow-2xl border-slate-300/90'
               }`}
             >
               <div className="flex items-center gap-3 mb-4">
-                <div className="p-3 bg-emerald-500/10 text-emerald-400 rounded-2xl">
+                <div className="p-3 bg-emerald-500/15 text-emerald-400 rounded-2xl border border-emerald-500/25">
                   <HelpCircle size={24} />
                 </div>
                 <div>
-                  <h3 className="text-lg font-black">Récupération de Compte</h3>
+                  <h3 className="text-lg font-bold">Récupération de Compte</h3>
                   <p className="text-xs text-zinc-400">Assistance d'authentification SmartHosto</p>
                 </div>
               </div>
 
-              <div className="space-y-3 text-xs text-zinc-300">
+              <div className={`space-y-3 text-xs ${theme === 'dark' ? 'text-zinc-300' : 'text-slate-600'}`}>
                 <p>
                   Pour des raisons strictes de sécurité et de secret médical, la réinitialisation de mot de passe s'effectue selon votre profil :
                 </p>
-                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
-                  <p className="font-bold text-white mb-1">Personnel Médical & Administratif :</p>
-                  <p className="text-zinc-400">Contactez l'administrateur de votre établissement pour générer une réinitialisation de vos identifiants.</p>
+                <div className={`p-3.5 rounded-xl border ${theme === 'dark' ? 'bg-[#1f1f22] border-white/[0.12]' : 'bg-slate-50 border-slate-200'}`}>
+                  <p className={`font-bold mb-1 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Personnel Médical & Administratif :</p>
+                  <p>Contactez l'administrateur de votre établissement pour générer une réinitialisation de vos identifiants.</p>
                 </div>
-                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
-                  <p className="font-bold text-white mb-1">Super Administrateur de Plateforme :</p>
-                  <p className="text-zinc-400">Utilisez votre adresse e-mail de sécurité enregistrée ou contactez l'équipe support à contact@smarthosto.com.</p>
+                <div className={`p-3.5 rounded-xl border ${theme === 'dark' ? 'bg-[#1f1f22] border-white/[0.12]' : 'bg-slate-50 border-slate-200'}`}>
+                  <p className={`font-bold mb-1 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Super Administrateur de Plateforme :</p>
+                  <p>Utilisez votre adresse e-mail de sécurité enregistrée ou contactez l'équipe support à contact@smarthosto.com.</p>
                 </div>
               </div>
 
@@ -915,7 +979,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
                 <button
                   type="button"
                   onClick={() => setShowForgotModal(false)}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                  className="px-5 py-2.5 bg-[#0078d4] hover:bg-[#106ebe] text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
                   J'ai compris
                 </button>

@@ -134,6 +134,10 @@ const GEMINI_TOOLS = [
               items: { type: 'STRING' },
               description: 'Champs de filtres interactifs affichés en haut du widget (ex: ["service"] pour Catégorie/Service, ["statut"] pour État/Statut, ["service", "statut"])',
             },
+            showDataLabels: {
+              type: 'BOOLEAN',
+              description: 'Afficher les étiquettes de données directement sur les tranches du donut/camembert ou au-dessus des barres',
+            },
             markdownContent: { type: 'STRING' },
           },
           required: ['type', 'title'],
@@ -141,7 +145,7 @@ const GEMINI_TOOLS = [
       },
       {
         name: 'update_widget',
-        description: 'Modifie un widget existant (titre, type de graphique, filtres interactifs, requête ou contenu).',
+        description: 'Modifie un widget actif existant sur le canevas (titre, sous-titre, légende, type de graphique, regroupement ex: standing de chambre, affichage des labels, filtres interactifs, ou requête). Fonctionne sur n’importe quel widget actif même sans @Widget.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -153,6 +157,8 @@ const GEMINI_TOOLS = [
             colSpan: { type: 'INTEGER' },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
             statut: { type: 'STRING' },
+            groupBy: { type: 'STRING', description: 'Champ de regroupement : service | statut | standing | standing_statut | agent | jour' },
+            showDataLabels: { type: 'BOOLEAN', description: 'Activer/désactiver les étiquettes directes sur le graphique (ex: noms des standings de chambres + valeurs et %)' },
             interactiveFilters: {
               type: 'ARRAY',
               items: { type: 'STRING' },
@@ -251,6 +257,7 @@ function inspectWidgetLiveSchema(w: StudioWidget, collectionsData: Record<string
       title: w.title,
       colSpan: w.colSpan,
       footerLabel: w.footerLabel,
+      showDataLabels: Boolean(w.showDataLabels),
       activeInteractiveFilters: w.interactiveFilters || [],
     };
   }
@@ -274,12 +281,101 @@ function inspectWidgetLiveSchema(w: StudioWidget, collectionsData: Record<string
     colSpan: w.colSpan,
     chartVariant: w.chartVariant,
     footerLabel: w.footerLabel,
+    showDataLabels: Boolean(w.showDataLabels),
     entity: w.querySpec.entity,
+    groupBy: w.querySpec.groupBy?.[0],
     rowCount: live.totalCount,
     columns: live.columns,
     filterableFields,
     activeInteractiveFilters: w.interactiveFilters || [],
   };
+}
+
+/**
+ * Intelligent fuzzy matcher that locates an active canvas widget from either an ID,
+ * a partial title, or natural-language description (e.g. "labo kpi", "donut hospital chart",
+ * "pharmacie table") even when the user did not manually click @Widget.
+ */
+function findActiveWidgetByReference(
+  refOrId: string | undefined,
+  widgets: StudioWidget[],
+  fallbackText?: string
+): StudioWidget | null {
+  if (!widgets.length) return null;
+
+  if (refOrId) {
+    const exact = widgets.find((w) => w.id === refOrId);
+    if (exact) return exact;
+    const byTitleExact = widgets.find((w) => w.title.toLowerCase() === refOrId.toLowerCase());
+    if (byTitleExact) return byTitleExact;
+  }
+
+  const norm = (s: string) =>
+    String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+  const queryText = norm(`${refOrId || ''} ${fallbackText || ''}`).trim();
+  if (!queryText) return null;
+
+  const wantsKpi = /\b(kpi|compteur|indicateur|carte|card)\b/i.test(queryText);
+  const wantsChart = /\b(donut|anneau|pie|camembert|chart|charts|chat|chats|graph|graphique|diagramme|bar|courbe|line)\b/i.test(queryText);
+  const wantsDonut = /\b(donut|anneau|pie|camembert)\b/i.test(queryText);
+  const wantsTable = /\b(table|tableau|liste|list)\b/i.test(queryText);
+
+  const entityHints: Array<{ entity: LiveQueryEntity; re: RegExp }> = [
+    { entity: 'labo_examens', re: /(labo|lab\b|examen|analyse|biolog)/i },
+    { entity: 'hospitalisations', re: /(lit|lits|bed|beds|hospit|hosiptal|chambre|room|standing|satndar|standard|vip)/i },
+    { entity: 'pharmacie_stock', re: /(pharm|stock|medic|invent|rupture)/i },
+    { entity: 'factures', re: /(recett|caiss|factur|reven|encaisse)/i },
+    { entity: 'visites', re: /(visit|cycle|passage|accueil|patient)/i },
+    { entity: 'soins', re: /(soin|infirm|nurs|sla)/i },
+    { entity: 'urgences', re: /(urgenc|triage|emergenc)/i },
+    { entity: 'maternite', re: /(matern|cpn|accouch)/i },
+    { entity: 'comptabilite', re: /(compta|depens|charge|tresor)/i },
+  ];
+
+  const matchedEntities = entityHints.filter((h) => h.re.test(queryText)).map((h) => h.entity);
+
+  let best: StudioWidget | null = null;
+  let bestScore = 0;
+
+  widgets.forEach((w) => {
+    let score = 0;
+    const wTitle = norm(w.title);
+    const wId = norm(w.id);
+
+    if (refOrId && wId.includes(norm(refOrId))) score += 8;
+
+    // Word overlap with widget title
+    wTitle.split(/[^a-z0-9]+/).forEach((tok) => {
+      if (tok.length >= 3 && queryText.includes(tok)) score += 3;
+    });
+
+    // Entity match
+    if (w.querySpec?.entity && matchedEntities.includes(w.querySpec.entity)) {
+      score += 6;
+    }
+
+    // Widget type & variant match
+    if (wantsKpi && (w.type === 'kpi_single' || w.type === 'kpi_group')) score += 5;
+    if (wantsTable && w.type === 'table') score += 5;
+    if (wantsChart && w.type === 'chart') score += 4;
+    if (wantsDonut && (w.chartVariant === 'donut' || w.chartVariant === 'pie')) score += 6;
+
+    // Penalize clear type mismatch so "labo kpi" never matches a chart or table
+    if (wantsKpi && w.type !== 'kpi_single' && w.type !== 'kpi_group') score -= 3;
+    if (wantsDonut && w.type !== 'chart') score -= 3;
+    if (wantsTable && w.type !== 'table') score -= 3;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = w;
+    }
+  });
+
+  return bestScore >= 5 ? best : null;
 }
 
 export async function runStudioAiTurn(params: {
@@ -300,9 +396,11 @@ export async function runStudioAiTurn(params: {
   const q = trimmed.toLowerCase();
   const toolBadges: string[] = [];
 
-  // Infer implicit target widget from recent history if user didn't re-click @Widget on a follow-up turn
+  // Infer active target widget either from explicit @Widget, natural-language reference in prompt, or recent history
   const resolvedTargetWidget: StudioWidget | null = (() => {
     if (targetWidget) return targetWidget;
+    const directRef = findActiveWidgetByReference(undefined, widgets, trimmed);
+    if (directRef) return directRef;
     for (let i = history.length - 1; i >= 0; i--) {
       const h = history[i];
       if (h.targetWidgetTitle) {
@@ -348,19 +446,33 @@ export async function runStudioAiTurn(params: {
       const combinedText = `${trimmed} ${titleStr}`.toLowerCase();
 
       // Smart DB consistency safeguard for hospital beds & stock distribution
+      const wantsRoomStandards =
+        entity === 'hospitalisations' &&
+        (args.groupBy === 'standing' ||
+          args.groupBy === 'roomType' ||
+          args.groupBy === 'room_standard' ||
+          /(standing|satndar|standard|room|chambre|vip|priv|commune|type de chambre)/i.test(combinedText));
+
       const isBedDistribution =
         entity === 'hospitalisations' &&
+        !wantsRoomStandards &&
         (args.groupBy === 'statut' ||
           /(occup|libre|disponib|répartition|repartition|statut|etat|état|donut|anneau|camembert|pie)/i.test(combinedText));
 
-      const resolvedGroupBy = isBedDistribution
+      const resolvedGroupBy = wantsRoomStandards
+        ? args.groupBy === 'standing_statut'
+          ? 'standing_statut'
+          : 'standing'
+        : isBedDistribution
         ? 'statut'
         : args.groupBy || (/(statut|état|etat|rupture|disponib)/i.test(combinedText) ? 'statut' : 'service');
 
-      // When showing a distribution (e.g. occupied vs free beds), do NOT restrict to a single status!
-      const resolvedStatut = isBedDistribution && /(occup.*libre|libre.*occup|répartition|repartition|tous|all)/i.test(combinedText)
-        ? undefined
-        : args.statut;
+      // When showing a distribution (e.g. occupied vs free beds or room standards), do NOT restrict to a single status!
+      const resolvedStatut =
+        (isBedDistribution || wantsRoomStandards) &&
+        /(occup.*libre|libre.*occup|répartition|repartition|standing|satndar|standard|room|chambre|tous|all)/i.test(combinedText)
+          ? undefined
+          : args.statut;
 
       const resolvedDateRange: LiveQueryDateRange =
         entity === 'hospitalisations' || entity === 'pharmacie_stock'
@@ -376,7 +488,12 @@ export async function runStudioAiTurn(params: {
           .filter((r: any) => r && r.name !== undefined && Number.isFinite(Number(r.value)))
           .map((r: any) => ({ name: String(r.name), value: Number(r.value) }));
       } else if (latestSnapshotRef) {
-        if (entity === 'hospitalisations' && isBedDistribution && latestSnapshotRef.clinical.bedsTotal > 0) {
+        if (entity === 'hospitalisations' && wantsRoomStandards && latestSnapshotRef.clinical.bedsByStandard?.length > 0) {
+          fallbackChartRows = latestSnapshotRef.clinical.bedsByStandard.map((s) => ({
+            name: s.standard,
+            value: s.total,
+          }));
+        } else if (entity === 'hospitalisations' && isBedDistribution && latestSnapshotRef.clinical.bedsTotal > 0) {
           const occ = latestSnapshotRef.clinical.bedsOccupied;
           const free = Math.max(0, latestSnapshotRef.clinical.bedsTotal - occ);
           fallbackChartRows = [
@@ -401,13 +518,14 @@ export async function runStudioAiTurn(params: {
       const created = actions.createWidget({
         type: wType,
         title: titleStr,
-        subtitle: args.subtitle || (entity === 'hospitalisations' ? 'Données temps réel • Lits' : `Données temps réel`),
+        subtitle: args.subtitle || (entity === 'hospitalisations' ? (wantsRoomStandards ? 'Lits par standing de chambre' : 'Données temps réel • Lits') : `Données temps réel`),
         footerLabel: args.footerLabel,
         colSpan: sanitizeColSpan(args.colSpan, wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
         chartVariant: (args.chartVariant as StudioChartVariant) || detectChartVariant(trimmed) || 'bar',
         valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
         markdownContent: args.markdownContent,
         fallbackChartRows,
+        ...(args.showDataLabels !== undefined ? { showDataLabels: Boolean(args.showDataLabels) } : wantsRoomStandards ? { showDataLabels: true } : {}),
         ...(parsedInteractiveFilters && parsedInteractiveFilters.length > 0
           ? { interactiveFilters: parsedInteractiveFilters }
           : {}),
@@ -430,16 +548,18 @@ export async function runStudioAiTurn(params: {
       return { confirmation: `Diagramme **« ${created.title} »** créé en temps réel.` };
     }
     if (name === 'update_widget') {
-      const wid = args.widgetId || resolvedTargetWidget?.id;
-      const existing = widgets.find((w) => w.id === wid);
+      const existing =
+        findActiveWidgetByReference(args.widgetId, widgets, trimmed) ||
+        resolvedTargetWidget;
       if (existing) {
         const patch: Partial<StudioWidget> = {};
         if (args.title) patch.title = args.title;
         if (args.subtitle) patch.subtitle = args.subtitle;
-        if (args.footerLabel) patch.footerLabel = args.footerLabel;
+        if (args.footerLabel !== undefined) patch.footerLabel = args.footerLabel;
         if (args.chartVariant) patch.chartVariant = args.chartVariant;
         if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
         if (args.markdownContent) patch.markdownContent = args.markdownContent;
+        if (args.showDataLabels !== undefined) patch.showDataLabels = Boolean(args.showDataLabels);
 
         // Support adding, replacing, or clearing interactive filter controls on the widget
         const nextFilters = normalizeInteractiveFilters(
@@ -455,17 +575,53 @@ export async function runStudioAiTurn(params: {
           }
         }
 
-        if (existing.querySpec && (args.dateRange || args.statut || args.groupBy)) {
+        const normalizedGroupBy = args.groupBy
+          ? /^(room|roomtype|room_standard|roomstandard|standard|satndar|standing|chambre)$/i.test(String(args.groupBy))
+            ? 'standing'
+            : String(args.groupBy)
+          : undefined;
+
+        if (existing.querySpec && (args.dateRange || args.statut !== undefined || normalizedGroupBy)) {
           patch.querySpec = {
             ...existing.querySpec,
-            ...(args.groupBy ? { groupBy: [args.groupBy] } : {}),
+            ...(normalizedGroupBy ? { groupBy: [normalizedGroupBy] } : {}),
             filters: {
               ...(existing.querySpec.filters || {}),
               ...(args.dateRange ? { dateRange: args.dateRange } : {}),
-              ...(args.statut ? { statut: args.statut } : {}),
+              ...(args.statut !== undefined ? { statut: args.statut || undefined } : {}),
             },
           };
+
+          // Refresh or clear fallbackChartRows when changing groupBy so stale series never overrides the new grouping
+          if (normalizedGroupBy) {
+            if (
+              existing.querySpec.entity === 'hospitalisations' &&
+              normalizedGroupBy === 'standing' &&
+              latestSnapshotRef?.clinical?.bedsByStandard?.length
+            ) {
+              patch.fallbackChartRows = latestSnapshotRef.clinical.bedsByStandard.map((s) => ({
+                name: s.standard,
+                value: s.total,
+              }));
+              if (patch.showDataLabels === undefined) patch.showDataLabels = true;
+            } else if (
+              existing.querySpec.entity === 'hospitalisations' &&
+              normalizedGroupBy === 'standing_statut' &&
+              latestSnapshotRef?.clinical?.bedsByStandard?.length
+            ) {
+              patch.fallbackChartRows = latestSnapshotRef.clinical.bedsByStandard.flatMap((s) => {
+                const rows: { name: string; value: number }[] = [];
+                if (s.occupied > 0) rows.push({ name: `${s.standard} (Occupé)`, value: s.occupied });
+                if (s.free > 0) rows.push({ name: `${s.standard} (Libre)`, value: s.free });
+                return rows;
+              });
+              if (patch.showDataLabels === undefined) patch.showDataLabels = true;
+            } else {
+              patch.fallbackChartRows = undefined;
+            }
+          }
         }
+
         actions.updateWidget(existing.id, patch);
         if (nextFilters !== undefined) {
           toolBadges.push(
@@ -473,6 +629,8 @@ export async function runStudioAiTurn(params: {
               ? `Filtres retirés : ${existing.title}`
               : `Filtres activés : ${existing.title}`
           );
+        } else if (patch.showDataLabels) {
+          toolBadges.push(`Étiquettes activées : ${existing.title}`);
         } else {
           toolBadges.push(`Diagramme mis à jour : ${existing.title}`);
         }
@@ -481,8 +639,9 @@ export async function runStudioAiTurn(params: {
       return {};
     }
     if (name === 'move_resize_widget') {
-      const wid = args.widgetId || resolvedTargetWidget?.id;
-      const existing = widgets.find((w) => w.id === wid);
+      const existing =
+        findActiveWidgetByReference(args.widgetId, widgets, trimmed) ||
+        resolvedTargetWidget;
       if (existing) {
         actions.moveResizeWidget(
           existing.id,
@@ -495,8 +654,9 @@ export async function runStudioAiTurn(params: {
       return {};
     }
     if (name === 'delete_widget') {
-      const wid = args.widgetId || resolvedTargetWidget?.id;
-      const existing = widgets.find((w) => w.id === wid);
+      const existing =
+        findActiveWidgetByReference(args.widgetId, widgets, trimmed) ||
+        resolvedTargetWidget;
       if (existing) {
         actions.deleteWidget(existing.id);
         toolBadges.push(`Supprimé : ${existing.title}`);
@@ -575,7 +735,13 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
 1. MÉMOIRE CONVERSATIONNELLE FLUIDE : Tu lis TOUT l'historique récent de la conversation. Si l'utilisateur répond par une confirmation courte ("yes", "oui", "ok", "okay", "d'accord", "go ahead", "vas-y", "fais-le", "sure", "do it", "confirme") ou un suivi court ("ajoute aussi le statut", "passe-le en donut", "enlève-le"), relie IMMÉDIATEMENT sa réponse à ce que tu viens de proposer ou au widget discuté au tour précédent, et EXÉCUTE l'action directement avec \`\`\`studio_tool\`\`\` sans jamais redemander confirmation !
 2. INTELLIGENCE D'INTENTION & TOLÉRANCE ORTHOGRAPHIQUE : Comprends toujours l'intention même avec des fautes de frappe, des abréviations ou du franglais (ex: "cetegroy", "categ", "categorie" = colonne Catégorie / clé "service" ; "statu", "etat" = clé "statut" ; "donnut" = "donut"). Ne bloque JAMAIS et ne fais JAMAIS de remarque sur l'orthographe.
 3. VÉRITÉ DES COLONNES DU TABLEAU : Regarde TOUJOURS \`columns\` et \`filterableFields\` du widget ciblé ci-dessus ! Par exemple, pour \`pharmacie_stock\`, la colonne Catégorie existe bel et bien sous la clé \`"service"\` (label \`"Catégorie"\`) et l'état sous \`"statut"\` (label \`"État"\`). Ne prétends JAMAIS qu'un champ n'existe pas s'il figure dans \`columns\` ou \`filterableFields\` !
-4. ACTION DIRECTE SANS HÉSITATION : Dès que l'utilisateur demande d'ajouter un filtre interactif (ex: filtre par catégorie, par état, par service, par agent), de modifier un widget, de créer un graphique/tableau, de déplacer/redimensionner ou d'exporter un document, AGIS IMMÉDIATEMENT en incluant le bloc \`\`\`studio_tool\`\`\` (ne demande pas "Souhaitez-vous que je procède quand même ?").
+4. INTERACTION DIRECTE AVEC TOUS LES WIDGETS ACTIFS (SANS BESOIN DE @Widget) :
+   - Tu peux directement **supprimer**, **modifier**, **redimensionner**, **déplacer**, **ajouter des filtres** ou **activer des étiquettes / labels** sur **N'IMPORTE QUEL widget actif** listé dans \`Widgets actuels\` ci-dessus, même si \`Widget ciblé (@Widget)\` est \`AUCUN\` !
+   - Exemples concrets :
+     * *"delete the labo kpi"* / *"supprime le kpi labo"* -> identifie le widget KPI labo dans \`Widgets actuels\` (ex: \`w-kpi-labo\`) et appelle \`delete_widget\` avec son \`widgetId\` exact.
+     * *"add some labels to the donut hospital chart to show room standards"* / *"ajoute les labels de standing des chambres sur le donut hospitalisation"* -> identifie le widget graphique hospitalisation/lits dans \`Widgets actuels\` et appelle \`update_widget\` avec \`"groupBy": "standing"\` (ou \`"standing_statut"\` pour standard + occupé/libre), \`"showDataLabels": true\`, et un titre/sous-titre clair !
+   - Si l'utilisateur demande plusieurs actions dans un même message (ex: supprimer un KPI ET modifier un graphique), retourne un **tableau JSON** \`[ { "tool": "...", "args": {...} }, { "tool": "...", "args": {...} } ]\` dans le bloc \`\`\`studio_tool\`\`\`.
+   - AGIS IMMÉDIATEMENT sans hésiter ni demander "Souhaitez-vous que je procède ?".
 5. FORMAT DE RÉPONSE & DOCUMENTS EXÉCUTIFS :
    - PRÉSENTATION DANS LA DISCUSSION : L'interface convertit automatiquement tes titres (\`##\`, \`###\`), tes tableaux Markdown bien formés (\`| Colonne 1 | Colonne 2 |\`), tes blocs d'indicateurs (\`- **Libellé :** Valeur\`) en cartes KPI visuelles, tes encadrés (\`> ...\`) en alertes/conseils stylisés et tes listes numérotées en étapes. Structure donc toujours tes analyses proprement avec des titres clairs, des cartes clés et des tableaux propres (jamais de texte compact illisible).
    - DOCUMENTS TÉLÉCHARGEABLES (\`generate_document\`) : Lorsque l'utilisateur demande un rapport ou document (PDF, Word, Excel, CSV), rédige AVANT le bloc \`\`\`studio_tool\`\`\` une **analyse exécutive riche, détaillée et parfaitement adaptée à sa demande précise** (avec \`## Synthèse Exécutive\`, \`## Analyse Détaillée\` incluant un tableau récapitulatif propre basé sur les vraies données du snapshot, \`> Point de vigilance\`, et \`## Recommandations & Plan d'Action\` numéroté). Ce texte complet sera mis en page automatiquement dans le PDF/Word avec les cartes KPI, graphiques et tableaux détaillés !
@@ -590,12 +756,13 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
     "title": "Titre",
     "subtitle": "Sous-titre optionnel",
     "footerLabel": "Texte/légende explicative affichée en bas du widget",
+    "showDataLabels": true,
     "interactiveFilters": ["service", "statut"],
     "replaceFilters": false,
     "colSpan": 6,
     "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
     "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite",
-    "groupBy": "service | statut | agent | jour",
+    "groupBy": "service | statut | standing | standing_statut | agent | jour",
     "agg": "COUNT | SUM | AVG",
     "dateRange": "TODAY | LAST_7_DAYS | LAST_30_DAYS | ALL",
     "position": "top | bottom | up | down",
@@ -908,8 +1075,8 @@ Règles :
     };
   }
 
-  // 2b. Delete targeted widget
-  if (/(supprime|efface|retire|enlève|enleve|delete|remove)/i.test(q) && resolvedTargetWidget) {
+  // 2b. Delete any active widget by natural reference ("delete the labo kpi", "supprime le kpi labo", etc.)
+  if (/(supprime|efface|retire|enlève|enleve|delete|delet\b|remove)/i.test(q) && resolvedTargetWidget) {
     actions.deleteWidget(resolvedTargetWidget.id);
     return {
       reply: isEnglish
@@ -941,12 +1108,13 @@ Règles :
     };
   }
 
-  // 2d. Edit targeted widget (label/footer, title, subtitle, chart variant, or date filter)
+  // 2d. Edit targeted or naturally referenced active widget (labels, room standards, title, subtitle, chart variant, or date filter)
   const desiredVariant = detectChartVariant(q);
-  const wantsFooterOrLabel = /(label|légende|legende|caption|footer|bottom|bas|description|explique|specifies|sous-titre|subtitle)/i.test(q);
+  const wantsFooterOrLabel = /(label|labels|étiquette|etiquette|légende|legende|caption|footer|bottom|bas|description|explique|specifies|sous-titre|subtitle)/i.test(q);
+  const wantsRoomStandardUpdate = /(standing|satndar|standard|room|chambre|vip|priv|commune)/i.test(q);
   const wantsRename = /(renomme|rename|change title|titre en)/i.test(q);
 
-  if (targetWidget && (desiredVariant || wantsFooterOrLabel || wantsRename || /(modifie|change|transforme|passe en|edit|update|add )/i.test(q))) {
+  if (resolvedTargetWidget && (desiredVariant || wantsFooterOrLabel || wantsRoomStandardUpdate || wantsRename || /(modifie|change|transforme|passe en|edit|update|add )/i.test(q))) {
     const patch: Partial<StudioWidget> = {};
     const changes: string[] = [];
 
@@ -955,11 +1123,25 @@ Règles :
       changes.push(`type → **${desiredVariant}**`);
     }
 
-    if (wantsFooterOrLabel) {
+    if (wantsRoomStandardUpdate && resolvedTargetWidget.querySpec?.entity === 'hospitalisations') {
+      patch.querySpec = {
+        ...resolvedTargetWidget.querySpec,
+        groupBy: ['standing'],
+        filters: { ...(resolvedTargetWidget.querySpec.filters || {}), dateRange: 'ALL', statut: undefined },
+      };
+      patch.showDataLabels = true;
+      patch.fallbackChartRows = undefined;
+      patch.subtitle = 'Lits par standing de chambre (Live)';
+      changes.push('répartition par **standings de chambres** + **étiquettes visibles**');
+    } else if (wantsFooterOrLabel) {
+      if (resolvedTargetWidget.type === 'chart') {
+        patch.showDataLabels = true;
+        changes.push('étiquettes de données activées sur le graphique');
+      }
       const entityLabelMap: Record<LiveQueryEntity, string> = {
         factures: 'Total des encaissements validés en caisse (FCFA) sur la période sélectionnée.',
         visites: 'Nombre cumulé de cycles et passages patients enregistrés à l’accueil.',
-        hospitalisations: 'Nombre de lits actuellement occupés dans l’établissement.',
+        hospitalisations: 'Répartition temps réel des lits et standings de chambres dans l’établissement.',
         soins: 'Actes de soins infirmiers planifiés et exécutés avec suivi SLA.',
         labo_examens: 'Examens biologiques prescrits et suivis au laboratoire.',
         pharmacie_stock: 'État temps réel des références en stock et alertes de rupture.',
@@ -969,9 +1151,9 @@ Règles :
       };
       const quoted = trimmed.match(/["«“]([^"»”]+)["»”]/);
       const footerText = quoted?.[1]
-        || (targetWidget.querySpec?.entity ? entityLabelMap[targetWidget.querySpec.entity] : `Indicateur temps réel : ${targetWidget.title}`);
+        || (resolvedTargetWidget.querySpec?.entity ? entityLabelMap[resolvedTargetWidget.querySpec.entity] : `Indicateur temps réel : ${resolvedTargetWidget.title}`);
       patch.footerLabel = footerText;
-      changes.push(`légende ajoutée en bas : *« ${footerText} »*`);
+      changes.push(`légende ajoutée : *« ${footerText} »*`);
     }
 
     if (wantsRename) {
@@ -983,26 +1165,30 @@ Règles :
     }
 
     if (q.includes('7 jour') || q.includes('semaine') || q.includes('7 days') || q.includes('week')) {
-      patch.querySpec = targetWidget.querySpec
-        ? { ...targetWidget.querySpec, filters: { ...targetWidget.querySpec.filters, dateRange: 'LAST_7_DAYS' } }
+      patch.querySpec = resolvedTargetWidget.querySpec
+        ? { ...resolvedTargetWidget.querySpec, filters: { ...resolvedTargetWidget.querySpec.filters, dateRange: 'LAST_7_DAYS' } }
         : undefined;
       patch.subtitle = 'Live DB • 7 jours';
       changes.push('période → **7 jours**');
     } else if (q.includes("aujourd'hui") || q.includes('today')) {
-      patch.querySpec = targetWidget.querySpec
-        ? { ...targetWidget.querySpec, filters: { ...targetWidget.querySpec.filters, dateRange: 'TODAY' } }
+      patch.querySpec = resolvedTargetWidget.querySpec
+        ? { ...resolvedTargetWidget.querySpec, filters: { ...resolvedTargetWidget.querySpec.filters, dateRange: 'TODAY' } }
         : undefined;
       patch.subtitle = "Live DB • Aujourd'hui";
       changes.push("période → **Aujourd'hui**");
     }
 
     if (Object.keys(patch).length > 0) {
-      actions.updateWidget(targetWidget.id, patch);
+      actions.updateWidget(resolvedTargetWidget.id, patch);
       return {
         reply: isEnglish
-          ? `Updated **"${targetWidget.title}"** (${changes.join(', ')}).`
-          : `Widget **« ${targetWidget.title} »** mis à jour (${changes.join(', ')}).`,
-        toolBadges: [`Diagramme mis à jour : ${targetWidget.title}`],
+          ? `Updated **"${resolvedTargetWidget.title}"** (${changes.join(', ')}).`
+          : `Widget **« ${resolvedTargetWidget.title} »** mis à jour (${changes.join(', ')}).`,
+        toolBadges: [
+          patch.showDataLabels
+            ? `Étiquettes activées : ${resolvedTargetWidget.title}`
+            : `Diagramme mis à jour : ${resolvedTargetWidget.title}`,
+        ],
       };
     }
   }

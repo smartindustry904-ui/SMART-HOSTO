@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
+import { resolveRoomTypeLabel } from './hospitalisation';
 import {
   LiveQueryEntity,
   LiveQuerySpec,
@@ -18,7 +19,7 @@ import {
 export const ENTITY_COLLECTIONS: Record<LiveQueryEntity, string[]> = {
   factures: ['cashier_transactions', 'payment_requests'],
   visites: ['service_queues', 'visites'],
-  hospitalisations: ['inpatient_records', 'beds'],
+  hospitalisations: ['inpatient_records', 'beds', 'rooms'],
   soins: ['nursing_acts'],
   labo_examens: ['lab_requests'],
   pharmacie_stock: ['pharmacy_inventory'],
@@ -58,7 +59,12 @@ function parseDate(rec: any): Date | null {
   return null;
 }
 
-function normalizeRecord(entity: LiveQueryEntity, raw: any, sourceCol: string): Record<string, any> {
+function normalizeRecord(
+  entity: LiveQueryEntity,
+  raw: any,
+  sourceCol: string,
+  roomsById?: Map<string, any>
+): Record<string, any> {
   const d = parseDate(raw);
   const jour = d ? d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) : 'N/A';
 
@@ -99,13 +105,21 @@ function normalizeRecord(entity: LiveQueryEntity, raw: any, sourceCol: string): 
           st === 'OCCUPÉ' ||
           raw.occupied === true ||
           raw.isOccupied === true;
+        const linkedRoom = raw.roomId && roomsById ? roomsById.get(raw.roomId) : undefined;
+        const standing = resolveRoomTypeLabel(
+          raw.roomType || linkedRoom?.roomType,
+          raw.roomTypeLabel || linkedRoom?.roomTypeLabel || raw.standing || raw.wardName || raw.ward || 'Standard'
+        );
         return {
           id: raw.id,
-          patient: raw.patientName || (occ ? 'Lit occupé' : 'Disponible'),
-          service: raw.roomType || raw.ward || raw.service || 'Standard',
+          patient: raw.patientName || raw.name || (occ ? 'Lit occupé' : 'Disponible'),
+          service: standing,
+          standing,
+          standing_statut: `${standing} (${occ ? 'Occupé' : 'Libre'})`,
+          chambre: raw.roomName || linkedRoom?.name || 'Chambre',
           statut: occ ? 'OCCUPE' : 'LIBRE',
           statutLabel: occ ? 'Lits occupés' : 'Lits libres',
-          montant: num(raw.dailyRate ?? raw.tarif_journalier ?? 0),
+          montant: num(raw.dailyRate ?? raw.tarifJournalier ?? raw.tarif_journalier ?? linkedRoom?.dailyRate ?? 0),
           jour,
           _date: d,
           _source: 'beds',
@@ -114,7 +128,8 @@ function normalizeRecord(entity: LiveQueryEntity, raw: any, sourceCol: string): 
       return {
         id: raw.id,
         patient: raw.patientName || 'Patient',
-        service: raw.roomType || raw.service || 'Hospitalisation',
+        service: resolveRoomTypeLabel(raw.roomType, raw.roomTypeLabel || raw.service || 'Hospitalisation'),
+        standing: resolveRoomTypeLabel(raw.roomType, raw.roomTypeLabel || 'Standard'),
         statut: String(raw.status || raw.statut || 'ADMITTED').toUpperCase(),
         montant: num(raw.totalStayCost ?? raw.totalFees ?? raw.dailyRate ?? 0),
         jour,
@@ -215,22 +230,41 @@ export function executeLiveQuerySpec(
   const cols = ENTITY_COLLECTIONS[spec.entity] || [];
   let records: Record<string, any>[] = [];
 
+  const roomsById = new Map<string, any>();
+  if (spec.entity === 'hospitalisations') {
+    (collectionsData['rooms'] || []).forEach((rm) => {
+      if (rm?.id) roomsById.set(rm.id, rm);
+    });
+  }
+
   cols.forEach((colName) => {
+    if (colName === 'rooms') return; // Used strictly as lookup metadata to enrich beds with room standards
     const docs = collectionsData[colName] || [];
     docs.forEach((raw) => {
-      records.push(normalizeRecord(spec.entity, raw, colName));
+      records.push(normalizeRecord(spec.entity, raw, colName, roomsById));
     });
   });
 
-  // For hospitalisations, if filtering LIBRE/OCCUPE or counting beds, use live beds inventory (never inpatient_records alone)
+  // For hospitalisations, if filtering LIBRE/OCCUPE, grouping by statut/standing/roomType, or counting beds, use live beds inventory
   let isBedsInventoryQuery = false;
   if (spec.entity === 'hospitalisations') {
     const stFilter = String(spec.filters?.statut || '').toUpperCase();
     const grp = String(spec.groupBy?.[0] || '').toLowerCase();
     const hasBeds = records.some((r) => r._source === 'beds');
-    if (stFilter === 'LIBRE' || stFilter === 'OCCUPE' || grp === 'statut') {
-      records = records.filter((r) => r._source === 'beds');
-      isBedsInventoryQuery = true;
+    if (
+      stFilter === 'LIBRE' ||
+      stFilter === 'OCCUPE' ||
+      grp === 'statut' ||
+      grp === 'standing' ||
+      grp === 'standing_statut' ||
+      grp === 'roomtype' ||
+      grp === 'room_standard' ||
+      grp === 'service'
+    ) {
+      if (hasBeds) {
+        records = records.filter((r) => r._source === 'beds');
+        isBedsInventoryQuery = true;
+      }
     } else if (hasBeds && (!spec.metrics?.[0] || spec.metrics[0].agg === 'COUNT')) {
       records = records.filter((r) => r._source === 'beds');
       isBedsInventoryQuery = true;
@@ -284,7 +318,11 @@ export function executeLiveQuerySpec(
   const secondaryValue = metric2 ? computeAgg(records, metric2.field, metric2.agg) : undefined;
 
   // GroupBy for charts & summary boards
-  const groupField = spec.groupBy?.[0] || 'service';
+  const rawGroupField = spec.groupBy?.[0] || 'service';
+  const groupField =
+    rawGroupField === 'roomType' || rawGroupField === 'room_standard' || rawGroupField === 'roomStandard'
+      ? 'standing'
+      : rawGroupField;
   let chartRows: { name: string; value: number; secondary?: number }[] = [];
 
   if (isBedsInventoryQuery && groupField === 'statut' && records.length > 0) {

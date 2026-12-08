@@ -31,6 +31,7 @@ import {
   Tooltip,
   Legend,
   Cell,
+  LabelList,
 } from 'recharts';
 import { StudioColSpan, StudioWidget } from '../../src/types/studioWorkspace';
 import { executeLiveQuerySpec } from '../../src/utils/liveQueryEngine';
@@ -253,6 +254,9 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 
   const getSliceColor = (name: string, idx: number): string => {
     const lower = String(name || '').toLowerCase();
+    if (lower.includes('vip') || lower.includes('individuel')) return '#6366f1';
+    if (lower.includes('semi')) return '#0ea5e9';
+    if (lower.includes('commune')) return '#14b8a6';
     if (lower.includes('libre') || lower.includes('disponib') || lower.includes('free')) return '#10b981';
     if (lower.includes('occup')) return '#f59e0b';
     if (lower.includes('rupture') || lower.includes('critique')) return '#ef4444';
@@ -281,6 +285,9 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
       fontWeight: 700,
     };
 
+    const totalSum = data.reduce((s, d) => s + (Number(d.value) || 0), 0);
+    const showLabels = Boolean(widget.showDataLabels);
+
     return (
       <div style={{ width: '100%', height }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -292,9 +299,18 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 nameKey="name"
                 cx="50%"
                 cy="48%"
-                innerRadius={variant === 'donut' ? 50 : 0}
-                outerRadius={80}
+                innerRadius={variant === 'donut' ? (showLabels ? 42 : 50) : 0}
+                outerRadius={showLabels ? 66 : 80}
                 paddingAngle={data.filter((d) => d.value > 0).length > 1 ? 2 : 0}
+                labelLine={showLabels ? { stroke: isDark ? '#94a3b8' : '#64748b', strokeWidth: 1 } : false}
+                label={
+                  showLabels
+                    ? ({ name, value, percent }: any) => {
+                        const pct = Math.round((Number(percent) || 0) * 100);
+                        return `${String(name).slice(0, 18)}: ${value} (${pct}%)`;
+                      }
+                    : false
+                }
               >
                 {data.map((entry, i) => (
                   <Cell key={i} fill={getSliceColor(entry.name, i)} />
@@ -305,10 +321,14 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 formatter={(val: any, name: any) => [fmtVal(Number(val || 0), widget.valueSuffix), name]}
               />
               <Legend
-                wrapperStyle={{ fontSize: '11px' }}
+                wrapperStyle={{ fontSize: '11px', fontWeight: 700 }}
                 formatter={(val: any) => {
                   const found = data.find((d) => d.name === val);
-                  return found ? `${val} (${fmtVal(found.value, widget.valueSuffix)})` : val;
+                  if (!found) return val;
+                  const pct = totalSum > 0 ? Math.round((found.value / totalSum) * 100) : 0;
+                  return showLabels
+                    ? `${val} (${fmtVal(found.value, widget.valueSuffix)} • ${pct}%)`
+                    : `${val} (${fmtVal(found.value, widget.valueSuffix)})`;
                 }}
               />
             </PieChart>
@@ -352,6 +372,13 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 {data.map((_, i) => (
                   <Cell key={i} fill={COLORS[i % COLORS.length]} />
                 ))}
+                {showLabels && (
+                  <LabelList
+                    dataKey="value"
+                    position="top"
+                    style={{ fontSize: 10.5, fontWeight: 700, fill: isDark ? '#e4e4e7' : '#334155' }}
+                  />
+                )}
               </Bar>
             </BarChart>
           )}

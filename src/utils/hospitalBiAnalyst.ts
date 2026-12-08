@@ -1,6 +1,7 @@
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
+import { resolveRoomTypeLabel } from './hospitalisation';
 import { getApiUrl } from './apiConfig';
 import {
   dedupeReportTitle,
@@ -38,6 +39,7 @@ export interface LiveHospitalBiSnapshot {
     bedsTotal: number;
     bedsOccupied: number;
     occupancyRatePct: number;
+    bedsByStandard: { standard: string; total: number; occupied: number; free: number }[];
     activeInpatients: number;
     maternityActiveCPN: number;
     maternityDeliveries30d: number;
@@ -133,6 +135,7 @@ export async function fetchLiveHospitalBiSnapshot(
     consultations,
     emergencies,
     beds,
+    rooms,
     inpatients,
     labRequests,
     prescriptions,
@@ -151,6 +154,7 @@ export async function fetchLiveHospitalBiSnapshot(
     fetchTenantCol('consultations', tenantId),
     fetchTenantCol('emergency_patients', tenantId),
     fetchTenantCol('beds', tenantId),
+    fetchTenantCol('rooms', tenantId),
     fetchTenantCol('inpatient_records', tenantId),
     fetchTenantCol('lab_requests', tenantId),
     fetchTenantCol('pending_prescriptions', tenantId),
@@ -242,10 +246,26 @@ export async function fetchLiveHospitalBiSnapshot(
     return lvl.includes('ROUGE') || lvl.includes('CRITIQUE') || lvl === 'P1';
   }).length;
 
+  const roomsMap = new Map<string, any>();
+  rooms.forEach((r) => {
+    if (r?.id) roomsMap.set(r.id, r);
+  });
+
+  const stdMap: Record<string, { total: number; occupied: number; free: number }> = {};
   const bedsOccupied = beds.filter((b) => {
     const st = String(b.status || b.statut || '').toUpperCase().trim();
-    return st === 'OCCUPIED' || st === 'OCCUPE' || st === 'OCCUPÉ' || b.occupied === true || b.isOccupied === true;
+    const occ = st === 'OCCUPIED' || st === 'OCCUPE' || st === 'OCCUPÉ' || b.occupied === true || b.isOccupied === true;
+    const rm = b.roomId ? roomsMap.get(b.roomId) : undefined;
+    const std = resolveRoomTypeLabel(b.roomType || rm?.roomType, b.roomTypeLabel || rm?.roomTypeLabel || b.standing || 'Standard');
+    if (!stdMap[std]) stdMap[std] = { total: 0, occupied: 0, free: 0 };
+    stdMap[std].total += 1;
+    if (occ) stdMap[std].occupied += 1;
+    else stdMap[std].free += 1;
+    return occ;
   }).length;
+  const bedsByStandard = Object.entries(stdMap)
+    .map(([standard, v]) => ({ standard, ...v }))
+    .sort((a, b) => b.total - a.total);
   const occupancyRatePct = beds.length > 0 ? Math.round((bedsOccupied / beds.length) * 100) : 0;
   const activeInpatients = inpatients.filter((r) =>
     ['admitted', 'ADMITTED', 'EN_COURS', 'HOSPITALISE'].includes(String(r.status || r.statut || ''))
@@ -385,6 +405,7 @@ export async function fetchLiveHospitalBiSnapshot(
       bedsTotal: beds.length,
       bedsOccupied,
       occupancyRatePct,
+      bedsByStandard,
       activeInpatients,
       maternityActiveCPN,
       maternityDeliveries30d,
