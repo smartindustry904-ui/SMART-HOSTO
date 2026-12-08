@@ -8,7 +8,14 @@ export type LiveQueryEntity =
   | 'urgences'
   | 'maternite'
   | 'comptabilite'
-  | 'personnel';
+  | 'personnel'
+  | 'patients'
+  | 'consultations'
+  | 'ordonnances'
+  | 'dettes'
+  | 'services'
+  | 'rendez_vous'
+  | 'partenaires';
 
 export type LiveQueryDateRange = 'TODAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL';
 

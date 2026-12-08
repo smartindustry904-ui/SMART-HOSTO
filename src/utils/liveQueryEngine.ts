@@ -27,6 +27,13 @@ export const ENTITY_COLLECTIONS: Record<LiveQueryEntity, string[]> = {
   maternite: ['pregnancy_dossiers', 'maternity_deliveries'],
   comptabilite: ['cashier_transactions', 'expenses'],
   personnel: ['hospital_users'],
+  patients: ['patients'],
+  consultations: ['consultations'],
+  ordonnances: ['pending_prescriptions'],
+  dettes: ['dettes_patient'],
+  services: ['hospital_services'],
+  rendez_vous: ['appointments'],
+  partenaires: ['partenaires', 'partenaire_creances'],
 };
 
 function num(v: any): number {
@@ -230,6 +237,123 @@ function normalizeRecord(
         _date: d,
       };
     }
+    case 'patients': {
+      const fullName =
+        raw.fullName ||
+        raw.name ||
+        `${raw.lastName || raw.nom || ''} ${raw.firstName || raw.prenom || ''}`.trim() ||
+        'Patient';
+      return {
+        id: raw.id,
+        nom: fullName,
+        patient: fullName,
+        dossier: raw.dmeId || raw.dossierNumber || raw.code || raw.id?.slice(0, 8) || '—',
+        sexe: raw.gender || raw.sexe || '—',
+        telephone: raw.phone || raw.telephone || '—',
+        service: raw.partenaireNom || raw.insuranceName || 'Particulier',
+        statut: String(raw.status || raw.statut || 'ACTIF').toUpperCase(),
+        montant: 1,
+        jour,
+        _date: d,
+      };
+    }
+    case 'consultations': {
+      return {
+        id: raw.id,
+        patient: raw.patientName || `${raw.lastName || ''} ${raw.firstName || ''}`.trim() || 'Patient',
+        agent: raw.doctorName || raw.medecin || raw.practitionerName || 'Médecin',
+        service: raw.specialty || raw.service || 'Médecine Générale',
+        motif: raw.diagnosis || raw.diagnostic || raw.reason || raw.motif || '—',
+        statut: String(raw.status || raw.statut || 'TERMINE').toUpperCase(),
+        montant: num(raw.fee ?? raw.price ?? raw.montant ?? 0),
+        jour,
+        _date: d,
+      };
+    }
+    case 'ordonnances': {
+      const itemsCount = Array.isArray(raw.items) ? raw.items.length : Array.isArray(raw.medications) ? raw.medications.length : 0;
+      return {
+        id: raw.id,
+        patient: raw.patientName || 'Patient',
+        agent: raw.doctorName || raw.prescribedBy || 'Médecin',
+        service: itemsCount > 0 ? `${itemsCount} médicament(s)` : (raw.service || 'Pharmacie'),
+        montant: num(raw.totalAmount ?? raw.amount ?? raw.montant ?? 0),
+        statut: String(raw.status || raw.statut || 'EN_ATTENTE').toUpperCase(),
+        jour,
+        _date: d,
+      };
+    }
+    case 'dettes': {
+      const total = num(raw.totalAmount ?? raw.montantInitial ?? raw.amount ?? 0);
+      const reste = num(raw.remainingAmount ?? raw.montantRestant ?? raw.balance ?? total);
+      return {
+        id: raw.id,
+        patient: raw.patientName || 'Patient',
+        service: raw.service || raw.reason || 'Facturation',
+        montant: reste,
+        total,
+        statut: reste <= 0 ? 'SOLDE' : String(raw.status || raw.statut || 'IMPAYE').toUpperCase(),
+        jour,
+        _date: d,
+      };
+    }
+    case 'services': {
+      const isAct = raw.status !== 'inactive' && raw.is_active !== false;
+      return {
+        id: raw.id,
+        nom: raw.name || raw.nom || raw.label || 'Service',
+        patient: raw.name || raw.nom || raw.label || 'Service',
+        service: raw.category || raw.categorie || raw.department || 'Clinique',
+        montant: num(raw.price ?? raw.tarif ?? raw.consultationFee ?? 0),
+        statut: isAct ? 'ACTIF' : 'INACTIF',
+        jour,
+        _date: d,
+      };
+    }
+    case 'rendez_vous': {
+      const canal = (raw.source === 'WHATSAPP_INTERACTIVE' || raw.source === 'WHATSAPP' || raw.channel === 'WHATSAPP')
+        ? 'WhatsApp'
+        : 'Accueil';
+      return {
+        id: raw.id,
+        patient: raw.patientName || raw.name || 'Patient',
+        service: raw.service || raw.specialty || raw.department || 'Consultation',
+        agent: raw.doctorName || raw.medecin || '—',
+        canal,
+        dateRdv: [raw.date, raw.time].filter(Boolean).join(' ') || jour,
+        statut: String(raw.status || raw.statut || 'PLANIFIE').toUpperCase(),
+        montant: 1,
+        jour,
+        _date: d,
+      };
+    }
+    case 'partenaires': {
+      if (sourceCol === 'partenaire_creances') {
+        return {
+          id: raw.id,
+          nom: raw.partenaireNom || raw.partnerName || 'Partenaire',
+          patient: raw.patientName || raw.partenaireNom || 'Créance',
+          service: raw.moduleCode || raw.service || 'Convention',
+          montant: num(raw.montantPriseEnCharge ?? raw.amount ?? raw.montant ?? 0),
+          statut: String(raw.statut || raw.status || 'EN_ATTENTE').toUpperCase(),
+          jour,
+          _date: d,
+          _source: 'partenaire_creances',
+        };
+      }
+      return {
+        id: raw.id,
+        nom: raw.nom || raw.name || 'Partenaire',
+        patient: raw.nom || raw.name || 'Partenaire',
+        service: raw.type_partenaire || raw.type || 'Assurance',
+        mode: raw.mode_avantage === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Remise directe',
+        montant: num(raw.taux_global ?? raw.globalRate ?? 0),
+        statut: String(raw.statut || raw.status || 'ACTIF').toUpperCase(),
+        jour,
+        _date: d,
+        _source: 'partenaires',
+      };
+    }
   }
 }
 
@@ -291,9 +415,27 @@ export function executeLiveQuerySpec(
     }
   }
 
-  // Date range filter (NEVER filter live current-state inventory like pharmacy stock, hospital beds, or staff directory by creation date!)
+  // For partenaires, show partner directory by default unless explicitly summing receivables
+  if (spec.entity === 'partenaires') {
+    const isCreanceQuery = spec.metrics?.[0]?.agg === 'SUM' && records.some((r) => r._source === 'partenaire_creances');
+    if (isCreanceQuery) {
+      records = records.filter((r) => r._source === 'partenaire_creances');
+    } else if (records.some((r) => r._source === 'partenaires')) {
+      records = records.filter((r) => r._source === 'partenaires');
+    }
+  }
+
+  // Date range filter (NEVER filter live current-state directories/inventories by creation date!)
   const dr = spec.filters?.dateRange;
-  if (dr && dr !== 'ALL' && spec.entity !== 'pharmacie_stock' && spec.entity !== 'personnel' && !isBedsInventoryQuery) {
+  const isDirectoryOrInventory =
+    spec.entity === 'pharmacie_stock' ||
+    spec.entity === 'personnel' ||
+    spec.entity === 'patients' ||
+    spec.entity === 'services' ||
+    spec.entity === 'partenaires' ||
+    spec.entity === 'dettes' ||
+    isBedsInventoryQuery;
+  if (dr && dr !== 'ALL' && !isDirectoryOrInventory) {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
@@ -443,6 +585,52 @@ export function executeLiveQuerySpec(
       { key: 'role', label: 'Rôle' },
       { key: 'profession', label: 'Profession' },
       { key: 'telephone', label: 'Téléphone' },
+      { key: 'statut', label: 'Statut' },
+    ],
+    patients: [
+      { key: 'nom', label: 'Patient' },
+      { key: 'dossier', label: 'Dossier DME' },
+      { key: 'sexe', label: 'Sexe' },
+      { key: 'telephone', label: 'Téléphone' },
+      { key: 'service', label: 'Couverture' },
+    ],
+    consultations: [
+      { key: 'patient', label: 'Patient' },
+      { key: 'agent', label: 'Médecin' },
+      { key: 'service', label: 'Spécialité' },
+      { key: 'motif', label: 'Diagnostic / Motif' },
+      { key: 'jour', label: 'Date' },
+    ],
+    ordonnances: [
+      { key: 'patient', label: 'Patient' },
+      { key: 'agent', label: 'Prescripteur' },
+      { key: 'service', label: 'Contenu' },
+      { key: 'montant', label: 'Montant (F)' },
+      { key: 'statut', label: 'Statut' },
+    ],
+    dettes: [
+      { key: 'patient', label: 'Patient' },
+      { key: 'service', label: 'Service' },
+      { key: 'montant', label: 'Reste Dû (F)' },
+      { key: 'statut', label: 'Statut' },
+    ],
+    services: [
+      { key: 'nom', label: 'Service' },
+      { key: 'service', label: 'Catégorie' },
+      { key: 'montant', label: 'Tarif (F)' },
+      { key: 'statut', label: 'Statut' },
+    ],
+    rendez_vous: [
+      { key: 'patient', label: 'Patient' },
+      { key: 'service', label: 'Service' },
+      { key: 'dateRdv', label: 'Date / Heure' },
+      { key: 'canal', label: 'Canal' },
+      { key: 'statut', label: 'Statut' },
+    ],
+    partenaires: [
+      { key: 'nom', label: 'Partenaire' },
+      { key: 'service', label: 'Type' },
+      { key: 'mode', label: 'Mode' },
       { key: 'statut', label: 'Statut' },
     ],
   };

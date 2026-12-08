@@ -45,10 +45,10 @@ const LegalDocumentRenderer: React.FC<{
   return (
     <div className="space-y-5">
       <div
-        className={`p-4 rounded-xl border text-xs leading-relaxed ${
+        className={`p-4 rounded-xl border text-[13px] leading-relaxed ${
           isDark
-            ? 'bg-white/[0.03] border-white/[0.08] text-zinc-300'
-            : 'bg-slate-50 border-slate-200/90 text-slate-600'
+            ? 'bg-white/[0.04] border-white/[0.1] text-zinc-200'
+            : 'bg-slate-100 border-slate-300 text-slate-800'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -60,10 +60,10 @@ const LegalDocumentRenderer: React.FC<{
             {doc.subtitle}
           </span>
           <span
-            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+            className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
               isDark
-                ? 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
-                : 'bg-white border-slate-200 text-slate-600'
+                ? 'bg-white/[0.06] border-white/[0.12] text-zinc-200'
+                : 'bg-white border-slate-300 text-slate-800'
             }`}
           >
             {doc.versionLabel} • {doc.effectiveDate}
@@ -76,12 +76,12 @@ const LegalDocumentRenderer: React.FC<{
         <section
           key={section.id}
           className={`pb-4 border-b last:border-b-0 last:pb-0 ${
-            isDark ? 'border-white/[0.07]' : 'border-slate-200/80'
+            isDark ? 'border-white/[0.08]' : 'border-slate-200'
           }`}
         >
           <h3
             className={`text-sm font-bold mb-2 ${
-              isDark ? 'text-white' : 'text-slate-900'
+              isDark ? 'text-white' : 'text-slate-950'
             }`}
           >
             {section.title}
@@ -89,18 +89,18 @@ const LegalDocumentRenderer: React.FC<{
 
           {section.highlight && (
             <div
-              className={`mb-2.5 p-3 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
+              className={`mb-2.5 p-3 rounded-xl border text-[12.5px] leading-relaxed flex items-start gap-2.5 ${
                 section.highlight.tone === 'warning'
                   ? isDark
-                    ? 'bg-amber-500/10 border-amber-400/25 text-amber-200'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    ? 'bg-amber-500/12 border-amber-400/30 text-amber-200'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
                   : section.highlight.tone === 'emerald'
                   ? isDark
-                    ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-200'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   : isDark
-                  ? 'bg-sky-500/10 border-sky-400/25 text-sky-200'
-                  : 'bg-sky-50 border-sky-200 text-sky-900'
+                  ? 'bg-sky-500/12 border-sky-400/30 text-sky-200'
+                  : 'bg-sky-50 border-sky-300 text-sky-950'
               }`}
             >
               {section.highlight.tone === 'warning' ? (
@@ -122,8 +122,8 @@ const LegalDocumentRenderer: React.FC<{
               {section.paragraphs.map((p, idx) => (
                 <p
                   key={idx}
-                  className={`text-xs leading-relaxed ${
-                    isDark ? 'text-zinc-300' : 'text-slate-600'
+                  className={`text-[13px] leading-relaxed ${
+                    isDark ? 'text-zinc-200' : 'text-slate-800'
                   }`}
                 >
                   {p}
@@ -137,8 +137,8 @@ const LegalDocumentRenderer: React.FC<{
               {section.bullets.map((b, idx) => (
                 <li
                   key={idx}
-                  className={`text-xs leading-relaxed flex items-start gap-2 ${
-                    isDark ? 'text-zinc-300' : 'text-slate-600'
+                  className={`text-[13px] leading-relaxed flex items-start gap-2 ${
+                    isDark ? 'text-zinc-200' : 'text-slate-800'
                   }`}
                 >
                   <span
@@ -508,14 +508,14 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
         transition={{ duration: 0.3 }}
         className={`relative z-10 w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border overflow-hidden ${
           isDark
-            ? 'bg-[#121924]/95 border-white/[0.12] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.8)]'
-            : 'bg-white/98 border-slate-200/95 shadow-[0_24px_70px_-20px_rgba(15,23,42,0.18)]'
+            ? 'bg-[#121924] border-white/[0.14] text-zinc-100 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.85)]'
+            : 'bg-white border-slate-300 text-slate-950 shadow-[0_24px_70px_-20px_rgba(15,23,42,0.22)]'
         }`}
       >
         {/* Window Titlebar (Installer Style) */}
         <div
           className={`px-5 sm:px-6 py-4 border-b flex items-center justify-between gap-3 ${
-            isDark ? 'border-white/[0.08] bg-[#0e141e]' : 'border-slate-200/90 bg-slate-50/90'
+            isDark ? 'border-white/[0.08] bg-[#0e141e]' : 'border-slate-200 bg-slate-100'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -537,7 +537,7 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
                   v{LEGAL_DOCS_VERSION}
                 </span>
               </div>
-              <p className={`text-[11.5px] truncate ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+              <p className={`text-[11.5px] truncate ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
                 {ui.wizardSub}
               </p>
             </div>
@@ -601,8 +601,8 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
                       ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                       : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                     : isDark
-                    ? 'bg-white/[0.02] border-white/[0.06] text-zinc-500'
-                    : 'bg-slate-50/70 border-slate-200/70 text-slate-400'
+                    ? 'bg-white/[0.03] border-white/[0.08] text-zinc-400'
+                    : 'bg-slate-100 border-slate-300 text-slate-600'
                 } ${isClickable ? 'cursor-pointer' : 'cursor-default'}`}
               >
                 <div
@@ -612,8 +612,8 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
                       : isActive
                       ? 'bg-[#0b5cad] text-white'
                       : isDark
-                      ? 'bg-white/[0.06] text-zinc-400'
-                      : 'bg-slate-200/80 text-slate-500'
+                      ? 'bg-white/[0.08] text-zinc-300'
+                      : 'bg-slate-300 text-slate-700'
                   }`}
                 >
                   {isCompleted ? <Check size={14} /> : <Icon size={14} />}
@@ -633,8 +633,8 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
                           ? 'text-emerald-400/80'
                           : 'text-emerald-700'
                         : isDark
-                        ? 'text-zinc-500'
-                        : 'text-slate-400'
+                        ? 'text-zinc-400'
+                        : 'text-slate-600'
                     }`}
                   >
                     {s.sub}
@@ -686,7 +686,9 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
           {/* Main Scrollable Viewport */}
           <div
             ref={scrollContainerRef}
-            className="flex-1 overflow-y-auto px-5 sm:px-6 py-4"
+            className={`flex-1 overflow-y-auto px-5 sm:px-6 py-4 ${
+              isDark ? 'bg-[#121924]' : 'bg-white'
+            }`}
             style={{ maxHeight: 'calc(92vh - 295px)', minHeight: '240px' }}
           >
             <AnimatePresence mode="wait">
@@ -788,7 +790,7 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
           {/* Mandatory Checkbox Band */}
           <div
             className={`px-5 sm:px-6 py-3.5 border-t ${
-              isDark ? 'border-white/[0.08] bg-[#0f151f]' : 'border-slate-200 bg-slate-50/90'
+              isDark ? 'border-white/[0.1] bg-[#0f151f]' : 'border-slate-300 bg-slate-100'
             }`}
           >
             {step === 1 && (
@@ -882,8 +884,8 @@ export const LegalAgreementWizard: React.FC<LegalAgreementWizardProps> = ({
                 canGoNext
                   ? 'bg-[#0b5cad] hover:bg-[#094a8c] text-white shadow-md shadow-[#0b5cad]/20 cursor-pointer'
                   : isDark
-                  ? 'bg-white/[0.06] text-zinc-500 border border-white/[0.08] cursor-not-allowed'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  ? 'bg-white/[0.06] text-zinc-400 border border-white/[0.1] cursor-not-allowed'
+                  : 'bg-slate-200 text-slate-600 border border-slate-300 cursor-not-allowed'
               }`}
             >
               <span>{step === 3 ? ui.finish : ui.next}</span>
