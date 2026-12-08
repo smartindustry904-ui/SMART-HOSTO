@@ -155,7 +155,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [editingPageName, setEditingPageName] = useState<string>('');
   const [newPageNameDraft, setNewPageNameDraft] = useState<string>('');
-  const [pendingWidget, setPendingWidget] = useState<StudioWidget | null>(null);
+  const [pendingWidgets, setPendingWidgets] = useState<StudioWidget[]>([]);
   const [targetWidgetId, setTargetWidgetId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
@@ -193,15 +193,20 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const floatCardRef = useRef<HTMLDivElement | null>(null);
   const floatDragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
+  const pendingKey = pendingWidgets.map((w) => w.id).join(',');
   useEffect(() => {
-    if (pendingWidget) {
-      const targetMaxW = pendingWidget.type === 'composite_board' ? 760 : 520;
+    if (pendingWidgets.length > 0) {
+      const hasWide = pendingWidgets.length > 1 || pendingWidgets.some((w) => w.type === 'composite_board' || w.type === 'table');
+      const targetMaxW = hasWide ? 780 : 520;
       const cardW = Math.min(targetMaxW, Math.max(320, window.innerWidth - 32));
-      setFloatingPos({
-        x: Math.max(16, Math.round((window.innerWidth - cardW) / 2)),
-        y: 72,
-      });
-      const cleanDraft = String(pendingWidget.title || 'Nouvelle Page')
+      setFloatingPos((prev) =>
+        prev || {
+          x: Math.max(16, Math.round((window.innerWidth - cardW) / 2)),
+          y: 72,
+        }
+      );
+      const firstTitle = pendingWidgets[0]?.title || 'Nouvelle Page';
+      const cleanDraft = String(pendingWidgets.length > 1 ? `Vue ${firstTitle}` : firstTitle)
         .replace(/\(.*?\)/g, '')
         .trim()
         .slice(0, 32);
@@ -210,7 +215,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       setFloatingPos(null);
       setIsDraggingFloat(false);
     }
-  }, [pendingWidget?.id]);
+  }, [pendingKey]);
 
   useEffect(() => {
     if (!isDraggingFloat) return;
@@ -349,13 +354,13 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const pagesRef = useRef<StudioPage[]>(pages);
   const activePageIdRef = useRef<string>(activePageId);
   const widgetsRef = useRef<StudioWidget[]>(widgets);
-  const pendingWidgetRef = useRef<StudioWidget | null>(pendingWidget);
+  const pendingWidgetsRef = useRef<StudioWidget[]>(pendingWidgets);
   useEffect(() => {
     pagesRef.current = pages;
     activePageIdRef.current = activePageId;
     widgetsRef.current = widgets;
-    pendingWidgetRef.current = pendingWidget;
-  }, [pages, activePageId, widgets, pendingWidget]);
+    pendingWidgetsRef.current = pendingWidgets;
+  }, [pages, activePageId, widgets, pendingWidgets]);
 
   // Sync Studio pages list to Sidebar & listen for Sidebar page clicks
   useEffect(() => {
@@ -504,46 +509,58 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const placePendingWidgetOnExistingPage = useCallback(
     (targetPageId: string) => {
-      if (!pendingWidget) return;
+      const toPlace = pendingWidgetsRef.current;
+      if (toPlace.length === 0) return;
       const nextPages = pagesRef.current.map((p) =>
         p.id === targetPageId
-          ? { ...p, widgets: [...p.widgets, { ...pendingWidget, order: p.widgets.length }] }
+          ? {
+              ...p,
+              widgets: [
+                ...p.widgets,
+                ...toPlace.map((w, i) => ({ ...w, order: p.widgets.length + i })),
+              ],
+            }
           : p
       );
       persistPages(nextPages, targetPageId);
-      setTargetWidgetId(pendingWidget.id);
-      setPendingWidget(null);
+      setTargetWidgetId(toPlace[toPlace.length - 1].id);
+      pendingWidgetsRef.current = [];
+      setPendingWidgets([]);
     },
-    [pendingWidget, persistPages]
+    [persistPages]
   );
 
   const placePendingWidgetOnNewPage = useCallback(
     (pageName: string) => {
-      if (!pendingWidget) return;
-      const cleanName = pageName.trim() || pendingWidget.title.slice(0, 28) || `Page ${pagesRef.current.length + 1}`;
+      const toPlace = pendingWidgetsRef.current;
+      if (toPlace.length === 0) return;
+      const cleanName = pageName.trim() || toPlace[0].title.slice(0, 28) || `Page ${pagesRef.current.length + 1}`;
       const newPage: StudioPage = {
         id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         name: cleanName,
-        widgets: [{ ...pendingWidget, order: 0 }],
+        widgets: toPlace.map((w, i) => ({ ...w, order: i })),
         createdAt: new Date().toISOString(),
       };
       persistPages([...pagesRef.current, newPage], newPage.id);
-      setTargetWidgetId(pendingWidget.id);
-      setPendingWidget(null);
+      setTargetWidgetId(toPlace[toPlace.length - 1].id);
+      pendingWidgetsRef.current = [];
+      setPendingWidgets([]);
     },
-    [pendingWidget, persistPages]
+    [persistPages]
   );
 
-  // Always subscribe to active entities used by widgets + pending floating widget + core entities
+  // Always subscribe to active entities used by widgets + pending floating widgets + core entities
   const activeEntities = useMemo<LiveQueryEntity[]>(() => {
     const set = new Set<LiveQueryEntity>(['factures', 'visites', 'hospitalisations', 'pharmacie_stock', 'labo_examens', 'soins']);
     widgets.forEach((w) => {
       if (w.querySpec?.entity) set.add(w.querySpec.entity);
       w.secondarySpecs?.forEach((s) => set.add(s.spec.entity));
     });
-    if (pendingWidget?.querySpec?.entity) set.add(pendingWidget.querySpec.entity);
+    pendingWidgets.forEach((pw) => {
+      if (pw.querySpec?.entity) set.add(pw.querySpec.entity);
+    });
     return Array.from(set);
-  }, [widgets, pendingWidget]);
+  }, [widgets, pendingWidgets]);
 
   // Compute balanced visual 12-column row spans so widgets NEVER leave haphazard gaps
   const balancedSpanMap = useMemo(() => {
@@ -592,48 +609,54 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     [widgets, targetWidgetId]
   );
 
-  // Newly AI-created widgets start in the Floating Staging Card so the user can drag & drop them exactly where they want
+  // Newly AI-created widgets accumulate in the Floating Staging Tray so multi-widget turns (e.g. 4 KPIs) NEVER overwrite each other!
   const createWidget = useCallback(
     (w: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>): StudioWidget => {
       const now = new Date().toISOString();
       const created: StudioWidget = {
         ...w,
         id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        order: widgets.length,
+        order: widgetsRef.current.length + pendingWidgetsRef.current.length,
         createdAt: now,
         updatedAt: now,
       };
-      setPendingWidget(created);
+      const nextPending = [...pendingWidgetsRef.current, created];
+      pendingWidgetsRef.current = nextPending;
+      setPendingWidgets(nextPending);
       return created;
     },
-    [widgets.length]
+    []
   );
 
   const placePendingWidget = useCallback(
-    (insertIndex: number) => {
-      if (!pendingWidget) return;
-      const next = [...widgets];
+    (insertIndex: number, singleId?: string) => {
+      const currentList = pendingWidgetsRef.current;
+      if (currentList.length === 0) return;
+      const toPlace = singleId ? currentList.filter((w) => w.id === singleId) : currentList;
+      if (toPlace.length === 0) return;
+      const remaining = singleId ? currentList.filter((w) => w.id !== singleId) : [];
+
+      const next = [...widgetsRef.current];
       const clamped = Math.max(0, Math.min(next.length, insertIndex));
-      next.splice(clamped, 0, pendingWidget);
+      next.splice(clamped, 0, ...toPlace);
       persistWidgets(next);
-      setTargetWidgetId(pendingWidget.id);
-      setPendingWidget(null);
+      setTargetWidgetId(toPlace[toPlace.length - 1].id);
+      pendingWidgetsRef.current = remaining;
+      setPendingWidgets(remaining);
     },
-    [pendingWidget, widgets, persistWidgets]
+    [persistWidgets]
   );
 
   const updateWidget = useCallback(
     (id: string, patch: Partial<StudioWidget>) => {
       const now = new Date().toISOString();
-      // Support live-editing / converting the Floating Generated Widget right before it is placed!
-      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
-        const updatedPending: StudioWidget = {
-          ...pendingWidgetRef.current,
-          ...patch,
-          updatedAt: now,
-        };
-        pendingWidgetRef.current = updatedPending;
-        setPendingWidget(updatedPending);
+      // Support live-editing / converting any Floating Generated Widget right before it is placed!
+      if (pendingWidgetsRef.current.some((pw) => pw.id === id)) {
+        const updated = pendingWidgetsRef.current.map((pw) =>
+          pw.id === id ? { ...pw, ...patch, updatedAt: now } : pw
+        );
+        pendingWidgetsRef.current = updated;
+        setPendingWidgets(updated);
         return;
       }
       persistWidgets(
@@ -645,11 +668,13 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const moveResizeWidget = useCallback(
     (id: string, colSpan?: StudioColSpan, position?: 'top' | 'bottom' | 'up' | 'down') => {
-      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
+      if (pendingWidgetsRef.current.some((pw) => pw.id === id)) {
         if (colSpan) {
-          const updatedPending = { ...pendingWidgetRef.current, colSpan, updatedAt: new Date().toISOString() };
-          pendingWidgetRef.current = updatedPending;
-          setPendingWidget(updatedPending);
+          const updated = pendingWidgetsRef.current.map((pw) =>
+            pw.id === id ? { ...pw, colSpan, updatedAt: new Date().toISOString() } : pw
+          );
+          pendingWidgetsRef.current = updated;
+          setPendingWidgets(updated);
         }
         return;
       }
@@ -670,9 +695,10 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const deleteWidget = useCallback(
     (id: string) => {
-      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
-        pendingWidgetRef.current = null;
-        setPendingWidget(null);
+      if (pendingWidgetsRef.current.some((pw) => pw.id === id)) {
+        const remaining = pendingWidgetsRef.current.filter((pw) => pw.id !== id);
+        pendingWidgetsRef.current = remaining;
+        setPendingWidgets(remaining);
         return;
       }
       if (targetWidgetId === id) setTargetWidgetId(null);
@@ -683,10 +709,10 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const handleDropOn = (targetId: string) => {
     if (!draggedId) return;
-    // Dropping the floating newly-created AI widget onto any canvas card inserts it right before that card
-    if (pendingWidget && draggedId === pendingWidget.id) {
+    // Dropping a floating newly-created AI widget onto any canvas card inserts it right before that card
+    if (pendingWidgetsRef.current.some((pw) => pw.id === draggedId)) {
       const toIdx = widgets.findIndex((w) => w.id === targetId);
-      placePendingWidget(toIdx === -1 ? widgets.length : toIdx);
+      placePendingWidget(toIdx === -1 ? widgets.length : toIdx, draggedId);
       setDraggedId(null);
       return;
     }
@@ -715,10 +741,10 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     setIsThinking(true);
 
     try {
-      // Include active floating preview widget in the orchestrator's live awareness so "convert it to card" edits it directly!
-      const currentPending = pendingWidgetRef.current;
-      const allLiveWidgets = currentPending ? [...widgetsRef.current, currentPending] : widgetsRef.current;
-      const effectiveTarget = targetWidget || currentPending || null;
+      // Include all active floating preview widgets in the orchestrator's live awareness so "convert it to card" edits them directly!
+      const currentPendingList = pendingWidgetsRef.current;
+      const allLiveWidgets = [...widgetsRef.current, ...currentPendingList];
+      const effectiveTarget = targetWidget || currentPendingList[currentPendingList.length - 1] || null;
 
       const res = await runStudioAiTurn({
         prompt: text,
@@ -952,8 +978,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Freely Draggable Floating Staging Card for Newly AI-Created Widget / Global Container */}
-      {pendingWidget && (
+      {/* Freely Draggable Floating Staging Tray for Newly AI-Created Widget(s) / Global Container */}
+      {pendingWidgets.length > 0 && (
         <div
           ref={floatCardRef}
           style={
@@ -962,7 +988,9 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               : { left: '50%', top: '84px', transform: 'translateX(-50%)' }
           }
           className={`fixed z-[65] w-[calc(100vw-2rem)] ${
-            pendingWidget.type === 'composite_board' ? 'max-w-[760px]' : 'max-w-[520px]'
+            pendingWidgets.length > 1 || pendingWidgets.some((w) => w.type === 'composite_board' || w.type === 'table')
+              ? 'max-w-[780px]'
+              : 'max-w-[520px]'
           } max-h-[84vh] overflow-y-auto custom-scrollbar rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
             isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(0,0,0,0.6)] scale-[1.01] select-none' : 'transition-shadow duration-200'
           } ${
@@ -977,33 +1005,54 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
             <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-600 dark:text-sky-300">
               <Move size={13} className="shrink-0" />
               <span>
-                {pendingWidget.type === 'composite_board'
+                {pendingWidgets.length > 1
+                  ? `${pendingWidgets.length} widgets prêts — Glissez ou placez-les tous ensemble`
+                  : pendingWidgets[0].type === 'composite_board'
                   ? 'Conteneur Global prêt — Choisissez où le placer'
                   : 'Widget prêt — Glissez ou choisissez la page'}
               </span>
             </span>
             <button
               type="button"
-              onClick={() => setPendingWidget(null)}
+              onClick={() => {
+                pendingWidgetsRef.current = [];
+                setPendingWidgets([]);
+              }}
               className="p-1 rounded-lg text-slate-400 hover:text-rose-500 cursor-pointer"
-              title="Fermer"
+              title="Tout fermer"
             >
               <X size={14} />
             </button>
           </div>
 
-          <StudioWidgetCard
-            widget={pendingWidget}
-            collectionsData={collectionsData}
-            isTargeted={false}
-            isDark={isDark}
-            isFloatingPreview
-            onTarget={() => {}}
-            onMove={() => {}}
-            onDelete={() => setPendingWidget(null)}
-            onDragStart={(id) => setDraggedId(id)}
-            onDropOn={() => {}}
-          />
+          <div className={pendingWidgets.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'}>
+            {pendingWidgets.map((pw) => (
+              <div key={pw.id} className="relative">
+                {pendingWidgets.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => deleteWidget(pw.id)}
+                    title="Retirer ce widget de la sélection"
+                    className="absolute top-2 right-2 z-10 p-1 rounded-lg bg-slate-900/10 hover:bg-rose-500/20 text-slate-500 hover:text-rose-500 cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+                <StudioWidgetCard
+                  widget={pw}
+                  collectionsData={collectionsData}
+                  isTargeted={false}
+                  isDark={isDark}
+                  isFloatingPreview
+                  onTarget={() => {}}
+                  onMove={() => {}}
+                  onDelete={() => deleteWidget(pw.id)}
+                  onDragStart={(id) => setDraggedId(id)}
+                  onDropOn={() => {}}
+                />
+              </div>
+            ))}
+          </div>
 
           {/* Multi-Page Placement Choices */}
           <div className={`mt-3 pt-2.5 border-t space-y-2.5 px-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
@@ -1095,8 +1144,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            if (pendingWidget && draggedId === pendingWidget.id) {
-              placePendingWidget(0);
+            if (draggedId && pendingWidgetsRef.current.some((pw) => pw.id === draggedId)) {
+              placePendingWidget(0, draggedId);
               setDraggedId(null);
             }
           }}
