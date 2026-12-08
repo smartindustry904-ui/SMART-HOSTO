@@ -5019,7 +5019,11 @@ const Reception: React.FC<ReceptionProps> = ({
               </div>
 
               {/* Counter Badges Strip */}
-              <div className="flex items-center gap-2 flex-wrap">
+              <div
+                data-guide-title="Compteurs Triple Validation"
+                data-guide-desc="Synthèse en temps réel du total de sorties en cours, des dossiers prêts à libérer et des dossiers en attente de règlement à la Caisse."
+                className="flex items-center gap-2 flex-wrap"
+              >
                 <div className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-2 border ${
                   theme === 'dark' ? 'bg-slate-800/80 border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'
                 }`}>
@@ -5042,7 +5046,10 @@ const Reception: React.FC<ReceptionProps> = ({
                 )}
 
                 {/* View Mode Toggle: [ ⊞ Cartes | ☰ Liste ] */}
-                <div className={`inline-flex items-center p-1 rounded-xl border ${
+                <div
+                  data-guide-title="Sélecteur de Vue (Cartes / Liste)"
+                  data-guide-desc="Bascule l'affichage des dossiers de sortie entre cartes détaillées et tableau compact."
+                  className={`inline-flex items-center p-1 rounded-xl border ${
                   theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'
                 }`}>
                   <button
@@ -5107,6 +5114,8 @@ const Reception: React.FC<ReceptionProps> = ({
                     <select
                       value={sortieDepartmentFilter}
                       onChange={(e) => setSortieDepartmentFilter(e.target.value)}
+                      data-guide-title="Filtre par Service"
+                      data-guide-desc="Restreint la liste des sorties administratives à un service précis (Consultation, Urgences, Hospitalisation, Maternité...)."
                       className={`text-xs font-bold py-2.5 pl-8 pr-7 rounded-xl border outline-none transition-all appearance-none cursor-pointer ${
                         theme === 'dark'
                           ? 'bg-slate-800 border-slate-700 text-slate-200 focus:border-blue-500'
@@ -5132,7 +5141,11 @@ const Reception: React.FC<ReceptionProps> = ({
               </div>
 
               {/* Status Quick Filter Chips */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <div
+                data-guide-title="Filtres Rapides par Statut de Sortie"
+                data-guide-desc="Isolez en 1 clic les dossiers Prêts pour Sortie, bloqués en Attente Caisse ou en Attente Médicale."
+                className="flex flex-wrap items-center gap-1.5 pt-1"
+              >
                 {[
                   { id: 'ALL', label: `Tous (${sortieStats.total})` },
                   { id: 'READY', label: `✓ Prêts pour Sortie (${sortieStats.ready})`, color: 'emerald' },
@@ -5516,6 +5529,8 @@ const Reception: React.FC<ReceptionProps> = ({
                       <button 
                         onClick={() => handleDischarge(patient.id)}
                         disabled={!patient.financialClearance || isProcessing || !permissions.canWrite}
+                        data-guide-title={pIdx === 0 ? "Valider la Sortie Administrative" : undefined}
+                        data-guide-desc={pIdx === 0 ? "Clôture officiellement le cycle de visite du patient. Déverrouillé uniquement lorsque le solde Caisse est à jour." : undefined}
                         title={!patient.financialClearance ? "Sortie bloquée : solde Caisse non nul" : !permissions.canWrite ? "Action verrouillée en lecture seule" : undefined}
                         className={`flex-1 py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs ${
                           isReady && permissions.canWrite
@@ -5535,6 +5550,8 @@ const Reception: React.FC<ReceptionProps> = ({
                       <button 
                         disabled={!isReady || isProcessing}
                         onClick={() => handleGeneratePDF('autorisation_sortie', patient)}
+                        data-guide-title={pIdx === 0 ? "Imprimer Autorisation de Sortie (PDF)" : undefined}
+                        data-guide-desc={pIdx === 0 ? "Génère le bon officiel d'autorisation de sortie / quittance administrative à remettre au patient." : undefined}
                         className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all shrink-0 ${
                           isReady && !isProcessing
                             ? "bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-300 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:text-blue-400 cursor-pointer shadow-2xs"
@@ -5555,6 +5572,8 @@ const Reception: React.FC<ReceptionProps> = ({
                           setSelectedPatientForHistory(matchedPatient);
                           setActiveTab('historique');
                         }}
+                        data-guide-title={pIdx === 0 ? "Consulter l'Historique Patient" : undefined}
+                        data-guide-desc={pIdx === 0 ? "Ouvre directement la chronologie complète des visites, actes et factures de ce patient dans les Archives." : undefined}
                         className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all shrink-0 border cursor-pointer ${
                           theme === 'dark'
                             ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-blue-400 hover:border-slate-600'
