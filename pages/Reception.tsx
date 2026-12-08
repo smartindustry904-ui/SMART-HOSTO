@@ -38,7 +38,8 @@ import {
   orderBy, 
   limit, 
   onSnapshot,
-  deleteDoc
+  deleteDoc,
+  updateDoc
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, auth, sanitizeData } from '../src/firebase';
 import { jsPDF } from 'jspdf';
