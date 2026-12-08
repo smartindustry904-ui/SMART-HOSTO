@@ -4078,7 +4078,11 @@ const Reception: React.FC<ReceptionProps> = ({
                   </div>
 
                   {searchQuery.length > 0 ? (
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 divide-y divide-slate-200/70 max-h-[380px] overflow-y-auto custom-scrollbar">
+                    <div
+                      data-guide-title="Résultats de Recherche Patient"
+                      data-guide-desc="Cliquez sur un patient pour démarrer une visite, ou utilisez les boutons Historique et Éditer pour consulter ou mettre à jour sa fiche DME."
+                      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 divide-y divide-slate-200/70 max-h-[380px] overflow-y-auto custom-scrollbar"
+                    >
                       {filteredPatients.length > 0 ? filteredPatients.map((p, idx) => {
                         const today = new Date().toISOString().split('T')[0];
                         const patientAppointment = appointments.find(a => 
@@ -4186,6 +4190,8 @@ const Reception: React.FC<ReceptionProps> = ({
                         setIsEditingPatientProfile(false);
                         setStep('register'); 
                       }} 
+                      data-guide-title="Créer un Nouveau Dossier DME"
+                      data-guide-desc="Si le patient n'existe pas encore dans l'établissement, cliquez ici pour enregistrer son état-civil et générer son N° DME unique."
                       className="w-full py-5 px-4 border border-dashed border-slate-300 rounded-xl hover:border-blue-500 hover:bg-blue-50/30 transition-all flex items-center justify-center gap-3 text-slate-600 hover:text-blue-600 group cursor-pointer"
                     >
                       <UserPlus size={20} className="text-slate-400 group-hover:text-blue-500" />
@@ -4197,7 +4203,11 @@ const Reception: React.FC<ReceptionProps> = ({
             )}
 
             {step === 'register' && (
-              <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs border border-slate-200 animate-in slide-in-from-right-4">
+              <div
+                data-guide-title="Formulaire Dossier Patient (DME)"
+                data-guide-desc="Renseignez l'état-civil, les coordonnées, le contact d'urgence et l'assurance/mutuelle du patient avec détection automatique des doublons."
+                className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs border border-slate-200 animate-in slide-in-from-right-4"
+              >
                 {renderStepper(1)}
                 
                 <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
@@ -4375,6 +4385,8 @@ const Reception: React.FC<ReceptionProps> = ({
                         type="button"
                         disabled={!permissions.canWrite || isSavingProfile || !currentPatient.lastName?.trim() || !currentPatient.firstName?.trim()}
                         onClick={() => handleSavePatientProfile(true)}
+                        data-guide-title="Enregistrer & Orienter"
+                        data-guide-desc="Sauvegarde les modifications du profil patient et passe directement à l'étape d'orientation vers un service."
                         className="w-full sm:w-auto px-5 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <span>Enregistrer & Orienter</span>
@@ -4393,6 +4405,8 @@ const Reception: React.FC<ReceptionProps> = ({
                         }
                         setStep('triage');
                       }} 
+                      data-guide-title="Continuer vers l'Orientation"
+                      data-guide-desc="Valide l'identité du patient (avec contrôle anti-doublon) et ouvre le choix du service et des actes médicaux."
                       className="w-full sm:w-auto px-6 py-3 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs sm:text-sm shadow-md hover:bg-blue-700 transition-all flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span>Continuer vers l'Orientation</span>
@@ -4464,6 +4478,8 @@ const Reception: React.FC<ReceptionProps> = ({
                         type="text"
                         value={motifSearchQuery}
                         onChange={(e) => setMotifSearchQuery(e.target.value)}
+                        data-guide-title="Filtre d'Actes & Spécialités"
+                        data-guide-desc="Recherche rapide d'une prestation, spécialité ou consultation par nom ou code tarifaire."
                         placeholder="Filtrer un acte par nom, code ou spécialité..."
                         className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder:text-slate-400"
                       />
@@ -4479,7 +4495,11 @@ const Reception: React.FC<ReceptionProps> = ({
                   </div>
 
                   {/* Compact Category Pills */}
-                  <div className="flex flex-wrap gap-1.5 mb-4">
+                  <div
+                    data-guide-title="Catégories de Services"
+                    data-guide-desc="Filtre les actes disponibles par département : Consultations, Soins Infirmiers, Maternité, Urgences, Hospitalisation ou Laboratoire."
+                    className="flex flex-wrap gap-1.5 mb-4"
+                  >
                     {(['CONSULTATIONS', 'SOINS', 'MATERNITE', 'URGENCES', 'HOSPITALISATION', 'AUTRES'] as const).map((catName) => {
                       const isActive = currentMotifCategory === catName;
                       const catAttrs = {
@@ -4787,6 +4807,8 @@ const Reception: React.FC<ReceptionProps> = ({
                             onClick={() => {
                               finalizeAdmission(false);
                             }}
+                            data-guide-title="Valider Admission & Pro-forma"
+                            data-guide-desc="Ouvre le cycle de visite, émet la facture pro-forma vers la Caisse centrale et envoie le patient dans la file du service sélectionné."
                             className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
                           >
                             {isSaving ? (
@@ -4852,8 +4874,22 @@ const Reception: React.FC<ReceptionProps> = ({
                   La Fiche d'Orientation a été générée. Le patient peut maintenant régler à la <strong>Caisse centrale</strong> puis se présenter aux <strong>Soins Infirmiers (Triage)</strong> pour la prise des constantes avant sa consultation.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center max-w-md mx-auto">
-                   <button onClick={() => setShowProforma(true)} className="flex-1 bg-slate-900 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm hover:bg-slate-800 transition-all cursor-pointer"><Printer size={16} /> Imprimer Pro-forma</button>
-                   <button onClick={() => { setStep('search'); setAmountReceived(''); setNotebookAdded(false); setVisitMotif(null); }} className="flex-1 bg-blue-600 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm hover:bg-blue-700 shadow-sm transition-all cursor-pointer">Nouveau Patient</button>
+                   <button
+                     onClick={() => setShowProforma(true)}
+                     data-guide-title="Imprimer Pro-forma"
+                     data-guide-desc="Ouvre l'aperçu imprimable de la Fiche d'Orientation et pro-forma à remettre au patient pour son passage en Caisse."
+                     className="flex-1 bg-slate-900 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm hover:bg-slate-800 transition-all cursor-pointer"
+                   >
+                     <Printer size={16} /> Imprimer Pro-forma
+                   </button>
+                   <button
+                     onClick={() => { setStep('search'); setAmountReceived(''); setNotebookAdded(false); setVisitMotif(null); }}
+                     data-guide-title="Admettre un Nouveau Patient"
+                     data-guide-desc="Réinitialise le parcours d'admission pour enregistrer et orienter le patient suivant."
+                     className="flex-1 bg-blue-600 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm hover:bg-blue-700 shadow-sm transition-all cursor-pointer"
+                   >
+                     Nouveau Patient
+                   </button>
                 </div>
               </div>
             )}
