@@ -15,6 +15,12 @@ export interface LiveHospitalBiSnapshot {
   generatedAt: string;
   hospitalName: string;
   tenantId: string;
+  accessScope: {
+    userRole: string;
+    canViewFinance: boolean;
+    canViewHrDirectory: boolean;
+    canViewClinical: boolean;
+  };
   finance: {
     revenueToday: number;
     revenue7d: number;
@@ -62,6 +68,23 @@ export interface LiveHospitalBiSnapshot {
   hr: {
     totalStaff: number;
     rolesBreakdown: { role: string; count: number }[];
+    staffList: {
+      name: string;
+      username?: string;
+      role: string;
+      profession?: string;
+      service?: string;
+      phone?: string;
+      status: string;
+    }[];
+  };
+  directory: {
+    totalRegisteredPatients: number;
+    recentPatients: { name: string; code?: string; gender?: string; phone?: string }[];
+    activeServices: { name: string; code?: string; status: string }[];
+    bedsDirectory: { bedName: string; roomName: string; standard: string; status: string; patientName?: string }[];
+    pendingInvoicesList: { patientName: string; service: string; amount: number; status: string }[];
+    activeEmergenciesList: { patientName: string; triage: string; motif: string; status: string }[];
   };
 }
 
@@ -121,10 +144,46 @@ async function fetchTenantCol(colName: string, tenantId: string): Promise<any[]>
   }
 }
 
+function resolveConnectedUserRole(explicitRole?: string): string {
+  if (explicitRole && explicitRole.trim()) return explicitRole.trim().toUpperCase();
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = localStorage.getItem('hospital_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.role) return String(parsed.role).toUpperCase();
+      }
+    }
+  } catch {
+    // ignore storage parse error
+  }
+  return 'ADMIN';
+}
+
 export async function fetchLiveHospitalBiSnapshot(
   tenantId: string,
-  hospitalName: string
+  hospitalName: string,
+  userRole?: string
 ): Promise<LiveHospitalBiSnapshot> {
+  const resolvedRole = resolveConnectedUserRole(userRole);
+  const isExecutive = [
+    'ADMIN',
+    'SUPER_ADMIN',
+    'DIRECTOR',
+    'DIRECTEUR',
+    'DIRECTION',
+    'RH',
+    'HR',
+    'MANAGER',
+    'OWNER',
+  ].some((r) => resolvedRole.includes(r));
+  const canViewFinance =
+    isExecutive ||
+    ['CAISSE', 'CASHIER', 'COMPTABLE', 'ACCOUNTANT', 'FACTURATION'].some((r) =>
+      resolvedRole.includes(r)
+    );
+  const canViewHrDirectory = isExecutive;
+
   const [
     transactions,
     paymentRequests,
@@ -144,6 +203,8 @@ export async function fetchLiveHospitalBiSnapshot(
     pregnancyDossiers,
     deliveries,
     staff,
+    patients,
+    hospitalServices,
   ] = await Promise.all([
     fetchTenantCol('cashier_transactions', tenantId),
     fetchTenantCol('payment_requests', tenantId),
@@ -163,6 +224,8 @@ export async function fetchLiveHospitalBiSnapshot(
     fetchTenantCol('pregnancy_dossiers', tenantId),
     fetchTenantCol('maternity_deliveries', tenantId),
     fetchTenantCol('hospital_users', tenantId),
+    fetchTenantCol('patients', tenantId),
+    fetchTenantCol('hospital_services', tenantId),
   ]);
 
   const now = new Date();
@@ -367,7 +430,7 @@ export async function fetchLiveHospitalBiSnapshot(
     }))
     .slice(0, 15);
 
-  // HR
+  // HR (strictly sanitized — never expose passwords, hashes, or auth tokens)
   const roleMap: Record<string, number> = {};
   staff.forEach((u) => {
     const r = String(u.role || 'STAFF');
@@ -377,24 +440,130 @@ export async function fetchLiveHospitalBiSnapshot(
     .map(([role, count]) => ({ role, count }))
     .sort((a, b) => b.count - a.count);
 
+  const staffList = staff
+    .map((u) => {
+      const fullName = String(
+        u.name ||
+          u.fullName ||
+          [u.firstName || u.prenom, u.lastName || u.nom].filter(Boolean).join(' ') ||
+          u.username ||
+          'Agent'
+      ).trim();
+      const serviceName = String(
+        u.service || u.serviceName || u.department || u.departement || ''
+      ).trim();
+      const profession = String(
+        u.profession || u.specialty || u.specialite || u.title || ''
+      ).trim();
+      const status =
+        u.isActive === false || String(u.status || '').toUpperCase() === 'INACTIVE'
+          ? 'INACTIF'
+          : 'ACTIF';
+      return {
+        name: fullName,
+        ...(canViewHrDirectory && u.username ? { username: String(u.username) } : {}),
+        role: String(u.role || 'STAFF'),
+        ...(profession ? { profession } : {}),
+        ...(serviceName ? { service: serviceName } : {}),
+        ...(canViewHrDirectory && (u.phone || u.telephone)
+          ? { phone: String(u.phone || u.telephone) }
+          : {}),
+        status,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
+  // Directory (role-scoped live operational lists)
+  const roomById = new Map<string, any>();
+  rooms.forEach((r) => roomById.set(String(r.id), r));
+
+  const bedsDirectory = beds.slice(0, 80).map((b) => {
+    const parentRoom = b.roomId ? roomById.get(String(b.roomId)) : null;
+    const rawStd =
+      b.roomType || b.roomStandard || b.standard || parentRoom?.type || parentRoom?.roomType || parentRoom?.standard || 'Standard';
+    return {
+      bedName: String(b.bedNumber || b.number || b.name || b.code || b.id),
+      roomName: String(b.roomName || parentRoom?.name || parentRoom?.number || 'Chambre'),
+      standard: resolveRoomTypeLabel(String(rawStd)),
+      status: String(b.status || (b.isOccupied ? 'OCCUPE' : 'LIBRE')).toUpperCase(),
+      ...(b.patientName ? { patientName: String(b.patientName) } : {}),
+    };
+  });
+
+  const activeServices = hospitalServices.slice(0, 60).map((s) => ({
+    name: String(s.name || s.nom || s.label || s.id),
+    ...(s.code ? { code: String(s.code) } : {}),
+    status: s.isActive === false ? 'INACTIF' : 'ACTIF',
+  }));
+
+  const recentPatients = patients
+    .slice()
+    .sort((a, b) => (parseDate(b)?.getTime() || 0) - (parseDate(a)?.getTime() || 0))
+    .slice(0, 40)
+    .map((p) => ({
+      name: String(
+        p.fullName || p.name || [p.firstName || p.prenom, p.lastName || p.nom].filter(Boolean).join(' ') || 'Patient'
+      ).trim(),
+      ...(p.patientCode || p.dossierNumber || p.code ? { code: String(p.patientCode || p.dossierNumber || p.code) } : {}),
+      ...(p.gender || p.sexe ? { gender: String(p.gender || p.sexe) } : {}),
+      ...(isExecutive && (p.phone || p.telephone) ? { phone: String(p.phone || p.telephone) } : {}),
+    }));
+
+  const pendingInvoicesList = canViewFinance
+    ? pendingReqs.slice(0, 40).map((r) => ({
+        patientName: String(r.patientName || r.patient || 'Patient'),
+        service: String(r.serviceName || r.service || r.category || 'Général'),
+        amount: num(r.amount ?? r.totalAmount ?? r.montant),
+        status: String(r.status || r.statut || 'EN_ATTENTE').toUpperCase(),
+      }))
+    : [];
+
+  const activeEmergenciesList = emergencyActiveList.slice(0, 30).map((e) => ({
+    patientName: String(e.patientName || e.name || 'Patient Urgences'),
+    triage: String(e.triageLevel || e.triage || 'STANDARD').toUpperCase(),
+    motif: String(e.chiefComplaint || e.motif || e.reason || 'Urgence'),
+    status: String(e.status || 'EN_COURS').toUpperCase(),
+  }));
+
   return {
     generatedAt: now.toISOString(),
     hospitalName: hospitalName || 'Établissement Hospitalier',
     tenantId,
-    finance: {
-      revenueToday,
-      revenue7d,
-      revenue30d,
-      txCount30d: tx30d.length,
-      pendingCaisseAmount,
-      pendingCaisseCount: pendingReqs.length,
-      totalDebts,
-      expenses30d,
-      payrollBase,
-      netBalance30d: revenue30d - expenses30d,
-      revenueByService30d,
-      revenueByCashier30d,
+    accessScope: {
+      userRole: resolvedRole,
+      canViewFinance,
+      canViewHrDirectory,
+      canViewClinical: true,
     },
+    finance: canViewFinance
+      ? {
+          revenueToday,
+          revenue7d,
+          revenue30d,
+          txCount30d: tx30d.length,
+          pendingCaisseAmount,
+          pendingCaisseCount: pendingReqs.length,
+          totalDebts,
+          expenses30d,
+          payrollBase: isExecutive ? payrollBase : 0,
+          netBalance30d: revenue30d - expenses30d,
+          revenueByService30d,
+          revenueByCashier30d,
+        }
+      : {
+          revenueToday: 0,
+          revenue7d: 0,
+          revenue30d: 0,
+          txCount30d: 0,
+          pendingCaisseAmount: 0,
+          pendingCaisseCount: 0,
+          totalDebts: 0,
+          expenses30d: 0,
+          payrollBase: 0,
+          netBalance30d: 0,
+          revenueByService30d: [],
+          revenueByCashier30d: [],
+        },
     clinical: {
       activeVisitCycles,
       visitsToday,
@@ -428,6 +597,15 @@ export async function fetchLiveHospitalBiSnapshot(
     hr: {
       totalStaff: staff.length,
       rolesBreakdown,
+      staffList,
+    },
+    directory: {
+      totalRegisteredPatients: patients.length,
+      recentPatients,
+      activeServices,
+      bedsDirectory,
+      pendingInvoicesList,
+      activeEmergenciesList,
     },
   };
 }
@@ -436,6 +614,24 @@ export async function fetchLiveHospitalBiSnapshot(
 function buildLocalBiResponse(prompt: string, snap: LiveHospitalBiSnapshot): string {
   const q = prompt.toLowerCase();
   const dateStr = new Date(snap.generatedAt).toLocaleString('fr-FR');
+
+  if (/(staff|personnel|employ|équipe|equipe|médecin|medecin|doctor|infirmier|nurse|utilisateur|users|liste.*nom|noms)/i.test(q)) {
+    const rows =
+      snap.hr.staffList.length > 0
+        ? snap.hr.staffList
+            .map(
+              (u) =>
+                `| ${u.name} | ${u.role} | ${u.profession || '—'} | ${u.service || '—'} | ${u.phone || '—'} | ${u.status} |`
+            )
+            .join('\n')
+        : '| Aucun membre enregistré | — | — | — | — | — |';
+    return `## Répertoire du Personnel — ${snap.hospitalName}
+*Données temps réel au ${dateStr} • ${snap.hr.totalStaff} membre(s) enregistré(s)*
+
+| Nom | Rôle | Profession | Service | Téléphone | Statut |
+| --- | --- | --- | --- | --- | --- |
+${rows}`;
+  }
 
   if (q.includes('stock') || q.includes('pharm') || q.includes('rupture') || q.includes('labo')) {
     const ruptures =

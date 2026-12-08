@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sparkles,
   Send,
@@ -12,6 +13,7 @@ import {
   BarChart3,
   CheckCircle2,
   Database,
+  Move,
 } from 'lucide-react';
 import {
   StudioChatMessage,
@@ -54,7 +56,87 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
   const [isWide, setIsWide] = useState(false);
   const [input, setInput] = useState('');
   const [loadingStepIdx, setLoadingStepIdx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
+    if (typeof window === 'undefined') return { x: 24, y: 24 };
+    const w = Math.min(400, window.innerWidth - 32);
+    const h = Math.min(560, Math.round(window.innerHeight * 0.82));
+    return {
+      x: Math.max(16, window.innerWidth - w - 20),
+      y: Math.max(16, window.innerHeight - h - 20),
+    };
+  });
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLElement | null>(null);
+  const didDragRef = useRef(false);
+
+  const clampPos = useCallback((x: number, y: number, el?: HTMLElement | null) => {
+    if (typeof window === 'undefined') return { x, y };
+    const rect = el?.getBoundingClientRect();
+    const fallbackW = isOpen ? (isWide ? Math.min(540, window.innerWidth - 32) : Math.min(400, window.innerWidth - 32)) : 210;
+    const fallbackH = isOpen ? Math.min(560, Math.round(window.innerHeight * 0.82)) : 48;
+    const elW = rect?.width || fallbackW;
+    const elH = rect?.height || fallbackH;
+    const margin = 12;
+    return {
+      x: Math.max(margin, Math.min(window.innerWidth - elW - margin, x)),
+      y: Math.max(margin, Math.min(window.innerHeight - elH - margin, y)),
+    };
+  }, [isOpen, isWide]);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setPos((prev) => clampPos(prev.x, prev.y, containerRef.current));
+    };
+    const raf = window.requestAnimationFrame(syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [clampPos]);
+
+  const handleDragPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      // Allow clicking header action buttons without triggering a drag
+      const targetEl = e.target as HTMLElement | null;
+      if (isOpen && targetEl?.closest('button')) return;
+      if (e.button !== 0) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const originX = pos.x;
+      const originY = pos.y;
+      didDragRef.current = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!didDragRef.current && Math.hypot(dx, dy) > 4) {
+          didDragRef.current = true;
+          setIsDragging(true);
+        }
+        if (didDragRef.current) {
+          setPos(clampPos(originX + dx, originY + dy, containerRef.current));
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setIsDragging(false);
+        window.setTimeout(() => {
+          didDragRef.current = false;
+        }, 60);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [pos.x, pos.y, isOpen, clampPos]
+  );
 
   const loadingSteps = React.useMemo(() => {
     const q = String(activePrompt || '').toLowerCase();
@@ -117,14 +199,23 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
     if (!text) setInput('');
   };
 
-  if (!isOpen) {
-    return (
+  const content = !isOpen ? (
       <button
+        ref={(el) => { containerRef.current = el; }}
         type="button"
-        onClick={() => setIsOpen(true)}
-        className="fixed bottom-6 right-6 z-[70] h-12 px-4 rounded-xl bg-gradient-to-r from-[#0078d4] to-[#2899f5] hover:from-[#106ebe] hover:to-[#3b9eff] text-white font-semibold text-xs shadow-[0_12px_30px_-6px_rgba(0,120,212,0.55)] border border-white/20 flex items-center gap-2 cursor-pointer transition-transform hover:scale-[1.03]"
+        onPointerDown={handleDragPointerDown}
+        onClick={() => {
+          if (didDragRef.current) return;
+          setIsOpen(true);
+        }}
+        style={{ left: pos.x, top: pos.y, touchAction: 'none' }}
+        title="Cliquer pour ouvrir ou glisser pour déplacer dans n'importe quel coin"
+        className={`fixed z-[80] h-12 px-4 rounded-xl bg-gradient-to-r from-[#0078d4] to-[#2899f5] hover:from-[#106ebe] hover:to-[#3b9eff] text-white font-semibold text-xs shadow-[0_12px_30px_-6px_rgba(0,120,212,0.55)] border border-white/20 flex items-center gap-2 select-none ${
+          isDragging ? 'cursor-grabbing scale-[1.03]' : 'cursor-grab hover:scale-[1.02] transition-transform'
+        }`}
       >
-        <Sparkles size={17} />
+        <Move size={13} className="opacity-80 shrink-0" />
+        <Sparkles size={16} />
         <span>Assistant Studio IA</span>
         {targetWidget && (
           <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-[10px]">
@@ -132,12 +223,13 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
           </span>
         )}
       </button>
-    );
-  }
-
-  return (
+  ) : (
     <div
-      className={`fixed bottom-5 right-5 z-[70] flex flex-col rounded-2xl border shadow-[0_24px_60px_-10px_rgba(0,0,0,0.48)] overflow-hidden transition-all duration-200 ${
+      ref={(el) => { containerRef.current = el; }}
+      style={{ left: pos.x, top: pos.y }}
+      className={`fixed z-[80] flex flex-col rounded-2xl border shadow-[0_24px_60px_-10px_rgba(0,0,0,0.48)] overflow-hidden ${
+        isDragging ? 'select-none' : 'transition-[width] duration-200'
+      } ${
         isWide ? 'w-[calc(100vw-2rem)] sm:w-[540px]' : 'w-[calc(100vw-2rem)] sm:w-[400px]'
       } h-[560px] max-h-[82vh] ${
         isDark
@@ -145,14 +237,24 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
           : 'bg-white/98 border-slate-200 text-slate-900 backdrop-blur-xl'
       }`}
     >
-      {/* Header */}
-      <div className="px-4 py-3 bg-gradient-to-r from-[#0067d5] to-[#0078d4] text-white flex items-center justify-between gap-2 shrink-0">
+      {/* Draggable Header */}
+      <div
+        onPointerDown={handleDragPointerDown}
+        style={{ touchAction: 'none' }}
+        title="Glisser cette barre pour déplacer l'assistant vers n'importe quel coin de l'écran"
+        className={`px-4 py-3 bg-gradient-to-r from-[#0067d5] to-[#0078d4] text-white flex items-center justify-between gap-2 shrink-0 select-none ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+      >
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
             <Sparkles size={16} />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-black tracking-tight truncate">Assistant Studio IA</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-black tracking-tight truncate">Assistant Studio IA</p>
+              <Move size={11} className="opacity-75 shrink-0" />
+            </div>
             <p className="text-[10px] text-blue-100 truncate">Live DB • {hospitalName}</p>
           </div>
         </div>
@@ -390,4 +492,9 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
       </form>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(content, document.body);
+  }
+  return content;
 };

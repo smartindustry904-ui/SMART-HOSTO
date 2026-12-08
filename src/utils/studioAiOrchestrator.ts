@@ -730,6 +730,9 @@ Réponds dans la MÊME LANGUE que l'utilisateur (français ou anglais), de mani�
 CONTEXTE RÉEL DU CANEVAS STUDIO (avec les VRAIES colonnes et valeurs live de chaque tableau/widget) :
 - Widgets actuels : ${JSON.stringify(canvasSummary)}
 - Widget ciblé actuellement (@Widget) : ${targetSchema ? JSON.stringify(targetSchema) : 'AUCUN'}
+- Accès Base de Données Temps Réel (scopé au rôle connecté : ${liveSnap.accessScope.userRole}) :
+  Tu as un accès complet en LECTURE aux données temps réel fournies dans le snapshot de l'établissement (${liveSnap.hr.totalStaff} membres du personnel dans \`hr.staffList\` avec leurs noms, rôles, professions, services et contacts autorisés ; ${liveSnap.directory.totalRegisteredPatients} patients enregistrés + \`directory.recentPatients\` ; \`directory.activeServices\` ; \`directory.bedsDirectory\` ; \`directory.pendingInvoicesList\` ; \`directory.activeEmergenciesList\` ; finance, clinique, laboratoire et pharmacie).
+  Lorsque l'utilisateur demande la liste du personnel (noms, rôles, services), la liste des lits, des services, des factures en attente ou des patients récents, réponds directement avec les VRAIES données du snapshot sous forme d'un tableau Markdown propre ! Respecte toujours \`accessScope\` (ne révèle jamais de données financières si \`canViewFinance === false\` et n'invente jamais un nom absent du snapshot).
 
 RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
 1. MÉMOIRE CONVERSATIONNELLE FLUIDE : Tu lis TOUT l'historique récent de la conversation. Si l'utilisateur répond par une confirmation courte ("yes", "oui", "ok", "okay", "d'accord", "go ahead", "vas-y", "fais-le", "sure", "do it", "confirme") ou un suivi court ("ajoute aussi le statut", "passe-le en donut", "enlève-le"), relie IMMÉDIATEMENT sa réponse à ce que tu viens de proposer ou au widget discuté au tour précédent, et EXÉCUTE l'action directement avec \`\`\`studio_tool\`\`\` sans jamais redemander confirmation !
@@ -1323,6 +1326,26 @@ Règles :
 
   // 2g. Live Operational Q&A (default intelligent fallback)
   const snap = await fetchLiveHospitalBiSnapshot(tenantId, hospitalName);
+
+  // Staff / Personnel directory handler
+  if (/(staff|personnel|employ|équipe|equipe|médecin|medecin|doctor|infirmier|nurse|utilisateur|users|liste.*nom|noms|members)/i.test(q)) {
+    const rows =
+      snap.hr.staffList.length > 0
+        ? snap.hr.staffList
+            .map(
+              (u) =>
+                `| ${u.name} | ${u.role} | ${u.profession || '—'} | ${u.service || '—'} | ${u.phone || '—'} | ${u.status} |`
+            )
+            .join('\n')
+        : '| Aucun membre trouvé | — | — | — | — | — |';
+    return {
+      reply: isEnglish
+        ? `## Staff Directory — ${hospitalName}\n*${snap.hr.totalStaff} staff member(s) found (Role scope: ${snap.accessScope.userRole})*\n\n| Name | Role | Profession | Service | Phone | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}`
+        : `## Répertoire du Personnel — ${hospitalName}\n*${snap.hr.totalStaff} membre(s) enregistré(s) (Accès rôle : ${snap.accessScope.userRole})*\n\n| Nom | Rôle | Profession | Service | Téléphone | Statut |\n| --- | --- | --- | --- | --- | --- |\n${rows}`,
+      toolBadges: ['Données temps réel vérifiées'],
+    };
+  }
+
   const entity = detectEntity(q);
   if (entity === 'hospitalisations' || q.includes('lit') || q.includes('vip')) {
     const free = Math.max(0, snap.clinical.bedsTotal - snap.clinical.bedsOccupied);

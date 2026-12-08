@@ -510,8 +510,8 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
   };
 
   return (
-    <div className={`min-h-screen lg:h-screen lg:max-h-screen ${isFestive ? 'bg-[#060a17] text-slate-100' : theme === 'dark' ? 'bg-[#1f1f21] text-zinc-100' : 'bg-[#f3f4f8] text-slate-900'} selection:bg-[#3b9eff]/25 lg:overflow-hidden font-sans relative flex flex-col transition-colors duration-300`}>
-      {/* Festive Winter Night Scene OR Subtle Windows 11 Mica Ambient Glow */}
+    <div className={`min-h-screen ${isFestive ? 'bg-[#060a17] text-slate-100' : theme === 'dark' ? 'bg-[#17191c] text-zinc-100' : 'bg-[#f5f7f9] text-slate-900'} selection:bg-[#0078d4]/20 font-sans relative flex flex-col transition-colors duration-300`}>
+      {/* Festive Winter Night Scene OR Subtle African Hospital Architectural Backdrop */}
       {isFestive ? (
         <>
           <WinterNightBackdrop variant="landing" />
@@ -519,242 +519,248 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
         </>
       ) : (
         <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-          <div className={`absolute -top-48 left-1/4 w-[640px] h-[420px] rounded-full blur-[160px] ${theme === 'dark' ? 'bg-[#0078d4]/[0.09]' : 'bg-[#0078d4]/[0.09]'}`} />
-          <div className={`absolute bottom-0 right-1/4 w-[540px] h-[360px] rounded-full blur-[160px] ${theme === 'dark' ? 'bg-indigo-500/[0.08]' : 'bg-sky-400/[0.1]'}`} />
+          <img
+            src="/images/african-hospital-bg.jpg"
+            alt=""
+            aria-hidden="true"
+            className={`w-full h-full object-cover object-center transition-opacity duration-500 ${
+              theme === 'dark' ? 'opacity-22' : 'opacity-35'
+            }`}
+          />
+          <div
+            className={`absolute inset-0 ${
+              theme === 'dark'
+                ? 'bg-gradient-to-b from-[#14171b]/88 via-[#16191e]/78 to-[#14171b]/92'
+                : 'bg-gradient-to-b from-[#f6f8fa]/82 via-[#f6f8fa]/68 to-[#f6f8fa]/88'
+            }`}
+          />
         </div>
       )}
 
-      {/* TOP FLUENT CHROME BAR (Harmonized with Main Home Dashboard) */}
-      <nav className={`relative z-50 flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 transition-colors ${
+      {/* TOP BAR (Calm, centered max-w-5xl institutional navigation) */}
+      <nav className={`relative z-50 shrink-0 border-b transition-colors ${
         isFestive
-          ? 'bg-[#091024]/80 backdrop-blur-xl border-b border-sky-300/18'
+          ? 'bg-[#091024]/80 backdrop-blur-md border-sky-300/18'
           : theme === 'dark'
-          ? 'bg-[#1f1f21]/95'
-          : 'bg-[#f3f4f8]/95'
+          ? 'bg-[#17191c]/80 backdrop-blur-md border-white/[0.07]'
+          : 'bg-white/75 backdrop-blur-md border-slate-200/80'
       }`}>
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-gradient-to-br from-[#2899f5] to-[#005fb8] rounded-xl flex items-center justify-center shadow-[0_3px_12px_rgba(0,120,212,0.45),inset_0_1px_0_rgba(255,255,255,0.35)]">
-            <Activity className="text-white" size={19} />
-          </div>
-          <div>
-            <span className={`text-[15px] font-bold tracking-tight block leading-none ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
-              Smart<span className="text-[#3b9eff]">Hosto</span>
-            </span>
-            <span className={`text-[10.5px] font-semibold uppercase tracking-wider mt-0.5 block ${isDarkOrFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>
-              SIH Hospitalier
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <div className="hidden md:flex items-center gap-2">
-            <GuideToggleButton variant="pill" theme={theme} />
-            <FestiveToggleButton variant="pill" theme={theme} />
+        <div className="max-w-5xl mx-auto w-full flex items-center justify-between px-4 sm:px-6 h-16">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 bg-[#0b5cad] rounded-xl flex items-center justify-center">
+              <Activity className="text-white" size={18} />
+            </div>
+            <div>
+              <span className={`text-[15px] font-bold tracking-tight block leading-none ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
+                Smart<span className="text-[#0078d4] dark:text-[#60a5fa]">Hosto</span>
+              </span>
+              <span className={`text-[10.5px] font-medium uppercase tracking-wider mt-0.5 block ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-500'}`}>
+                SIH Hospitalier
+              </span>
+            </div>
           </div>
 
-          <button
-            onClick={toggleTheme}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all border cursor-pointer ${
-              isDarkOrFestive
-                ? 'bg-white/[0.06] text-amber-300 border-white/[0.14] hover:bg-white/[0.12]'
-                : 'bg-white text-slate-700 border-slate-300/85 shadow-2xs hover:border-[#0078d4]'
-            }`}
-            title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-          >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <div className="hidden md:flex items-center gap-2">
+              <GuideToggleButton variant="pill" theme={theme} />
+              <FestiveToggleButton variant="pill" theme={theme} />
+            </div>
 
-          <div className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
-            isDarkOrFestive ? 'bg-[#2b2b2e] border-white/[0.14]' : 'bg-white border-slate-300/85'
-          }`}>
             <button
-              onClick={() => setLang('FR')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${lang === 'FR' ? 'bg-[#0078d4] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              onClick={toggleTheme}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors border cursor-pointer ${
+                isDarkOrFestive
+                  ? 'bg-white/[0.05] text-amber-300 border-white/[0.1] hover:bg-white/[0.1]'
+                  : 'bg-white/90 text-slate-600 border-slate-200 hover:border-slate-300'
+              }`}
+              title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
             >
-              FR
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
+
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-lg border ${
+              isDarkOrFestive ? 'bg-white/[0.05] border-white/[0.1]' : 'bg-slate-100/80 border-slate-200'
+            }`}>
+              <button
+                onClick={() => setLang('FR')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${lang === 'FR' ? 'bg-[#0b5cad] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              >
+                FR
+              </button>
+              <button
+                onClick={() => setLang('EN')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${lang === 'EN' ? 'bg-[#0b5cad] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              >
+                EN
+              </button>
+            </div>
+
             <button
-              onClick={() => setLang('EN')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${lang === 'EN' ? 'bg-[#0078d4] text-white' : isDarkOrFestive ? 'text-zinc-400 hover:text-white' : 'text-slate-600'}`}
+              onClick={() => setShowLogin(true)}
+              className="px-4 py-2 bg-[#0b5cad] hover:bg-[#094c90] text-white font-semibold text-xs sm:text-sm rounded-lg transition-colors active:scale-[0.98] cursor-pointer"
             >
-              EN
+              {content.connexion}
             </button>
           </div>
-
-          <button
-            onClick={() => setShowLogin(true)}
-            className="px-5 py-2 bg-[#0078d4] hover:bg-[#106ebe] text-white font-bold text-xs sm:text-sm rounded-xl border border-[#60cdff]/35 shadow-[0_6px_18px_-4px_rgba(0,120,212,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all active:scale-95 cursor-pointer"
-          >
-            {content.connexion}
-          </button>
         </div>
       </nav>
 
-      {/* MAIN SCULPTED FLUENT MICA WORKSPACE FRAME */}
-      <main className="relative z-10 flex-1 flex flex-col px-3 sm:px-5 pb-3 overflow-y-auto custom-scrollbar">
+      {/* MAIN RELAXED GLOBAL CONTAINER (Narrower max-w-5xl, minimal elevation, calm surfaces) */}
+      <main className="relative z-10 flex-1 flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-10">
         <div
-          className={`flex-1 flex flex-col justify-between rounded-[24px] border p-4 sm:p-6 lg:p-7 max-w-[1560px] w-full mx-auto transition-all ${
+          className={`max-w-5xl w-full mx-auto rounded-2xl border p-5 sm:p-8 transition-colors ${
             isFestive
-              ? 'bg-[#091124]/72 backdrop-blur-md border-sky-300/25 shadow-[0_18px_46px_-8px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(253,230,138,0.2)]'
+              ? 'bg-[#091124]/75 backdrop-blur-md border-sky-300/20'
               : theme === 'dark'
-              ? 'bg-[#242426] border-white/[0.16] shadow-[0_18px_48px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.18)]'
-              : 'bg-[#f8f9fc] border-slate-300/85 shadow-[0_14px_38px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_#ffffff]'
+              ? 'bg-[#1e2126]/86 backdrop-blur-md border-white/[0.08]'
+              : 'bg-white/86 backdrop-blur-md border-slate-200/85 shadow-sm'
           }`}
         >
-          {/* ROW 1: ASYMMETRIC 7:5 MICROSOFT STORE FLUENT BENTO SHOWCASE */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch flex-1">
-            {/* LEFT: VIBRANT FLUENT HERO SHOWCASE CARD */}
+          {/* ROW 1: CALM 7:5 EDITORIAL GRID */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* LEFT: RELAXED INSTITUTIONAL HERO CARD */}
             <motion.div
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45 }}
-              className="xl:col-span-7 relative rounded-[22px] overflow-hidden bg-gradient-to-br from-[#0066d6] via-[#0142a8] to-[#00256e] border border-white/[0.24] shadow-[0_20px_48px_-10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.3)] p-7 sm:p-10 flex flex-col justify-between min-h-[360px]"
+              transition={{ duration: 0.4 }}
+              className={`lg:col-span-7 relative rounded-2xl overflow-hidden border p-6 sm:p-8 flex flex-col justify-between min-h-[340px] ${
+                isFestive
+                  ? 'bg-[#0c1b36]/90 border-sky-300/20 text-white'
+                  : theme === 'dark'
+                  ? 'bg-[#152232]/92 border-white/[0.08] text-white'
+                  : 'bg-[#123456] border-[#123456] text-white'
+              }`}
             >
-              {/* Soft ambient lighting inside hero */}
-              <div className="absolute -right-14 -top-14 w-96 h-96 rounded-full bg-white/[0.12] blur-[95px] pointer-events-none" />
-              <div className="absolute left-1/3 bottom-0 w-72 h-72 rounded-full bg-black/25 blur-[95px] pointer-events-none" />
-
-              {/* Top Pills */}
+              {/* Top Pill */}
               <div className="relative z-10 flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-[11px] font-bold text-white uppercase tracking-wider">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-medium text-white/90 tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   {lang === 'FR' ? "Système d'Information Hospitalier (SIH)" : 'Hospital Information System (HIS)'}
                 </span>
                 {isFestive && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold rounded-full border border-amber-200/40 bg-amber-300/15 text-amber-100">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold rounded-full border border-amber-200/35 bg-amber-300/15 text-amber-100">
                     <Sparkles size={12} className="text-amber-300" />
                     {lang === 'FR' ? "Joyeuses Fêtes de fin d'année" : 'Season’s Greetings'}
                   </span>
                 )}
               </div>
 
-              {/* Center Split: Headline + CTA left, Floating Fluent Emblem Orb right */}
-              <div className="relative z-10 flex items-center justify-between gap-6 my-6">
-                <div className="max-w-lg space-y-4">
-                  <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1] drop-shadow-sm">
-                    SmartHosto <span className="text-[#7dd3fc]">SIH</span>
-                  </h1>
-                  <p className="text-sm sm:text-[15.5px] text-white/88 leading-relaxed">
-                    {content.heroDesc}
-                  </p>
+              {/* Center Copy + CTA */}
+              <div className="relative z-10 my-7 max-w-lg space-y-4">
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-[1.15]">
+                  SmartHosto <span className="text-sky-300 font-semibold">SIH</span>
+                </h1>
+                <p className="text-sm sm:text-[15px] text-slate-200/90 leading-relaxed font-normal">
+                  {content.heroDesc}
+                </p>
 
-                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    onClick={() => setShowLogin(true)}
+                    data-guide-title="Connexion au Portail"
+                    data-guide-desc="Ouvre la fenêtre d'authentification sécurisée (PBKDF2) réservée au personnel autorisé de l'établissement."
+                    className="px-5 py-2.5 rounded-lg font-semibold text-sm bg-white text-[#123456] hover:bg-slate-100 transition-colors flex items-center gap-2 cursor-pointer"
+                  >
+                    {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
+                    <ArrowRight size={16} />
+                  </button>
+                  {deferredInstallPrompt && (
                     <button
-                      onClick={() => setShowLogin(true)}
-                      data-guide-title="Connexion au Portail"
-                      data-guide-desc="Ouvre la fenêtre d'authentification sécurisée (PBKDF2) réservée au personnel autorisé de l'établissement."
-                      className="px-7 py-2.5 rounded-xl font-bold text-sm bg-[#3b9eff] hover:bg-[#53abff] text-white border border-white/25 shadow-[0_10px_26px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.35)] transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                      type="button"
+                      onClick={handleInstallApp}
+                      data-guide-title="Installation Bureau (PWA)"
+                      data-guide-desc="Installe SmartHosto en 1 clic comme application Windows autonome dans le Menu Démarrer et la barre des tâches."
+                      className="px-4 py-2.5 rounded-lg font-medium text-sm bg-white/10 hover:bg-white/18 text-white border border-white/20 transition-colors flex items-center gap-2 cursor-pointer"
                     >
-                      {lang === 'FR' ? 'Accéder au Portail Personnel' : 'Open Staff Portal'}
-                      <ArrowRight size={17} />
+                      <Download size={15} />
+                      {lang === 'FR' ? 'Installer sur ce poste' : 'Install Desktop App'}
                     </button>
-                    {deferredInstallPrompt && (
-                      <button
-                        type="button"
-                        onClick={handleInstallApp}
-                        data-guide-title="Installation Bureau (PWA)"
-                        data-guide-desc="Installe SmartHosto en 1 clic comme application Windows autonome dans le Menu Démarrer et la barre des tâches."
-                        className="px-4 py-2.5 rounded-xl font-bold text-sm bg-white/15 hover:bg-white/25 backdrop-blur-md text-white border border-white/25 transition-all flex items-center gap-2 cursor-pointer"
-                      >
-                        <Download size={16} />
-                        {lang === 'FR' ? 'Installer sur ce poste' : 'Install Desktop App'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Iconic Luminous Floating Squircle Emblem */}
-                <div className="hidden md:flex items-center justify-center shrink-0 pr-2">
-                  <div className="w-44 h-44 lg:w-52 lg:h-52 rounded-[44px] bg-gradient-to-br from-[#38bdf8] to-[#0058d6] border border-white/30 shadow-[0_26px_64px_rgba(0,0,0,0.45),inset_0_2px_0_rgba(255,255,255,0.45)] flex flex-col items-center justify-center gap-2">
-                    <Activity size={68} strokeWidth={1.7} className="text-white drop-shadow-md" />
-                    <span className="text-xs font-bold tracking-wider uppercase text-white/95">
-                      SmartHosto
-                    </span>
-                  </div>
+                  )}
                 </div>
               </div>
 
               {/* Bottom Institutional Metadata Strip */}
-              <div className="relative z-10 grid grid-cols-3 gap-2.5 pt-4 border-t border-white/15">
+              <div className="relative z-10 grid grid-cols-3 gap-2.5 pt-4 border-t border-white/12">
                 {[
                   { code: 'DME', label: lang === 'FR' ? 'Circuit Clinique' : 'Clinical Care', sub: lang === 'FR' ? 'Accueil, Consult., Soins' : 'Intake, Consult, Care' },
                   { code: 'LAB', label: lang === 'FR' ? 'Plateau Technique' : 'Diagnostics', sub: lang === 'FR' ? 'Analyses & Pharmacie' : 'Lab & Pharmacy' },
                   { code: 'FIN', label: lang === 'FR' ? 'Gestion & Caisse' : 'Billing & Audit', sub: lang === 'FR' ? 'Facturation & Séjours' : 'Cashier & Stays' },
                 ].map((item, idx) => (
-                  <div key={idx} className="flex items-center gap-2.5 bg-white/[0.1] backdrop-blur-sm rounded-xl p-2.5 border border-white/15">
-                    <span className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center text-[10.5px] font-black text-white shrink-0">
+                  <div key={idx} className="flex items-center gap-2.5 bg-white/[0.06] rounded-xl p-2.5 border border-white/10">
+                    <span className="w-7 h-7 rounded-lg bg-white/12 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
                       {item.code}
                     </span>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">{item.label}</p>
-                      <p className="text-[10.5px] text-white/75 truncate">{item.sub}</p>
+                      <p className="text-xs font-semibold text-white truncate">{item.label}</p>
+                      <p className="text-[10.5px] text-slate-300/80 truncate">{item.sub}</p>
                     </div>
                   </div>
                 ))}
               </div>
             </motion.div>
 
-            {/* RIGHT STACK: OBSIDIAN SPOTLIGHT CARD + 2 VIBRANT FEATURE CARDS */}
+            {/* RIGHT STACK: CLEAN FLAT CARDS */}
             <motion.div
-              initial={{ opacity: 0, y: 14 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.1 }}
-              className="xl:col-span-5 flex flex-col gap-4"
+              transition={{ duration: 0.45, delay: 0.08 }}
+              className="lg:col-span-5 flex flex-col gap-4"
             >
-              {/* Top-Right Obsidian Spotlight (Direct homage to main dashboard spotlight) */}
+              {/* Top-Right Executive AI Card */}
               <div
                 onClick={() => setShowLogin(true)}
-                className="group relative rounded-[22px] overflow-hidden p-6 flex items-center justify-between gap-4 border border-white/[0.22] shadow-[0_18px_42px_-8px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.25)] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 min-h-[195px] bg-[radial-gradient(ellipse_at_top_left,#34353c_0%,#15161a_52%,#08080a_100%)]"
+                className={`group rounded-2xl p-6 flex items-center justify-between gap-4 border cursor-pointer transition-colors min-h-[175px] ${
+                  isDarkOrFestive
+                    ? 'bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.08]'
+                    : 'bg-slate-50/90 hover:bg-slate-100/80 border-slate-200/80'
+                }`}
               >
-                <div className="relative z-10 min-w-0 flex-1">
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                <div className="min-w-0 flex-1">
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-semibold mb-2">
+                    <Sparkles size={11} />
+                    <span>Studio BI IA</span>
+                  </div>
+                  <h2 className={`text-lg font-bold tracking-tight truncate ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
                     {lang === 'FR' ? 'Copilote Direction IA' : 'AI Executive Copilot'}
                   </h2>
-                  <p className="text-xs text-zinc-300 mt-1 leading-relaxed">
+                  <p className={`text-xs mt-1 leading-relaxed ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-600'}`}>
                     {lang === 'FR'
-                      ? 'Studio analytique temps réel, diagrammes live & rapports PDF/Excel.'
-                      : 'Real-time analytics studio, live charts & PDF/Excel reports.'}
+                      ? 'Tableaux de bord temps réel, analyses live & rapports PDF/Excel.'
+                      : 'Real-time dashboards, live analytics & PDF/Excel reports.'}
                   </p>
-                  <div className="mt-4">
-                    <span className="inline-flex items-center justify-center px-6 py-1.5 rounded-lg bg-white/[0.2] group-hover:bg-white/[0.3] backdrop-blur-md text-white text-xs font-semibold transition-colors">
-                      {content.connexion}
-                    </span>
-                  </div>
-                  <div className="mt-4 flex items-center gap-2">
-                    <span className="w-6 h-6 rounded-md bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                      IA
-                    </span>
-                    <span className="text-[11px] text-zinc-400 truncate">
-                      {lang === 'FR' ? 'Synchronisé Firestore 0ms • Audit complet' : '0ms Firestore Sync • Full Audit'}
-                    </span>
+                  <div className="mt-3.5 flex items-center gap-1.5 text-xs font-semibold text-[#0b5cad] dark:text-sky-400">
+                    <span>{content.connexion}</span>
+                    <ArrowRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
                   </div>
                 </div>
 
-                {/* Iconic Crisp White Squircle Tile */}
-                <div className="fluent-spotlight-tile relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] bg-white shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center shrink-0 group-hover:scale-[1.04] transition-transform duration-300">
-                  <LayoutDashboard size={46} strokeWidth={1.8} className="text-[#111318]" />
+                <div className={`w-16 h-16 rounded-2xl border flex items-center justify-center shrink-0 ${
+                  isDarkOrFestive
+                    ? 'bg-white/[0.06] border-white/[0.1] text-sky-300'
+                    : 'bg-white border-slate-200 text-[#123456]'
+                }`}>
+                  <LayoutDashboard size={28} strokeWidth={1.7} />
                 </div>
               </div>
 
-              {/* Bottom 2 Side-by-Side Vibrant Feature Cards */}
+              {/* Bottom 2 Side-by-Side Calm Feature Cards */}
               <div className="grid grid-cols-2 gap-4 flex-1">
                 <div
                   onClick={() => setShowLogin(true)}
-                  className="group relative min-h-[155px] rounded-[20px] overflow-hidden p-5 flex flex-col justify-between bg-gradient-to-br from-[#0d9488] via-[#0f766e] to-[#042f2e] border border-white/[0.22] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all hover:-translate-y-0.5"
+                  className={`group min-h-[145px] rounded-2xl p-5 flex flex-col justify-between border cursor-pointer transition-colors ${
+                    isDarkOrFestive
+                      ? 'bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.08]'
+                      : 'bg-slate-50/90 hover:bg-slate-100/80 border-slate-200/80'
+                  }`}
                 >
-                  <Stethoscope
-                    size={84}
-                    strokeWidth={1.35}
-                    className="absolute -right-3 -top-2 text-white/[0.18] rotate-6 group-hover:scale-110 transition-transform pointer-events-none"
-                  />
-                  <div className="relative z-10 w-9 h-9 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center">
-                    <Stethoscope size={18} className="text-white" />
+                  <div className="w-9 h-9 rounded-xl bg-teal-600/12 text-teal-700 dark:text-teal-300 flex items-center justify-center">
+                    <Stethoscope size={18} />
                   </div>
-                  <div className="relative z-10 mt-auto">
-                    <h3 className="text-[15px] font-bold text-white leading-snug">
+                  <div className="mt-4">
+                    <h3 className={`text-sm font-bold leading-snug ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
                       {lang === 'FR' ? 'Parcours Clinique' : 'Clinical Journey'}
                     </h3>
-                    <p className="text-[11.5px] text-white/80 mt-0.5">
+                    <p className={`text-[11.5px] mt-1 leading-relaxed ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-500'}`}>
                       {lang === 'FR' ? 'Consultations, Urgences, Lits & Maternité' : 'Consults, ER, Beds & Maternity'}
                     </p>
                   </div>
@@ -762,21 +768,20 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
 
                 <div
                   onClick={() => setShowLogin(true)}
-                  className="group relative min-h-[155px] rounded-[20px] overflow-hidden p-5 flex flex-col justify-between bg-gradient-to-br from-[#4f46e5] via-[#3730a3] to-[#17153b] border border-white/[0.22] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all hover:-translate-y-0.5"
+                  className={`group min-h-[145px] rounded-2xl p-5 flex flex-col justify-between border cursor-pointer transition-colors ${
+                    isDarkOrFestive
+                      ? 'bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.08]'
+                      : 'bg-slate-50/90 hover:bg-slate-100/80 border-slate-200/80'
+                  }`}
                 >
-                  <Microscope
-                    size={84}
-                    strokeWidth={1.35}
-                    className="absolute -right-3 -top-2 text-white/[0.18] rotate-6 group-hover:scale-110 transition-transform pointer-events-none"
-                  />
-                  <div className="relative z-10 w-9 h-9 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center">
-                    <Microscope size={18} className="text-white" />
+                  <div className="w-9 h-9 rounded-xl bg-indigo-600/12 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
+                    <Microscope size={18} />
                   </div>
-                  <div className="relative z-10 mt-auto">
-                    <h3 className="text-[15px] font-bold text-white leading-snug">
+                  <div className="mt-4">
+                    <h3 className={`text-sm font-bold leading-snug ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>
                       {lang === 'FR' ? 'Plateau & WhatsApp' : 'Labs & WhatsApp'}
                     </h3>
-                    <p className="text-[11.5px] text-white/80 mt-0.5">
+                    <p className={`text-[11.5px] mt-1 leading-relaxed ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-500'}`}>
                       {lang === 'FR' ? 'Labo, Pharmacie, Caisse & RDV WhatsApp' : 'Lab, Pharmacy, Billing & WhatsApp'}
                     </p>
                   </div>
@@ -785,31 +790,31 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
             </motion.div>
           </div>
 
-          {/* ROW 2: SHINY MICA HIGHLIGHTS BAR */}
+          {/* ROW 2: SUBTLE GLOBAL CAPABILITIES STRIP */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
             {[
-              { icon: Database, color: 'from-[#2899f5] to-[#005fb8]', title: lang === 'FR' ? 'Temps Réel 0ms' : '0ms Real-Time', desc: lang === 'FR' ? 'Cache local & Cloud Firestore' : 'Offline-first & Firestore' },
-              { icon: ShieldCheck, color: 'from-[#10b981] to-[#047857]', title: lang === 'FR' ? 'Sécurité RBAC' : 'RBAC Security', desc: lang === 'FR' ? 'Isolation multi-tenant & PBKDF2' : 'Tenant isolation & PBKDF2' },
-              { icon: Sparkles, color: 'from-[#6366f1] to-[#3730a3]', title: lang === 'FR' ? 'Studio BI IA' : 'AI BI Studio', desc: lang === 'FR' ? 'Graphiques live & PDF exécutifs' : 'Live charts & Executive PDFs' },
-              { icon: MessageSquare, color: 'from-[#059669] to-[#065f46]', title: 'WhatsApp Business', desc: lang === 'FR' ? 'Confirmations RDV & campagnes' : 'Bookings & patient outreach' },
+              { icon: Database, color: 'text-sky-600 dark:text-sky-400 bg-sky-500/10', title: lang === 'FR' ? 'Temps Réel 0ms' : '0ms Real-Time', desc: lang === 'FR' ? 'Cache local & Cloud Firestore' : 'Offline-first & Firestore' },
+              { icon: ShieldCheck, color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10', title: lang === 'FR' ? 'Sécurité RBAC' : 'RBAC Security', desc: lang === 'FR' ? 'Isolation multi-tenant & PBKDF2' : 'Tenant isolation & PBKDF2' },
+              { icon: Sparkles, color: 'text-indigo-600 dark:text-indigo-400 bg-indigo-500/10', title: lang === 'FR' ? 'Studio BI IA' : 'AI BI Studio', desc: lang === 'FR' ? 'Graphiques live & PDF exécutifs' : 'Live charts & Executive PDFs' },
+              { icon: MessageSquare, color: 'text-teal-600 dark:text-teal-400 bg-teal-500/10', title: 'WhatsApp Business', desc: lang === 'FR' ? 'Confirmations RDV & campagnes' : 'Bookings & patient outreach' },
             ].map((feat, idx) => {
               const FeatIcon = feat.icon;
               return (
                 <div
                   key={idx}
-                  className={`flex items-center gap-3 p-3.5 rounded-[18px] border transition-all ${
+                  className={`flex items-center gap-3 p-3.5 rounded-xl border transition-colors ${
                     isFestive
-                      ? 'bg-[#0e1933]/85 border-sky-300/25 shadow-[0_8px_22px_-6px_rgba(2,6,23,0.75),inset_0_1px_0_rgba(253,230,138,0.18)]'
+                      ? 'bg-[#0e1933]/75 border-sky-300/18'
                       : theme === 'dark'
-                      ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.16] shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.2)]'
-                      : 'bg-white border-slate-300/85 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
+                      ? 'bg-white/[0.03] border-white/[0.07]'
+                      : 'bg-slate-50/70 border-slate-200/75'
                   }`}
                 >
-                  <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${feat.color} flex items-center justify-center text-white shrink-0 shadow-[0_4px_12px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.3)]`}>
-                    <FeatIcon size={18} />
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${feat.color}`}>
+                    <FeatIcon size={17} />
                   </div>
                   <div className="min-w-0">
-                    <p className={`text-xs font-bold truncate ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>{feat.title}</p>
+                    <p className={`text-xs font-semibold truncate ${isDarkOrFestive ? 'text-white' : 'text-slate-900'}`}>{feat.title}</p>
                     <p className={`text-[11px] truncate ${isDarkOrFestive ? 'text-zinc-400' : 'text-slate-500'}`}>{feat.desc}</p>
                   </div>
                 </div>
@@ -818,13 +823,13 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
           </div>
 
           {/* COMPACT FOOTER INSIDE FRAME */}
-          <div className={`mt-4 pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
-            isDarkOrFestive ? 'border-white/[0.1] text-zinc-400' : 'border-slate-200/90 text-slate-500'
+          <div className={`mt-5 pt-3.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+            isDarkOrFestive ? 'border-white/[0.08] text-zinc-400' : 'border-slate-200/80 text-slate-500'
           }`}>
             <span>{content.footerDesc}</span>
-            <span className="inline-flex items-center gap-2 font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className={isDarkOrFestive ? 'text-zinc-200' : 'text-slate-700'}>
+            <span className="inline-flex items-center gap-2 font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className={isDarkOrFestive ? 'text-zinc-300' : 'text-slate-700'}>
                 {lang === 'FR' ? 'Système Opérationnel' : 'System Operational'}
               </span>
             </span>
