@@ -361,10 +361,8 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
                     {/* Export & Share Bar on every BI Analyst response */}
                     <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-bold text-slate-400">
-                        {msg.engine === 'nemotron'
-                          ? `⚡ NVIDIA Nemotron (${(msg.modelUsed || 'nemotron-3.5-super-vl-120b-a12b').split('/').pop()})`
-                          : msg.engine === 'gemini'
-                          ? '✨ Gemini BI Live'
+                        {msg.engine === 'nemotron' || msg.engine === 'gemini'
+                          ? '✨ Analyste BI IA Live'
                           : '📊 Moteur BI Temps Réel'}{' '}
                         • {msg.timestamp}
                       </span>

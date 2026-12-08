@@ -9,11 +9,14 @@ import {
   FileDown,
   Loader2,
   Trash2,
+  BarChart3,
+  CheckCircle2,
+  Database,
 } from 'lucide-react';
 import {
   StudioChatMessage,
   StudioWidget,
-} from '../../types/studioWorkspace';
+} from '../../src/types/studioWorkspace';
 import { downloadStudioDocument } from '../../src/utils/liveQueryEngine';
 
 interface StudioFloatingAssistantProps {
@@ -24,6 +27,7 @@ interface StudioFloatingAssistantProps {
   messages: StudioChatMessage[];
   onClearMessages: () => void;
   isThinking: boolean;
+  activePrompt?: string;
   onSendPrompt: (text: string) => void;
 }
 
@@ -42,12 +46,51 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
   messages,
   onClearMessages,
   isThinking,
+  activePrompt = '',
   onSendPrompt,
 }) => {
   const [isOpen, setIsOpen] = useState(true);
   const [isWide, setIsWide] = useState(false);
   const [input, setInput] = useState('');
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const loadingSteps = React.useMemo(() => {
+    const q = String(activePrompt || '').toLowerCase();
+    if (/(pdf|excel|xlsx|word|docx|csv|rapport|export|télécharge)/i.test(q)) {
+      return [
+        { title: 'Lecture de la base temps réel...', desc: 'Collecte des données certifiées de l’établissement' },
+        { title: 'Consolidation des indicateurs...', desc: 'Vérification des montants, volumes et statuts' },
+        { title: 'Mise en forme du rapport...', desc: 'Préparation de votre document téléchargeable' },
+      ];
+    }
+    if (/(graphique|diagramme|donut|anneau|camembert|courbe|barre|tableau|kpi|widget|ajoute|crée|cree|create|add|chart)/i.test(q)) {
+      return [
+        { title: 'Interrogation de la base de données...', desc: 'Récupération des chiffres réels en direct' },
+        { title: 'Calcul de la répartition...', desc: 'Agrégation et contrôle de cohérence des données' },
+        { title: 'Création du diagramme...', desc: 'Assemblage de votre visualisation interactive' },
+      ];
+    }
+    return [
+      { title: 'Lecture du snapshot temps réel...', desc: 'Synchronisation avec les données de l’établissement' },
+      { title: 'Analyse en cours...', desc: 'Croisement des indicateurs cliniques et financiers' },
+      { title: 'Rédaction de la réponse...', desc: 'Finalisation de la synthèse pour votre direction' },
+    ];
+  }, [activePrompt]);
+
+  useEffect(() => {
+    if (!isThinking) {
+      setLoadingStepIdx(0);
+      return;
+    }
+    setLoadingStepIdx(0);
+    const t1 = window.setTimeout(() => setLoadingStepIdx(1), 1100);
+    const t2 = window.setTimeout(() => setLoadingStepIdx(2), 2500);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isThinking, activePrompt]);
 
   useEffect(() => {
     if (targetWidget && !isOpen) {
@@ -189,17 +232,21 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                   )}
                 </div>
 
-                {/* Tool action badges */}
+                {/* Human-friendly action badges (Diagramme créé, Document généré, etc.) */}
                 {m.toolBadges && m.toolBadges.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {m.toolBadges.map((b, i) => (
-                      <span
-                        key={i}
-                        className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-[10px] font-bold"
-                      >
-                        ✓ {b}
-                      </span>
-                    ))}
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {m.toolBadges.map((b, i) => {
+                      const isDiagram = /diagramme|indicateur|tableau|bloc/i.test(b);
+                      return (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/14 border border-emerald-500/25 text-emerald-600 dark:text-emerald-300 text-[10.5px] font-bold"
+                        >
+                          {isDiagram ? <BarChart3 size={11} className="shrink-0" /> : <CheckCircle2 size={11} className="shrink-0" />}
+                          <span>{b}</span>
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -235,9 +282,36 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
 
         {isThinking && (
           <div className="flex justify-start">
-            <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-500/10 text-blue-600 dark:text-sky-300 text-xs font-bold">
-              <Loader2 size={13} className="animate-spin" />
-              <span>Exécution en cours...</span>
+            <div
+              className={`max-w-[92%] rounded-2xl px-3.5 py-3 border flex items-start gap-2.5 ${
+                isDark
+                  ? 'bg-[#141f34] border-blue-400/25 text-slate-100'
+                  : 'bg-blue-50/80 border-blue-200/90 text-slate-800'
+              }`}
+            >
+              <div className="w-7 h-7 rounded-xl bg-blue-600/15 text-blue-600 dark:text-sky-300 flex items-center justify-center shrink-0 mt-0.5">
+                {loadingStepIdx === 0 ? (
+                  <Database size={14} className="animate-pulse" />
+                ) : (
+                  <Loader2 size={14} className="animate-spin" />
+                )}
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-extrabold text-blue-600 dark:text-sky-300">
+                    {loadingSteps[Math.min(loadingStepIdx, loadingSteps.length - 1)].title}
+                  </span>
+                </div>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
+                  {loadingSteps[Math.min(loadingStepIdx, loadingSteps.length - 1)].desc}
+                </p>
+                <div className="h-1 w-36 rounded-full bg-blue-500/15 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-700"
+                    style={{ width: `${loadingStepIdx === 0 ? 35 : loadingStepIdx === 1 ? 68 : 90}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         )}

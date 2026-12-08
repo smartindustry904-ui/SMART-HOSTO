@@ -204,6 +204,15 @@ export async function runStudioAiTurn(params: {
   const q = trimmed.toLowerCase();
   const toolBadges: string[] = [];
 
+  const buildFriendlyCreatedBadge = (wType: StudioWidgetType, title: string) => {
+    if (wType === 'chart' || wType === 'composite_board') return `Diagramme créé : ${title}`;
+    if (wType === 'table') return `Tableau créé : ${title}`;
+    if (wType === 'kpi_single' || wType === 'kpi_group') return `Indicateur créé : ${title}`;
+    return `Bloc créé : ${title}`;
+  };
+
+  let latestSnapshotRef: Awaited<ReturnType<typeof fetchLiveHospitalBiSnapshot>> | null = null;
+
   const executeToolCall = async (
     name: string,
     args: Record<string, any>
@@ -211,33 +220,85 @@ export async function runStudioAiTurn(params: {
     if (name === 'create_widget') {
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
       const wType = (args.type as StudioWidgetType) || 'chart';
+      const titleStr = String(args.title || 'Nouveau Diagramme Live');
+      const combinedText = `${trimmed} ${titleStr}`.toLowerCase();
+
+      // Smart DB consistency safeguard for hospital beds & stock distribution
+      const isBedDistribution =
+        entity === 'hospitalisations' &&
+        (args.groupBy === 'statut' ||
+          /(occup|libre|disponib|répartition|repartition|statut|etat|état|donut|anneau|camembert|pie)/i.test(combinedText));
+
+      const resolvedGroupBy = isBedDistribution
+        ? 'statut'
+        : args.groupBy || (/(statut|état|etat|rupture|disponib)/i.test(combinedText) ? 'statut' : 'service');
+
+      // When showing a distribution (e.g. occupied vs free beds), do NOT restrict to a single status!
+      const resolvedStatut = isBedDistribution && /(occup.*libre|libre.*occup|répartition|repartition|tous|all)/i.test(combinedText)
+        ? undefined
+        : args.statut;
+
+      const resolvedDateRange: LiveQueryDateRange =
+        entity === 'hospitalisations' || entity === 'pharmacie_stock'
+          ? 'ALL'
+          : (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS';
+
       const agg = args.agg || (entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT');
+
+      // Build verified DB fallback series from live snapshot so widget NEVER disagrees with assistant's real figures
+      let fallbackChartRows: { name: string; value: number }[] | undefined;
+      if (Array.isArray(args.fallbackSeries) && args.fallbackSeries.length > 0) {
+        fallbackChartRows = args.fallbackSeries
+          .filter((r: any) => r && r.name !== undefined && Number.isFinite(Number(r.value)))
+          .map((r: any) => ({ name: String(r.name), value: Number(r.value) }));
+      } else if (latestSnapshotRef) {
+        if (entity === 'hospitalisations' && isBedDistribution && latestSnapshotRef.clinical.bedsTotal > 0) {
+          const occ = latestSnapshotRef.clinical.bedsOccupied;
+          const free = Math.max(0, latestSnapshotRef.clinical.bedsTotal - occ);
+          fallbackChartRows = [
+            { name: 'Lits occupés', value: occ },
+            { name: 'Lits libres', value: free },
+          ];
+        } else if (entity === 'factures' && latestSnapshotRef.finance.revenueByService30d.length > 0) {
+          fallbackChartRows = latestSnapshotRef.finance.revenueByService30d.map((s) => ({
+            name: s.service,
+            value: s.amount,
+          }));
+        } else if (entity === 'labo_examens' && latestSnapshotRef.diagnosticsAndStock.topLabExams.length > 0) {
+          fallbackChartRows = latestSnapshotRef.diagnosticsAndStock.topLabExams.map((e) => ({
+            name: e.name,
+            value: e.count,
+          }));
+        }
+      }
+
       const created = actions.createWidget({
         type: wType,
-        title: args.title || 'Nouveau Widget Live',
-        subtitle: args.subtitle || `Données temps réel (${entity})`,
+        title: titleStr,
+        subtitle: args.subtitle || (entity === 'hospitalisations' ? 'Données temps réel • Lits' : `Données temps réel`),
         footerLabel: args.footerLabel,
         colSpan: sanitizeColSpan(args.colSpan, wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
-        chartVariant: (args.chartVariant as StudioChartVariant) || 'bar',
+        chartVariant: (args.chartVariant as StudioChartVariant) || detectChartVariant(trimmed) || 'bar',
         valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
         markdownContent: args.markdownContent,
+        fallbackChartRows,
         querySpec:
           wType === 'text_board'
             ? undefined
             : {
                 entity,
-                metrics: [{ field: 'montant', agg, alias: args.title || 'total' }],
-                groupBy: [args.groupBy || 'service'],
+                metrics: [{ field: 'montant', agg, alias: titleStr || 'total' }],
+                groupBy: [resolvedGroupBy],
                 filters: {
-                  dateRange: (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS',
-                  ...(args.statut ? { statut: args.statut } : {}),
+                  dateRange: resolvedDateRange,
+                  ...(resolvedStatut ? { statut: resolvedStatut } : {}),
                 },
                 orderBy: { field: 'total', dir: 'DESC' },
                 limit: 8,
               },
       });
-      toolBadges.push(`create_widget: ${created.title}`);
-      return { confirmation: `Widget **« ${created.title} »** ajouté en temps réel sur votre canevas.` };
+      toolBadges.push(buildFriendlyCreatedBadge(wType, created.title));
+      return { confirmation: `Diagramme **« ${created.title} »** créé en temps réel.` };
     }
     if (name === 'update_widget') {
       const wid = args.widgetId || targetWidget?.id;
@@ -250,9 +311,10 @@ export async function runStudioAiTurn(params: {
         if (args.chartVariant) patch.chartVariant = args.chartVariant;
         if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
         if (args.markdownContent) patch.markdownContent = args.markdownContent;
-        if (existing.querySpec && (args.dateRange || args.statut)) {
+        if (existing.querySpec && (args.dateRange || args.statut || args.groupBy)) {
           patch.querySpec = {
             ...existing.querySpec,
+            ...(args.groupBy ? { groupBy: [args.groupBy] } : {}),
             filters: {
               ...(existing.querySpec.filters || {}),
               ...(args.dateRange ? { dateRange: args.dateRange } : {}),
@@ -261,7 +323,7 @@ export async function runStudioAiTurn(params: {
           };
         }
         actions.updateWidget(existing.id, patch);
-        toolBadges.push(`update_widget: ${existing.title}`);
+        toolBadges.push(`Diagramme mis à jour : ${existing.title}`);
         return { confirmation: `Widget **« ${existing.title} »** mis à jour.` };
       }
       return {};
@@ -275,7 +337,7 @@ export async function runStudioAiTurn(params: {
           args.colSpan ? sanitizeColSpan(args.colSpan, existing.colSpan) : undefined,
           args.position
         );
-        toolBadges.push(`move_resize: ${existing.title}`);
+        toolBadges.push(`Disposition ajustée : ${existing.title}`);
         return { confirmation: `Position/largeur de **« ${existing.title} »** ajustée.` };
       }
       return {};
@@ -285,7 +347,7 @@ export async function runStudioAiTurn(params: {
       const existing = widgets.find((w) => w.id === wid);
       if (existing) {
         actions.deleteWidget(existing.id);
-        toolBadges.push(`delete_widget: ${existing.title}`);
+        toolBadges.push(`Supprimé : ${existing.title}`);
         return { confirmation: `Widget **« ${existing.title} »** supprimé du canevas.` };
       }
       return {};
@@ -303,7 +365,7 @@ export async function runStudioAiTurn(params: {
         hospitalName,
         collectionsData,
       });
-      toolBadges.push(`generate_document: .${format}`);
+      toolBadges.push(`Document généré (.${format})`);
       return {
         doc: docResult,
         confirmation: `Votre fichier **${docResult.filename}** a été généré avec les données temps réel.`,
@@ -315,7 +377,10 @@ export async function runStudioAiTurn(params: {
         entity,
         metrics: [{ field: 'montant', agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT', alias: 'total' }],
         groupBy: [args.groupBy || 'service'],
-        filters: { dateRange: args.dateRange || 'LAST_30_DAYS', ...(args.statut ? { statut: args.statut } : {}) },
+        filters: {
+          dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' ? 'ALL' : args.dateRange || 'LAST_30_DAYS',
+          ...(args.statut ? { statut: args.statut } : {}),
+        },
         orderBy: { field: 'total', dir: 'DESC' },
         limit: 6,
       };
@@ -325,7 +390,7 @@ export async function runStudioAiTurn(params: {
         .slice(0, 5)
         .map((r) => `- **${r.name}** : ${isMoney ? fmtFCFA(r.value) : r.value}`)
         .join('\n');
-      toolBadges.push(`query_live_analytics: ${entity}`);
+      toolBadges.push(`Données temps réel vérifiées`);
       return {
         confirmation: `Voici les chiffres temps réel (**${entity}** — ${qRes.totalCount} enregistrements) :\n- **Total :** ${
           isMoney ? fmtFCFA(qRes.primaryValue) : qRes.primaryValue
@@ -335,9 +400,10 @@ export async function runStudioAiTurn(params: {
     return {};
   };
 
-  // 0. PRIMARY ENGINE: NVIDIA Nemotron 3.5 via SmartHosto Cloud Run Backend (/api/ai/bi-analyst)
+  // 0. PRIMARY ENGINE: Cloud Run AI Backend (/api/ai/bi-analyst)
   try {
     const liveSnap = await fetchLiveHospitalBiSnapshot(tenantId, hospitalName);
+    latestSnapshotRef = liveSnap;
     const canvasSummary = widgets.map((w) => ({
       id: w.id,
       type: w.type,
@@ -355,7 +421,7 @@ CONTEXTE DU CANEVAS STUDIO (12 colonnes) :
 - Widgets actuels : ${JSON.stringify(canvasSummary)}
 - Widget ciblé (@Widget) : ${targetWidget ? JSON.stringify({ id: targetWidget.id, type: targetWidget.type, title: targetWidget.title, colSpan: targetWidget.colSpan, chartVariant: targetWidget.chartVariant, footerLabel: targetWidget.footerLabel, entity: targetWidget.querySpec?.entity }) : 'AUCUN'}
 
-RÈGLES D'EXÉCUTION :
+RÈGLES D'EXÉCUTION STRICTES :
 1. Si l'utilisateur te salue ("hey", "bonjour", "merci") ou pose une question d'analyse/chiffres sans demander de modifier le canevas ni de fichier téléchargeable, réponds directement et naturellement en texte clair (avec les vrais chiffres du snapshot) SANS bloc JSON.
 2. Si l'utilisateur demande d'AJOUTER, MODIFIER (ex: titre, légende/label en bas footerLabel, type de graphique, période), REDIMENSIONNER/DÉPLACER ou SUPPRIMER un widget, OU de GÉNÉRER UN FICHIER TÉLÉCHARGEABLE (pdf, xlsx, docx, csv), inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` au format :
 \`\`\`studio_tool
@@ -367,15 +433,18 @@ RÈGLES D'EXÉCUTION :
     "title": "Titre",
     "subtitle": "Sous-titre optionnel",
     "footerLabel": "Texte/légende explicative affichée en bas du widget",
-    "colSpan": 3,
+    "colSpan": 6,
     "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
     "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite",
+    "groupBy": "service | statut | agent | jour",
+    "agg": "COUNT | SUM | AVG",
     "dateRange": "TODAY | LAST_7_DAYS | LAST_30_DAYS | ALL",
     "position": "top | bottom | up | down",
     "format": "pdf | xlsx | docx | csv"
   }
 }
 \`\`\`
+3. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".
 
 MESSAGE UTILISATEUR :
 ${trimmed}`;
@@ -412,8 +481,8 @@ ${trimmed}`;
               }
             }
             return {
-              reply: visibleText || confirmations.join('\n\n') || 'Action exécutée via NVIDIA Nemotron.',
-              toolBadges: toolBadges.length > 0 ? toolBadges : ['NVIDIA Nemotron 3.5'],
+              reply: visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
+              toolBadges,
               document: generatedDoc,
             };
           } catch (parseErr) {
@@ -424,13 +493,13 @@ ${trimmed}`;
         if (visibleText) {
           return {
             reply: visibleText,
-            toolBadges: [`NVIDIA Nemotron (${String(bData.modelUsed || '3.5').split('/').pop()})`],
+            toolBadges: [],
           };
         }
       }
     }
   } catch (cloudErr) {
-    console.warn('Cloud Run NVIDIA Nemotron Studio endpoint fallback:', cloudErr);
+    console.warn('Cloud Run Studio endpoint fallback:', cloudErr);
   }
 
   // 0b. Direct NVIDIA NIM fallback if local NVIDIA key is set
@@ -496,7 +565,7 @@ Rules:
           const cleanText = String(msg?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
           if (calls.length === 0 && cleanText) {
-            return { reply: cleanText, toolBadges: [`nemotron: ${model.split('/').pop()}`] };
+            return { reply: cleanText, toolBadges: [] };
           }
 
           if (calls.length > 0) {
@@ -513,7 +582,7 @@ Rules:
               if (r.confirmation) confirmations.push(r.confirmation);
             }
             return {
-              reply: cleanText || confirmations.join('\n\n') || 'Action exécutée via NVIDIA Nemotron.',
+              reply: cleanText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
               toolBadges,
               document: generatedDoc,
             };
@@ -563,119 +632,9 @@ Règles :
 
         for (const p of fnCalls) {
           const { name, args = {} } = p.functionCall;
-          if (name === 'create_widget') {
-            const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
-            const wType = (args.type as StudioWidgetType) || 'chart';
-            const agg = args.agg || (entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT');
-            const created = actions.createWidget({
-              type: wType,
-              title: args.title || 'Nouveau Widget Live',
-              subtitle: args.subtitle || `Données temps réel (${entity})`,
-              colSpan: sanitizeColSpan(args.colSpan, wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
-              chartVariant: (args.chartVariant as StudioChartVariant) || 'bar',
-              valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
-              markdownContent: args.markdownContent,
-              querySpec:
-                wType === 'text_board'
-                  ? undefined
-                  : {
-                      entity,
-                      metrics: [{ field: 'montant', agg, alias: args.title || 'total' }],
-                      groupBy: [args.groupBy || 'service'],
-                      filters: {
-                        dateRange: (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS',
-                        ...(args.statut ? { statut: args.statut } : {}),
-                      },
-                      orderBy: { field: 'total', dir: 'DESC' },
-                      limit: 8,
-                    },
-            });
-            toolBadges.push(`create_widget: ${created.title}`);
-            confirmations.push(`Widget **« ${created.title} »** ajouté en temps réel sur votre canevas.`);
-          } else if (name === 'update_widget') {
-            const wid = args.widgetId || targetWidget?.id;
-            const existing = widgets.find((w) => w.id === wid);
-            if (existing) {
-              const patch: Partial<StudioWidget> = {};
-              if (args.title) patch.title = args.title;
-              if (args.subtitle) patch.subtitle = args.subtitle;
-              if (args.footerLabel) patch.footerLabel = args.footerLabel;
-              if (args.chartVariant) patch.chartVariant = args.chartVariant;
-              if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
-              if (args.markdownContent) patch.markdownContent = args.markdownContent;
-              if (existing.querySpec && (args.dateRange || args.statut)) {
-                patch.querySpec = {
-                  ...existing.querySpec,
-                  filters: {
-                    ...(existing.querySpec.filters || {}),
-                    ...(args.dateRange ? { dateRange: args.dateRange } : {}),
-                    ...(args.statut ? { statut: args.statut } : {}),
-                  },
-                };
-              }
-              actions.updateWidget(existing.id, patch);
-              toolBadges.push(`update_widget: ${existing.title}`);
-              confirmations.push(`Widget **« ${existing.title} »** mis à jour.`);
-            }
-          } else if (name === 'move_resize_widget') {
-            const wid = args.widgetId || targetWidget?.id;
-            const existing = widgets.find((w) => w.id === wid);
-            if (existing) {
-              actions.moveResizeWidget(
-                existing.id,
-                args.colSpan ? sanitizeColSpan(args.colSpan, existing.colSpan) : undefined,
-                args.position
-              );
-              toolBadges.push(`move_resize: ${existing.title}`);
-              confirmations.push(`Position/largeur de **« ${existing.title} »** ajustée.`);
-            }
-          } else if (name === 'delete_widget') {
-            const wid = args.widgetId || targetWidget?.id;
-            const existing = widgets.find((w) => w.id === wid);
-            if (existing) {
-              actions.deleteWidget(existing.id);
-              toolBadges.push(`delete_widget: ${existing.title}`);
-              confirmations.push(`Widget **« ${existing.title} »** supprimé du canevas.`);
-            }
-          } else if (name === 'generate_document') {
-            const format = (args.format as StudioExportFormat) || 'pdf';
-            const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
-            const dateRange = (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS';
-            const docResult = await buildLiveDocumentAttachment({
-              format,
-              title: args.title || `Rapport ${entity}`,
-              entity,
-              dateRange,
-              tenantId,
-              hospitalName,
-              collectionsData,
-            });
-            generatedDoc = docResult;
-            toolBadges.push(`generate_document: .${format}`);
-            confirmations.push(`Votre fichier **${docResult.filename}** a été généré avec les données temps réel.`);
-          } else if (name === 'query_live_analytics') {
-            const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
-            const spec: LiveQuerySpec = {
-              entity,
-              metrics: [{ field: 'montant', agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT', alias: 'total' }],
-              groupBy: [args.groupBy || 'service'],
-              filters: { dateRange: args.dateRange || 'LAST_30_DAYS', ...(args.statut ? { statut: args.statut } : {}) },
-              orderBy: { field: 'total', dir: 'DESC' },
-              limit: 6,
-            };
-            const qRes = executeLiveQuerySpec(spec, collectionsData);
-            const isMoney = entity === 'factures' || entity === 'comptabilite';
-            const topLines = qRes.chartRows
-              .slice(0, 5)
-              .map((r) => `- **${r.name}** : ${isMoney ? fmtFCFA(r.value) : r.value}`)
-              .join('\n');
-            toolBadges.push(`query_live_analytics: ${entity}`);
-            confirmations.push(
-              `Voici les chiffres temps réel (**${entity}** — ${qRes.totalCount} enregistrements) :\n- **Total :** ${
-                isMoney ? fmtFCFA(qRes.primaryValue) : qRes.primaryValue
-              }\n${topLines || '- Aucune donnée sur cette période.'}`
-            );
-          }
+          const r = await executeToolCall(name, args);
+          if (r.doc) generatedDoc = r.doc;
+          if (r.confirmation) confirmations.push(r.confirmation);
         }
 
         return {
@@ -709,7 +668,7 @@ Règles :
       reply: isEnglish
         ? `Widget **"${targetWidget.title}"** has been removed from your canvas.`
         : `Le widget **« ${targetWidget.title} »** a été supprimé du canevas.`,
-      toolBadges: [`delete_widget: ${targetWidget.title}`],
+      toolBadges: [`Supprimé : ${targetWidget.title}`],
     };
   }
 
@@ -731,7 +690,7 @@ Règles :
       reply: isEnglish
         ? `Updated **"${targetWidget.title}"** layout (${desiredSpan ? `width ${Math.round((desiredSpan / 12) * 100)}%` : ''}${desiredSpan && desiredPos ? ', ' : ''}${desiredPos ? `position: ${desiredPos}` : ''}).`
         : `Le widget **« ${targetWidget.title} »** a été mis à jour (${desiredSpan ? `largeur ${Math.round((desiredSpan / 12) * 100)}%` : ''}${desiredSpan && desiredPos ? ', ' : ''}${desiredPos ? `position: ${desiredPos}` : ''}).`,
-      toolBadges: [`move_resize: ${targetWidget.title}`],
+      toolBadges: [`Disposition ajustée : ${targetWidget.title}`],
     };
   }
 
@@ -796,7 +755,7 @@ Règles :
         reply: isEnglish
           ? `Updated **"${targetWidget.title}"** (${changes.join(', ')}).`
           : `Widget **« ${targetWidget.title} »** mis à jour (${changes.join(', ')}).`,
-        toolBadges: [`update_widget: ${targetWidget.title}`],
+        toolBadges: [`Diagramme mis à jour : ${targetWidget.title}`],
       };
     }
   }
@@ -823,7 +782,7 @@ Règles :
     });
     return {
       reply: `J'ai généré votre document **${docAtt.filename}** à partir des données temps réel de **${hospitalName}**. Cliquez sur la carte ci-dessous pour le télécharger.`,
-      toolBadges: [`generate_document: .${format}`],
+      toolBadges: [`Document généré (.${format})`],
       document: docAtt,
     };
   }
@@ -855,8 +814,15 @@ Règles :
     let statutFilter: string | undefined;
     let customTitle: string | undefined;
 
+    const isBedSplit =
+      entity === 'hospitalisations' &&
+      (/(occup.*libre|libre.*occup|répartition|repartition|donut|anneau|camembert|pie)/i.test(q));
+
     if (entity === 'hospitalisations') {
-      if (/(libre|free|available|dispo)/i.test(q)) {
+      if (isBedSplit) {
+        statutFilter = undefined;
+        customTitle = isEnglish ? 'Bed Distribution (Occupied / Free)' : 'Répartition des Lits (Occupés / Libres)';
+      } else if (/(libre|free|available|dispo)/i.test(q)) {
         statutFilter = 'LIBRE';
         customTitle = isEnglish ? 'Available Beds' : 'Lits Disponibles';
       } else if (/(occup|pris)/i.test(q)) {
@@ -894,7 +860,7 @@ Règles :
         : {
             entity,
             metrics: [{ field: 'montant', agg: isMoney ? 'SUM' : 'COUNT', alias: 'total' }],
-            groupBy: ['service'],
+            groupBy: [isBedSplit ? 'statut' : 'service'],
             filters: {
               dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' ? 'ALL' : dateRange,
               ...(statutFilter ? { statut: statutFilter } : {}),
@@ -906,9 +872,9 @@ Règles :
 
     return {
       reply: isEnglish
-        ? `Created **"${created.title}"** as a floating preview card! Drag and drop it anywhere on your canvas (or click a placement slot) and all other widgets will align automatically.`
-        : `J'ai préparé le widget flottant **« ${created.title} »** ! Glissez-le où vous souhaitez sur le canevas (ou cliquez sur un emplacement) : tous les autres éléments s'aligneront automatiquement.`,
-      toolBadges: [`create_widget: ${created.title}`],
+        ? `Created **"${created.title}"** as a floating preview card! Drag it anywhere on screen or place it onto your canvas.`
+        : `J'ai préparé le diagramme flottant **« ${created.title} »** ! Vous pouvez le déplacer librement à l'écran ou le placer sur votre canevas.`,
+      toolBadges: [buildFriendlyCreatedBadge(wType, created.title)],
     };
   }
 
@@ -919,14 +885,14 @@ Règles :
     const free = Math.max(0, snap.clinical.bedsTotal - snap.clinical.bedsOccupied);
     return {
       reply: `**Occupation des lits (${hospitalName}) :**\n- **Lits libres :** ${free} / ${snap.clinical.bedsTotal}\n- **Lits occupés :** ${snap.clinical.bedsOccupied} (${snap.clinical.occupancyRatePct}%)\n- **Patients hospitalisés actifs :** ${snap.clinical.activeInpatients}`,
-      toolBadges: ['query_live_analytics: hospitalisations'],
+      toolBadges: ['Données temps réel vérifiées'],
     };
   }
   if (entity === 'pharmacie_stock') {
     const rupt = snap.diagnosticsAndStock.outOfStockItems.map((i) => `- **${i.name}** (stock 0)`).join('\n');
     return {
       reply: `**État Pharmacie (${snap.diagnosticsAndStock.inventoryCount} références) :**\n- **Ruptures totales :** ${snap.diagnosticsAndStock.outOfStockItems.length}\n- **Seuil critique :** ${snap.diagnosticsAndStock.lowStockItems.length}\n${rupt || '- Aucune rupture actuellement.'}`,
-      toolBadges: ['query_live_analytics: pharmacie_stock'],
+      toolBadges: ['Données temps réel vérifiées'],
     };
   }
 
@@ -937,7 +903,7 @@ Règles :
 
   return {
     reply: `**Synthèse Temps Réel — ${hospitalName} :**\n- **Recettes Aujourd'hui :** ${fmtFCFA(snap.finance.revenueToday)} | **7 jours :** ${fmtFCFA(snap.finance.revenue7d)} | **30 jours :** ${fmtFCFA(snap.finance.revenue30d)}\n- **En attente Caisse :** ${fmtFCFA(snap.finance.pendingCaisseAmount)} (${snap.finance.pendingCaisseCount} dossiers)\n- **Cycles patients actifs :** ${snap.clinical.activeVisitCycles} • **Lits :** ${snap.clinical.bedsOccupied}/${snap.clinical.bedsTotal}\n${topSvc ? `\n**Top services (30j) :**\n${topSvc}` : ''}`,
-    toolBadges: ['query_live_analytics: overview'],
+    toolBadges: ['Données temps réel vérifiées'],
   };
 }
 

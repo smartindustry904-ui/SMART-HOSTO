@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   Sparkles,
@@ -7,10 +7,10 @@ import {
   LayoutGrid,
   RotateCcw,
   Radio,
-  KeyRound,
   X,
   ArrowDownToLine,
   ArrowUpToLine,
+  Move,
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import {
@@ -151,6 +151,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [activePromptText, setActivePromptText] = useState('');
   const [nvidiaApiKey, setNvidiaApiKey] = useState<string>(() => {
     try {
       return localStorage.getItem('smart_hosto_nvidia_key') || '';
@@ -166,7 +167,59 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       return '';
     }
   });
-  const [showKeyInput, setShowKeyInput] = useState(false);
+
+  // Freely draggable position for the Floating Generated Widget card
+  const [floatingPos, setFloatingPos] = useState<{ x: number; y: number } | null>(null);
+  const [isDraggingFloat, setIsDraggingFloat] = useState(false);
+  const floatCardRef = useRef<HTMLDivElement | null>(null);
+  const floatDragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+
+  useEffect(() => {
+    if (pendingWidget) {
+      const cardW = Math.min(460, Math.max(320, window.innerWidth - 32));
+      setFloatingPos({
+        x: Math.max(16, Math.round((window.innerWidth - cardW) / 2)),
+        y: 84,
+      });
+    } else {
+      setFloatingPos(null);
+      setIsDraggingFloat(false);
+    }
+  }, [pendingWidget?.id]);
+
+  useEffect(() => {
+    if (!isDraggingFloat) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      const rect = floatCardRef.current?.getBoundingClientRect();
+      const cardW = rect?.width || 440;
+      const cardH = rect?.height || 360;
+      const maxX = Math.max(12, window.innerWidth - cardW - 12);
+      const maxY = Math.max(12, window.innerHeight - Math.min(cardH, 160) - 12);
+      const nextX = Math.min(maxX, Math.max(12, e.clientX - floatDragOffsetRef.current.dx));
+      const nextY = Math.min(maxY, Math.max(12, e.clientY - floatDragOffsetRef.current.dy));
+      setFloatingPos({ x: nextX, y: nextY });
+    };
+    const handlePointerUp = () => setIsDraggingFloat(false);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [isDraggingFloat]);
+
+  const startFloatingDrag = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const rect = floatCardRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.preventDefault();
+    floatDragOffsetRef.current = {
+      dx: e.clientX - rect.left,
+      dy: e.clientY - rect.top,
+    };
+    setFloatingPos({ x: rect.left, y: rect.top });
+    setIsDraggingFloat(true);
+  };
 
   // Auto-load saved NVIDIA Nemotron (primary) & Gemini keys from Firestore whatsapp_agent_config
   useEffect(() => {
@@ -411,6 +464,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       targetWidgetTitle: targetWidget?.title,
     };
     setMessages((prev) => [...prev, userMsg]);
+    setActivePromptText(text);
     setIsThinking(true);
 
     try {
@@ -525,45 +579,6 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {showKeyInput ? (
-            <div className="flex items-center gap-1">
-              <input
-                type="password"
-                value={nvidiaApiKey}
-                onChange={(e) => {
-                  setNvidiaApiKey(e.target.value);
-                  try { localStorage.setItem('smart_hosto_nvidia_key', e.target.value.trim()); } catch {}
-                }}
-                placeholder="Clé NVIDIA Nemotron (nvapi-...)"
-                className={`h-7 px-2 rounded-lg text-[11px] font-mono border w-48 outline-none ${
-                  isDark ? 'bg-[#0a0f1c] border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
-                }`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowKeyInput(false)}
-                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
-              >
-                OK
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowKeyInput(true)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
-                nvidiaApiKey
-                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
-                  : isDark
-                  ? 'bg-white/5 border-white/12 text-amber-300 hover:text-white'
-                  : 'bg-amber-50 border-amber-200 text-amber-700'
-              }`}
-              title={nvidiaApiKey ? 'NVIDIA Nemotron 3.5 actif' : 'Configurer votre clé NVIDIA Nemotron (nvapi-...)'}
-            >
-              <KeyRound size={11} />
-              <span className="hidden md:inline">{nvidiaApiKey ? 'Nemotron Actif' : 'Clé NVIDIA'}</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() =>
@@ -604,23 +619,35 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Floating Staging Card for Newly AI-Created Widget (Drag & Drop onto Canvas) */}
+      {/* Freely Draggable Floating Staging Card for Newly AI-Created Diagram/Widget */}
       {pendingWidget && (
         <div
-          className={`fixed top-20 left-1/2 -translate-x-1/2 z-[65] w-[calc(100vw-2rem)] max-w-md rounded-3xl border-2 border-blue-500 p-3 shadow-[0_24px_60px_-10px_rgba(37,99,235,0.45)] backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200 ${
+          ref={floatCardRef}
+          style={
+            floatingPos
+              ? { left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }
+              : { left: '50%', top: '84px', transform: 'translateX(-50%)' }
+          }
+          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[460px] rounded-3xl border-2 border-blue-500/90 p-3 shadow-[0_24px_60px_-10px_rgba(37,99,235,0.45)] backdrop-blur-xl ${
+            isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(37,99,235,0.65)] scale-[1.01] select-none' : 'transition-shadow duration-200'
+          } ${
             isDark ? 'bg-[#0f172a]/96 text-white' : 'bg-white/96 text-slate-900'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 px-1 pb-2 mb-2 border-b border-blue-500/20">
+          <div
+            onPointerDown={startFloatingDrag}
+            title="Maintenez et glissez pour déplacer librement cette fenêtre"
+            className="flex items-center justify-between gap-2 px-1.5 pb-2 mb-2 border-b border-blue-500/20 cursor-grab active:cursor-grabbing select-none touch-none"
+          >
             <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-600 dark:text-sky-300">
-              <Sparkles size={13} />
-              <span>Nouveau widget prêt — Glissez-le sur le canevas</span>
+              <Move size={13} className="shrink-0" />
+              <span>Diagramme prêt — Glissez cette barre pour déplacer</span>
             </span>
             <button
               type="button"
               onClick={() => setPendingWidget(null)}
               className="p-1 rounded-lg text-slate-400 hover:text-rose-500 cursor-pointer"
-              title="Annuler"
+              title="Fermer"
             >
               <X size={14} />
             </button>
@@ -641,7 +668,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
           <div className="mt-2.5 flex items-center justify-between gap-2 px-1">
             <span className="text-[10px] font-semibold text-slate-400">
-              Glissez la carte sur n'importe quel widget ou placez-la :
+              Épingler sur le tableau de bord :
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -717,6 +744,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         messages={messages}
         onClearMessages={() => setMessages([])}
         isThinking={isThinking}
+        activePrompt={activePromptText}
         onSendPrompt={handleSendPrompt}
       />
     </div>

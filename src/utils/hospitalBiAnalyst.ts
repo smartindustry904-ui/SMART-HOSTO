@@ -234,9 +234,10 @@ export async function fetchLiveHospitalBiSnapshot(
     return lvl.includes('ROUGE') || lvl.includes('CRITIQUE') || lvl === 'P1';
   }).length;
 
-  const bedsOccupied = beds.filter(
-    (b) => String(b.status || '').toUpperCase() === 'OCCUPIED' || b.occupied === true
-  ).length;
+  const bedsOccupied = beds.filter((b) => {
+    const st = String(b.status || b.statut || '').toUpperCase().trim();
+    return st === 'OCCUPIED' || st === 'OCCUPE' || st === 'OCCUPÉ' || b.occupied === true || b.isOccupied === true;
+  }).length;
   const occupancyRatePct = beds.length > 0 ? Math.round((bedsOccupied / beds.length) * 100) : 0;
   const activeInpatients = inpatients.filter((r) =>
     ['admitted', 'ADMITTED', 'EN_COURS', 'HOSPITALISE'].includes(String(r.status || r.statut || ''))

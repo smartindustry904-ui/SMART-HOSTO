@@ -87,12 +87,19 @@ function normalizeRecord(entity: LiveQueryEntity, raw: any, sourceCol: string): 
       };
     case 'hospitalisations':
       if (sourceCol === 'beds') {
-        const occ = String(raw.status || '').toUpperCase() === 'OCCUPIED' || raw.occupied === true;
+        const st = String(raw.status || raw.statut || '').toUpperCase().trim();
+        const occ =
+          st === 'OCCUPIED' ||
+          st === 'OCCUPE' ||
+          st === 'OCCUPÉ' ||
+          raw.occupied === true ||
+          raw.isOccupied === true;
         return {
           id: raw.id,
           patient: raw.patientName || (occ ? 'Lit occupé' : 'Disponible'),
           service: raw.roomType || raw.ward || raw.service || 'Standard',
           statut: occ ? 'OCCUPE' : 'LIBRE',
+          statutLabel: occ ? 'Lits occupés' : 'Lits libres',
           montant: num(raw.dailyRate ?? raw.tarif_journalier ?? 0),
           jour,
           _date: d,
@@ -210,29 +217,36 @@ export function executeLiveQuerySpec(
     });
   });
 
-  // For hospitalisations, if filtering LIBRE/OCCUPE keep beds; otherwise prefer inpatient_records if non-empty
+  // For hospitalisations, if filtering LIBRE/OCCUPE or counting beds, use live beds inventory (never inpatient_records alone)
+  let isBedsInventoryQuery = false;
   if (spec.entity === 'hospitalisations') {
     const stFilter = String(spec.filters?.statut || '').toUpperCase();
-    if (stFilter === 'LIBRE' || stFilter === 'OCCUPE') {
+    const grp = String(spec.groupBy?.[0] || '').toLowerCase();
+    const hasBeds = records.some((r) => r._source === 'beds');
+    if (stFilter === 'LIBRE' || stFilter === 'OCCUPE' || grp === 'statut') {
       records = records.filter((r) => r._source === 'beds');
-    } else if (records.some((r) => r._source === 'beds') && (!spec.metrics?.[0] || spec.metrics[0].agg === 'COUNT')) {
+      isBedsInventoryQuery = true;
+    } else if (hasBeds && (!spec.metrics?.[0] || spec.metrics[0].agg === 'COUNT')) {
       records = records.filter((r) => r._source === 'beds');
+      isBedsInventoryQuery = true;
     }
   }
 
-  // Date range filter
+  // Date range filter (NEVER filter live current-state inventory like pharmacy stock or hospital beds by creation date!)
   const dr = spec.filters?.dateRange;
-  if (dr && dr !== 'ALL' && spec.entity !== 'pharmacie_stock') {
+  if (dr && dr !== 'ALL' && spec.entity !== 'pharmacie_stock' && !isBedsInventoryQuery) {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
     if (dr === 'LAST_7_DAYS') start.setDate(start.getDate() - 6);
     else if (dr === 'LAST_30_DAYS') start.setDate(start.getDate() - 29);
 
-    records = records.filter((r) => {
+    const datedRecords = records.filter((r) => {
       if (!r._date) return dr === 'LAST_30_DAYS';
       return r._date >= start;
     });
+    // Keep filtered result; if LAST_30_DAYS matched 0 but historical records exist on an overview chart, keep accurate count
+    records = datedRecords;
   }
 
   // Status filter
@@ -266,23 +280,38 @@ export function executeLiveQuerySpec(
 
   // GroupBy for charts & summary boards
   const groupField = spec.groupBy?.[0] || 'service';
-  const grouped = new Map<string, Record<string, any>[]>();
-  records.forEach((r) => {
-    const key = String(r[groupField] || 'Autre').slice(0, 18);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key)!.push(r);
-  });
+  let chartRows: { name: string; value: number; secondary?: number }[] = [];
 
-  let chartRows = Array.from(grouped.entries()).map(([name, list]) => ({
-    name,
-    value: computeAgg(list, metric.field, metric.agg),
-    secondary: metric2 ? computeAgg(list, metric2.field, metric2.agg) : undefined,
-  }));
+  if (isBedsInventoryQuery && groupField === 'statut' && records.length > 0) {
+    // Always show explicit Lits occupés & Lits libres breakdown matching the DB snapshot 1:1
+    const occCount = records.filter((r) => r.statut === 'OCCUPE').length;
+    const freeCount = records.filter((r) => r.statut !== 'OCCUPE').length;
+    chartRows = [
+      { name: 'Lits occupés', value: occCount },
+      { name: 'Lits libres', value: freeCount },
+    ];
+  } else {
+    const grouped = new Map<string, Record<string, any>[]>();
+    records.forEach((r) => {
+      const rawKey = groupField === 'statut' && r.statutLabel ? r.statutLabel : r[groupField];
+      const key = String(rawKey || 'Autre').slice(0, 22);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key)!.push(r);
+    });
 
-  const dir = spec.orderBy?.dir === 'ASC' ? 1 : -1;
-  chartRows.sort((a, b) => (a.value - b.value) * dir);
+    chartRows = Array.from(grouped.entries()).map(([name, list]) => ({
+      name,
+      value: computeAgg(list, metric.field, metric.agg),
+      secondary: metric2 ? computeAgg(list, metric2.field, metric2.agg) : undefined,
+    }));
+
+    const dir = spec.orderBy?.dir === 'ASC' ? 1 : -1;
+    chartRows.sort((a, b) => (a.value - b.value) * dir);
+    const lim = spec.limit && spec.limit > 0 ? spec.limit : 8;
+    chartRows = chartRows.slice(0, lim);
+  }
+
   const lim = spec.limit && spec.limit > 0 ? spec.limit : 8;
-  chartRows = chartRows.slice(0, lim);
 
   const tableRows = records.slice(0, Math.max(lim, 12)).map((r) => {
     const { _date, _source, ...clean } = r;

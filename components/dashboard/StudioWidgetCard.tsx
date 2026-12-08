@@ -30,7 +30,7 @@ import {
   Legend,
   Cell,
 } from 'recharts';
-import { StudioColSpan, StudioWidget } from '../../types/studioWorkspace';
+import { StudioColSpan, StudioWidget } from '../../src/types/studioWorkspace';
 import { executeLiveQuerySpec } from '../../src/utils/liveQueryEngine';
 
 interface StudioWidgetCardProps {
@@ -115,8 +115,22 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
     );
   }, [liveData, tableSearch]);
 
+  const effectiveChartRows = useMemo(() => {
+    if (liveData?.chartRows && liveData.chartRows.length > 0) return liveData.chartRows;
+    if (widget.fallbackChartRows && widget.fallbackChartRows.length > 0) return widget.fallbackChartRows;
+    return [];
+  }, [liveData, widget.fallbackChartRows]);
+
+  const getSliceColor = (name: string, idx: number): string => {
+    const lower = String(name || '').toLowerCase();
+    if (lower.includes('libre') || lower.includes('disponib') || lower.includes('free')) return '#10b981';
+    if (lower.includes('occup')) return '#f59e0b';
+    if (lower.includes('rupture') || lower.includes('critique')) return '#ef4444';
+    return COLORS[idx % COLORS.length];
+  };
+
   const renderChart = (height = 240) => {
-    const data = liveData?.chartRows || [];
+    const data = effectiveChartRows;
     if (data.length === 0) {
       return (
         <div className="flex flex-col items-center justify-center text-center py-10 text-slate-400">
@@ -147,17 +161,26 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
-                cy="50%"
-                innerRadius={variant === 'donut' ? 52 : 0}
-                outerRadius={84}
-                paddingAngle={2}
+                cy="48%"
+                innerRadius={variant === 'donut' ? 50 : 0}
+                outerRadius={80}
+                paddingAngle={data.filter((d) => d.value > 0).length > 1 ? 2 : 0}
               >
-                {data.map((_, i) => (
-                  <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                {data.map((entry, i) => (
+                  <Cell key={i} fill={getSliceColor(entry.name, i)} />
                 ))}
               </Pie>
-              <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: '11px' }} />
+              <Tooltip
+                contentStyle={tooltipStyle}
+                formatter={(val: any, name: any) => [fmtVal(Number(val || 0), widget.valueSuffix), name]}
+              />
+              <Legend
+                wrapperStyle={{ fontSize: '11px' }}
+                formatter={(val: any) => {
+                  const found = data.find((d) => d.name === val);
+                  return found ? `${val} (${fmtVal(found.value, widget.valueSuffix)})` : val;
+                }}
+              />
             </PieChart>
           ) : variant === 'line' ? (
             <LineChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
@@ -421,8 +444,8 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 
       {widget.type === 'summary_board' && (
         <div className="space-y-2">
-          {(liveData?.chartRows || []).slice(0, 6).map((row, idx) => {
-            const maxVal = Math.max(1, ...(liveData?.chartRows || []).map((x) => x.value));
+          {effectiveChartRows.slice(0, 6).map((row, idx) => {
+            const maxVal = Math.max(1, ...effectiveChartRows.map((x) => x.value));
             const pct = Math.round((row.value / maxVal) * 100);
             return (
               <div key={idx} className="space-y-1">
@@ -435,13 +458,13 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 <div className="h-1.5 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
                   <div
                     className="h-full rounded-full"
-                    style={{ width: `${pct}%`, backgroundColor: COLORS[idx % COLORS.length] }}
+                    style={{ width: `${pct}%`, backgroundColor: getSliceColor(row.name, idx) }}
                   />
                 </div>
               </div>
             );
           })}
-          {(liveData?.chartRows || []).length === 0 && (
+          {effectiveChartRows.length === 0 && (
             <p className="text-xs text-slate-400 py-4 text-center">Aucune donnée disponible</p>
           )}
         </div>
