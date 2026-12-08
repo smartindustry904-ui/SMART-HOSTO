@@ -201,11 +201,41 @@ const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const receptionMenu = [
-    { id: 'dashboard', label: 'Tableau de Bord', icon: LayoutDashboard },
-    { id: 'triage', label: 'Admissions', icon: Users },
-    { id: 'historique', label: 'Historique Patient', icon: History },
-    { id: 'sorties', label: 'Sorties Admin', icon: LogOut },
-    { id: 'profil', label: 'Mon Profil', icon: UserCheck },
+    {
+      id: 'dashboard',
+      label: 'Tableau de Bord',
+      icon: LayoutDashboard,
+      guideTitle: 'Sidebar Accueil — Tableau de Bord',
+      guideDesc: "Vue temps réel de l'Accueil : 4 KPIs du jour, rendez-vous WhatsApp, radar des patients actifs et orientations récentes.",
+    },
+    {
+      id: 'triage',
+      label: 'Admissions',
+      icon: Users,
+      guideTitle: 'Sidebar Accueil — Admissions & Triage',
+      guideDesc: "Enregistrement des patients (DME complet ou Patient Lambda), recherche dossier, triage initial et orientation vers les services.",
+    },
+    {
+      id: 'historique',
+      label: 'Historique Patient',
+      icon: History,
+      guideTitle: 'Sidebar Accueil — Historique Patient',
+      guideDesc: "Annuaire complet des patients enregistrés et chronologie détaillée de toutes leurs visites, examens et factures.",
+    },
+    {
+      id: 'sorties',
+      label: 'Sorties Admin',
+      icon: LogOut,
+      guideTitle: 'Sidebar Accueil — Sorties Administratives',
+      guideDesc: "Contrôle triple validation (autorisation médicale, séjour, solde Caisse) et délivrance de la quittance de sortie.",
+    },
+    {
+      id: 'profil',
+      label: 'Mon Profil',
+      icon: UserCheck,
+      guideTitle: 'Sidebar Accueil — Mon Profil Agent',
+      guideDesc: "Informations de l'agent d'accueil connecté, rôle/permissions actives et préférences de session.",
+    },
   ];
 
   const cashierMenu = [
@@ -442,11 +472,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
         
         {/* Navigation Items */}
-        <nav
-          data-guide-title="Barre de Navigation Latérale"
-          data-guide-desc="Accédez rapidement à tous vos modules hospitaliers autorisés (Accueil, Consultations, Urgences, Labo, Pharmacie, Caisse, Paramètres) ainsi qu'à vos Pages Studio IA."
-          className={`flex-1 ${isExpanded ? 'px-2.5 items-stretch' : 'px-1.5 items-center w-full'} space-y-1 overflow-y-auto no-scrollbar py-1 relative z-10 flex flex-col transition-all`}
-        >
+        <nav className={`flex-1 ${isExpanded ? 'px-2.5 items-stretch' : 'px-1.5 items-center w-full'} space-y-1 overflow-y-auto no-scrollbar py-1 relative z-10 flex flex-col transition-all`}>
           {currentRole === 'DASHBOARD' ? (
             filteredItems.map((item) => {
               const alertInfo = getModuleAlertInfo(item.id);
@@ -476,6 +502,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                 theme={theme}
                 isExpanded={isExpanded}
                 iconSize={iconSize}
+                guideTitle="Retour Accueil Principal"
+                guideDesc="Retourne au portail principal de sélection des modules hospitaliers (Tableau Admin, Consultations, Caisse, Labo, Pharmacie...)."
               />
               <div className={`h-[1px] my-1 transition-all ${isExpanded ? 'w-full' : 'w-8 mx-auto'} ${theme === 'dark' ? 'bg-white/15' : 'bg-slate-200'}`} />
               {/* Module Sub-Menu Icons */}
@@ -585,6 +613,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                   theme={theme}
                   isExpanded={isExpanded}
                   iconSize={iconSize}
+                  guideTitle={item.guideTitle}
+                  guideDesc={item.guideDesc}
                 />
               ))}
               {currentRole === Role.ACCOUNTANT && accountingMenu.map(item => (
@@ -661,6 +691,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         <div className={`pb-3 pt-2 flex flex-col ${isExpanded ? 'items-stretch px-2.5' : 'items-center px-1.5'} gap-1 relative z-10 transition-all border-t ${theme === 'dark' || isFestive ? 'border-white/[0.06]' : 'border-slate-200/80'}`}>
           <button 
             onClick={toggleTheme}
+            data-guide-title="Thème Clair / Sombre"
+            data-guide-desc="Bascule instantanément toute l'interface entre le mode clair et le mode sombre."
             className={`w-full rounded-lg transition-all duration-150 cursor-pointer flex items-center ${
               isExpanded 
                 ? 'px-3 py-2 justify-start gap-3' 
@@ -680,6 +712,8 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           <button 
             onClick={onLogout}
+            data-guide-title="Déconnexion"
+            data-guide-desc="Ferme votre session utilisateur en toute sécurité et retourne à l'écran de connexion."
             className={`w-full rounded-xl transition-all duration-150 cursor-pointer flex items-center ${
               isExpanded 
                 ? 'px-3 py-2 justify-start gap-3' 
@@ -738,9 +772,11 @@ interface NavIconProps {
   iconSize: number;
   badgeCount?: number;
   badgeType?: 'critical' | 'warning' | 'info';
+  guideTitle?: string;
+  guideDesc?: string;
 }
 
-const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, theme, isExpanded, iconSize, badgeCount, badgeType }) => {
+const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, theme, isExpanded, iconSize, badgeCount, badgeType, guideTitle, guideDesc }) => {
   const isDark = theme === 'dark';
   const compactLabel = label.split(/\s+/)[0].replace(/['’]$/, '').slice(0, 10);
 
@@ -749,6 +785,8 @@ const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, t
       <button
         onClick={onClick}
         title={!isExpanded ? label : undefined}
+        data-guide-title={guideTitle}
+        data-guide-desc={guideDesc}
         className={`relative w-full rounded-xl flex items-center transition-all duration-150 cursor-pointer border ${
           isExpanded
             ? 'px-3 py-2.5 justify-start gap-3'

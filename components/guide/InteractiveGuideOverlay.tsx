@@ -30,7 +30,7 @@ function scanUsefulElements(): GuideItem[] {
   const isTooClose = (rect: DOMRect) => {
     const cx = rect.left + Math.min(rect.width, 160) / 2;
     const cy = rect.top + Math.min(rect.height, 44) / 2;
-    return usedCenters.some((p) => Math.hypot(p.x - cx, p.y - cy) < 42);
+    return usedCenters.some((p) => Math.hypot(p.x - cx, p.y - cy) < 26);
   };
 
   const addCandidate = (el: HTMLElement, title: string, description: string, idPrefix: string) => {
@@ -126,7 +126,7 @@ function scanUsefulElements(): GuideItem[] {
     });
   }
 
-  return found.slice(0, 9).map((item, idx) => ({ ...item, index: idx + 1 }));
+  return found.slice(0, 40).map((item, idx) => ({ ...item, index: idx + 1 }));
 }
 
 export const InteractiveGuideOverlay: React.FC = () => {
