@@ -19,9 +19,16 @@ import {
 } from 'lucide-react';
 import { Patient, AvoirPatient, DettePatient } from '../../types';
 import { LambdaConversionModal } from '../common/LambdaConversionModal';
+import {
+  calculateDispensationLine,
+  getDispensationUnitOptions,
+  getProductBaseUnitLabel,
+  pluralizeUnitFr,
+} from '../../src/utils/pharmacyPackagingEngine';
 
 interface PharmacyCheckoutPanelProps {
   cart: any[];
+  inventory?: any[];
   patients: Patient[];
   avoirs: AvoirPatient[];
   dettes: DettePatient[];
@@ -33,6 +40,7 @@ interface PharmacyCheckoutPanelProps {
   user?: any;
   establishment?: any;
   onRemoveFromCart: (id: string) => void;
+  onUpdateCartItem?: (id: string, patch: any) => void;
   onSelectPatient: (patient: Patient | null) => void;
   onSetPaymentMethod: (method: any) => void;
   onSetAmountReceived: (val: string) => void;
@@ -51,6 +59,7 @@ interface PharmacyCheckoutPanelProps {
 
 export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   cart,
+  inventory = [],
   patients,
   avoirs,
   dettes,
@@ -62,6 +71,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   user,
   establishment,
   onRemoveFromCart,
+  onUpdateCartItem,
   onSelectPatient,
   onSetPaymentMethod,
   onSetAmountReceived,
@@ -108,8 +118,23 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
     return patientDettes.reduce((sum, d) => sum + (d.montantRestant || 0), 0);
   }, [patientDettes]);
 
-  // Calculations
-  const grossTotal = cart.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0);
+  // Calculations (packaging-aware with base-unit stock guard)
+  const enrichedCart = useMemo(() => {
+    return cart.map((item) => {
+      const invItem = inventory.find((i) => i.id === item.id) || item;
+      const unitKey = item.selectedUnitKey || 'BASE';
+      const calc = calculateDispensationLine(invItem, unitKey, item.quantity || 1);
+      const options = getDispensationUnitOptions(invItem);
+      return { item, invItem, calc, options };
+    });
+  }, [cart, inventory]);
+
+  const hasInsufficientStock = useMemo(
+    () => enrichedCart.some((entry) => entry.calc.isInsufficient),
+    [enrichedCart]
+  );
+
+  const grossTotal = enrichedCart.reduce((sum, entry) => sum + entry.calc.lineTotal, 0);
   const appliedAvoir = (linkedPatient && useAvoir) ? Math.min(totalAvoirDispo, grossTotal) : 0;
   const netToPay = Math.max(0, grossTotal - appliedAvoir);
 
@@ -146,6 +171,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
 
   const isPaymentValid = useMemo(() => {
     if (cart.length === 0) return false;
+    if (hasInsufficientStock) return false;
     if (!isPrescriberValid) return false;
     if (netToPay === 0) return true; // Fully covered by Avoir!
     if (!linkedPatient || isLambdaPatient) {
@@ -161,7 +187,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
     if (sendToDebt) return true;
     if (paymentMethod === 'CASH') return receivedNum >= netToPay;
     return true; // Mobile/Card
-  }, [cart.length, isPrescriberValid, netToPay, linkedPatient, isLambdaPatient, isCreditBlocked, sendToDebt, paymentMethod, receivedNum]);
+  }, [cart.length, hasInsufficientStock, isPrescriberValid, netToPay, linkedPatient, isLambdaPatient, isCreditBlocked, sendToDebt, paymentMethod, receivedNum]);
 
   const handleLinkPatient = (patient: Patient) => {
     onSelectPatient(patient);
@@ -333,25 +359,95 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
           )}
         </div>
 
-        {/* 2. CART ITEMS LIST */}
-        <div className="space-y-2 max-h-40 overflow-y-auto pr-1 custom-scrollbar">
-          {cart.map((item, idx) => (
-            <div key={idx} className="p-2.5 bg-white/5 hover:bg-white/10 rounded-xl flex justify-between items-center gap-2 transition-colors border border-white/5">
-              <div className="flex-1 min-w-0">
-                <p className="font-extrabold text-xs text-white truncate">{item.name}</p>
-                <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                  {item.quantity} x {item.price} F = <span className="text-emerald-400 font-bold font-mono">{item.price * item.quantity} F</span>
-                </p>
-              </div>
-              <button 
-                onClick={() => onRemoveFromCart(item.id)}
-                className="text-slate-400 hover:text-rose-400 p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
-                title="Retirer du panier"
+        {/* 2. CART ITEMS LIST (WITH UNIT / PACKAGING SELECTOR & BASE-UNIT STOCK GUARD) */}
+        <div className="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
+          {enrichedCart.map(({ item, invItem, calc, options }, idx) => {
+            const baseLabel = getProductBaseUnitLabel(invItem);
+            return (
+              <div
+                key={item.id || idx}
+                className={`p-2.5 rounded-xl space-y-1.5 transition-colors border ${
+                  calc.isInsufficient
+                    ? 'bg-rose-950/50 border-rose-500/60'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10'
+                }`}
               >
-                <X size={14} />
-              </button>
-            </div>
-          ))}
+                <div className="flex justify-between items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="font-extrabold text-xs text-white truncate">{item.name}</p>
+                    <p className="text-[10px] text-slate-300 font-mono mt-0.5">
+                      {calc.qtySelected} × {calc.unitPrice.toLocaleString()} F ={' '}
+                      <span className="text-emerald-400 font-bold">{calc.lineTotal.toLocaleString()} F</span>
+                      <span className="text-sky-300 ml-1.5">
+                        ({calc.totalBaseUnits} {pluralizeUnitFr(baseLabel, calc.totalBaseUnits)})
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => onRemoveFromCart(item.id)}
+                    className="text-slate-400 hover:text-rose-400 p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                    title="Retirer du panier"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {/* Packaging Selector + Quantity Input */}
+                {onUpdateCartItem && (
+                  <div className="grid grid-cols-12 gap-1.5 items-center">
+                    <select
+                      value={item.selectedUnitKey || 'BASE'}
+                      onChange={(e) => {
+                        const nextKey = e.target.value;
+                        const nextCalc = calculateDispensationLine(invItem, nextKey, item.quantity || 1);
+                        onUpdateCartItem(item.id, {
+                          selectedUnitKey: nextKey,
+                          selectedUnitLabel: nextCalc.unitOption.shortLabel,
+                          quantiteUniteBase: nextCalc.unitOption.quantiteUniteBase,
+                          totalBaseUnits: nextCalc.totalBaseUnits,
+                          price: nextCalc.unitPrice,
+                          unitPrice: nextCalc.unitPrice,
+                          formattedLineLabel: nextCalc.formattedLineLabel,
+                        });
+                      }}
+                      className="col-span-8 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[10px] font-bold text-white outline-none focus:border-sky-400 cursor-pointer"
+                    >
+                      {options.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label} — {opt.prixUnitaire.toLocaleString()} F
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      value={item.quantity || 1}
+                      onChange={(e) => {
+                        const q = Math.max(1, parseInt(e.target.value, 10) || 1);
+                        const nextCalc = calculateDispensationLine(invItem, item.selectedUnitKey || 'BASE', q);
+                        onUpdateCartItem(item.id, {
+                          quantity: q,
+                          totalBaseUnits: nextCalc.totalBaseUnits,
+                          price: nextCalc.unitPrice,
+                          unitPrice: nextCalc.unitPrice,
+                          formattedLineLabel: nextCalc.formattedLineLabel,
+                        });
+                      }}
+                      className="col-span-4 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-black text-center text-white outline-none focus:border-sky-400"
+                    />
+                  </div>
+                )}
+
+                {calc.isInsufficient && (
+                  <p className="text-[10px] font-bold text-rose-300 flex items-center gap-1">
+                    <AlertTriangle size={11} className="shrink-0" />
+                    Stock insuffisant : {calc.availableBaseStock}{' '}
+                    {pluralizeUnitFr(baseLabel, calc.availableBaseStock)} dispo (besoin : {calc.totalBaseUnits})
+                  </p>
+                )}
+              </div>
+            );
+          })}
 
           {cart.length === 0 && (
             <div className="py-6 text-center text-slate-400 flex flex-col items-center justify-center">

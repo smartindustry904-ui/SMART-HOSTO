@@ -21,9 +21,20 @@ import {
 } from 'lucide-react';
 import { Patient, AvoirPatient, DettePatient } from '../../types';
 import { LambdaConversionModal } from '../common/LambdaConversionModal';
+import {
+  calculateDispensationLine,
+  getDispensationUnitOptions,
+  getProductBaseUnitLabel,
+  pluralizeUnitFr,
+} from '../../src/utils/pharmacyPackagingEngine';
+import { Partenaire, PartenaireAvantageRule } from '../../src/types/partenaires';
+import { computePartnerPricing } from '../../src/utils/partenairesEngine';
 
 interface PrescriptionCheckoutModalProps {
   prescription: any;
+  inventory?: any[];
+  activePartners?: Partenaire[];
+  partnerRules?: PartenaireAvantageRule[];
   patients: Patient[];
   avoirs: AvoirPatient[];
   dettes: DettePatient[];
@@ -42,6 +53,17 @@ interface PrescriptionCheckoutModalProps {
     debtAmount: number;
     cashRemis: number;
     changeToAvanceAmount?: number;
+    resolvedItems?: any[];
+    resolvedTotal?: number;
+    partnerSummary?: {
+      partenaire_id: string;
+      partenaire_nom: string;
+      mode_avantage: string;
+      montant_initial: number;
+      taux_avantage: number;
+      montant_avantage: number;
+      net_a_payer: number;
+    } | null;
   }) => void;
   onConfirmPayment?: (options: {
     useAvoir: boolean;
@@ -51,11 +73,25 @@ interface PrescriptionCheckoutModalProps {
     debtAmount: number;
     cashRemis: number;
     changeToAvanceAmount?: number;
+    resolvedItems?: any[];
+    resolvedTotal?: number;
+    partnerSummary?: {
+      partenaire_id: string;
+      partenaire_nom: string;
+      mode_avantage: string;
+      montant_initial: number;
+      taux_avantage: number;
+      montant_avantage: number;
+      net_a_payer: number;
+    } | null;
   }) => void;
 }
 
 export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps> = ({
   prescription,
+  inventory = [],
+  activePartners = [],
+  partnerRules = [],
   patients,
   avoirs,
   dettes,
@@ -76,6 +112,9 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
   const [convertChangeToAvance, setConvertChangeToAvance] = useState(false);
   const [convertedPatientOverride, setConvertedPatientOverride] = useState<Patient | null>(null);
   const [showLambdaModal, setShowLambdaModal] = useState(false);
+
+  // Per-row unit/packaging & quantity overrides for flexible dispensation
+  const [lineOverrides, setLineOverrides] = useState<Record<number, { unitKey: string; qty: number }>>({});
 
   // Match patient in central directory
   const matchedPatient = useMemo(() => {
@@ -127,8 +166,84 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
     return patientDettes.reduce((sum, d) => sum + (d.montantRestant || 0), 0);
   }, [patientDettes]);
 
+  // Resolve inventory matches, packaging calculations, and stock guard for each prescribed line
+  const resolvedLines = useMemo(() => {
+    const rawItems: any[] = Array.isArray(prescription?.items) ? prescription.items : [];
+    return rawItems.map((item, idx) => {
+      const medId = item.id || item.medicationId;
+      const invItem =
+        inventory.find((i) => i.id === medId) ||
+        inventory.find(
+          (i) => (i.name || '').trim().toLowerCase() === (item.name || '').trim().toLowerCase()
+        ) ||
+        {
+          id: medId || `presc-${idx}`,
+          name: item.name,
+          price: item.price || item.unitPrice || 1500,
+          stock: 99999,
+          stock_actuel_base: 99999,
+          unite_base_label: 'Unité',
+        };
+      const ov = lineOverrides[idx];
+      const unitKey = ov?.unitKey || item.selectedUnitKey || 'BASE';
+      const qty = ov?.qty ?? Math.max(1, Number(item.quantity) || 1);
+      const calc = calculateDispensationLine(invItem, unitKey, qty);
+      const options = getDispensationUnitOptions(invItem);
+      const hasInventoryLink = inventory.some((i) => i.id === invItem.id);
+      return {
+        idx,
+        rawItem: item,
+        invItem,
+        options,
+        calc: hasInventoryLink ? calc : { ...calc, isInsufficient: false },
+        hasInventoryLink,
+      };
+    });
+  }, [prescription?.items, inventory, lineOverrides]);
+
+  const hasInsufficientStock = useMemo(
+    () => resolvedLines.some((l) => l.calc.isInsufficient),
+    [resolvedLines]
+  );
+
+  // Partner advantage resolution (from prescription or matched patient profile)
+  const partnerSummary = useMemo(() => {
+    const pId =
+      prescription?.partenaire_id ||
+      (matchedPatient as any)?.partenaire_id ||
+      '';
+    if (!pId || activePartners.length === 0) return null;
+    const partner = activePartners.find((p) => p.id === pId);
+    if (!partner) return null;
+
+    let totalInitial = 0;
+    let totalAvantage = 0;
+    resolvedLines.forEach(({ invItem, calc }) => {
+      const pricing = computePartnerPricing({
+        basePrice: calc.lineTotal,
+        moduleCode: 'PHARMACIE',
+        itemId: invItem.id,
+        partner,
+        rules: partnerRules,
+      });
+      totalInitial += pricing.prix_unitaire_initial;
+      totalAvantage += pricing.montant_avantage;
+    });
+    const taux = totalInitial > 0 ? Math.round((totalAvantage / totalInitial) * 100) : 0;
+    return {
+      partenaire_id: partner.id,
+      partenaire_nom: partner.nom,
+      mode_avantage: partner.mode_avantage,
+      montant_initial: totalInitial,
+      taux_avantage: taux,
+      montant_avantage: totalAvantage,
+      net_a_payer: Math.max(0, totalInitial - totalAvantage),
+    };
+  }, [prescription?.partenaire_id, matchedPatient, activePartners, partnerRules, resolvedLines]);
+
   // Pricing calculations
-  const grossTotal = prescription?.items?.reduce((sum: number, item: any) => sum + (item.price || item.unitPrice || 1500), 0) || 0;
+  const rawGrossTotal = resolvedLines.reduce((sum, l) => sum + l.calc.lineTotal, 0);
+  const grossTotal = partnerSummary ? partnerSummary.net_a_payer : rawGrossTotal;
   const appliedAvoir = (useAvoir && !isAnonymous) ? Math.min(totalAvoirDispo, grossTotal) : 0;
   const netToPay = Math.max(0, grossTotal - appliedAvoir);
 
@@ -148,6 +263,7 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
   const isCreditBlocked = matchedPatient ? (matchedPatient.creditBlocked === true || matchedPatient.allowCredit === false) : false;
 
   const isAmountSufficient = useMemo(() => {
+    if (hasInsufficientStock) return false;
     if (netToPay === 0) return true;
     if (isAnonymous) {
       if (selectedMethod === 'CASH') return receivedNum >= netToPay;
@@ -161,11 +277,28 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
     if (sendToDebt) return true;
     if (selectedMethod === 'CASH') return receivedNum >= netToPay;
     return true;
-  }, [netToPay, isAnonymous, isCreditBlocked, sendToDebt, selectedMethod, receivedNum]);
+  }, [hasInsufficientStock, netToPay, isAnonymous, isCreditBlocked, sendToDebt, selectedMethod, receivedNum]);
 
   const handlePayClick = () => {
     const submitFn = onSubmitPayment || onConfirmPayment;
-    if (!submitFn) return;
+    if (!submitFn || hasInsufficientStock) return;
+
+    const resolvedItems = resolvedLines.map(({ rawItem, invItem, calc }) => ({
+      ...rawItem,
+      id: invItem.id,
+      medicationId: invItem.id,
+      name: invItem.name || rawItem.name,
+      formattedLineLabel: calc.formattedLineLabel,
+      quantity: calc.qtySelected,
+      selectedUnitKey: calc.unitOption.key,
+      selectedUnitLabel: calc.unitOption.shortLabel,
+      quantiteUniteBase: calc.unitOption.quantiteUniteBase,
+      totalBaseUnits: calc.totalBaseUnits,
+      baseUnitLabel: getProductBaseUnitLabel(invItem),
+      price: calc.unitPrice,
+      unitPrice: calc.unitPrice,
+      totalPrice: calc.lineTotal,
+    }));
 
     submitFn({
       useAvoir: !isAnonymous && useAvoir,
@@ -174,7 +307,10 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
       avoirAmount: appliedAvoir,
       debtAmount: createdDebt,
       cashRemis: receivedNum || (netToPay - createdDebt),
-      changeToAvanceAmount: changeConvertedToAvance
+      changeToAvanceAmount: changeConvertedToAvance,
+      resolvedItems,
+      resolvedTotal: grossTotal,
+      partnerSummary,
     });
   };
 
@@ -244,17 +380,100 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
               <Pill size={15} className="text-blue-500" /> Traitement Prescrit ({prescription.items?.length || 0})
             </h3>
             
-            <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
-              {prescription.items?.map((item: any, idx: number) => (
-                <div key={idx} className="p-3 bg-white border border-slate-200/80 rounded-xl flex justify-between items-center text-xs shadow-2xs">
-                  <div>
-                    <span className="font-extrabold text-slate-800 block">{item.name}</span>
-                    <span className="text-[10px] text-slate-400 font-semibold">{item.dosage || item.instructions || 'Posologie selon ordonnance'}</span>
+            <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1 custom-scrollbar">
+              {resolvedLines.map(({ idx, rawItem, invItem, options, calc, hasInventoryLink }) => {
+                const baseLabel = getProductBaseUnitLabel(invItem);
+                return (
+                  <div
+                    key={idx}
+                    className={`p-3 rounded-xl border text-xs shadow-2xs space-y-2 ${
+                      calc.isInsufficient
+                        ? 'bg-rose-50 border-rose-300'
+                        : 'bg-white border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0">
+                        <span className="font-extrabold text-slate-900 block truncate">
+                          {invItem.name || rawItem.name}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-semibold">
+                          {rawItem.dosage || rawItem.instructions || 'Posologie selon ordonnance'}
+                        </span>
+                      </div>
+                      <span className="font-black text-slate-900 font-mono shrink-0">
+                        {calc.lineTotal.toLocaleString()} F
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-12 gap-1.5 items-center">
+                      <select
+                        value={calc.unitOption.key}
+                        onChange={(e) =>
+                          setLineOverrides((prev) => ({
+                            ...prev,
+                            [idx]: { unitKey: e.target.value, qty: calc.qtySelected },
+                          }))
+                        }
+                        className="col-span-8 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800 outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {options.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label} — {opt.prixUnitaire.toLocaleString()} F
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        value={calc.qtySelected}
+                        onChange={(e) =>
+                          setLineOverrides((prev) => ({
+                            ...prev,
+                            [idx]: {
+                              unitKey: calc.unitOption.key,
+                              qty: Math.max(1, parseInt(e.target.value, 10) || 1),
+                            },
+                          }))
+                        }
+                        className="col-span-4 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-black text-center text-slate-900 outline-none focus:border-blue-500"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold">
+                      <span className="text-blue-700">
+                        Total déduit : {calc.totalBaseUnits} {pluralizeUnitFr(baseLabel, calc.totalBaseUnits)}
+                      </span>
+                      {hasInventoryLink && (
+                        <span className={calc.isInsufficient ? 'text-rose-600' : 'text-emerald-700'}>
+                          Stock : {calc.availableBaseStock} {pluralizeUnitFr(baseLabel, calc.availableBaseStock)}
+                        </span>
+                      )}
+                    </div>
+
+                    {calc.isInsufficient && (
+                      <p className="text-[10px] font-bold text-rose-700 flex items-center gap-1">
+                        <AlertTriangle size={12} className="shrink-0" />
+                        Stock insuffisant ({calc.availableBaseStock} {pluralizeUnitFr(baseLabel, calc.availableBaseStock)} restants) — ajustez en unités de base.
+                      </p>
+                    )}
                   </div>
-                  <span className="font-black text-slate-900 font-mono shrink-0 ml-2">{(item.price || item.unitPrice || 1500).toLocaleString()} F</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
+
+            {partnerSummary && partnerSummary.montant_avantage > 0 && (
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs space-y-1">
+                <div className="flex items-center justify-between font-bold text-indigo-900">
+                  <span>Convention : {partnerSummary.partenaire_nom}</span>
+                  <span>-{partnerSummary.taux_avantage}%</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-indigo-700">
+                  <span>Brut : {partnerSummary.montant_initial.toLocaleString()} F</span>
+                  <span>Avantage : -{partnerSummary.montant_avantage.toLocaleString()} F</span>
+                </div>
+              </div>
+            )}
 
             {/* PATIENT FINANCIAL WALLET DISPLAY */}
             {!isAnonymous ? (

@@ -3,6 +3,7 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
 import { resolveRoomTypeLabel } from './hospitalisation';
+import { formatHumanReadableStock, getProductDetailPrice } from './pharmacyPackagingEngine';
 import {
   LiveQueryEntity,
   LiveQuerySpec,
@@ -171,16 +172,18 @@ function normalizeRecord(
         _date: d,
       };
     case 'pharmacie_stock': {
-      const stock = num(raw.stock ?? raw.quantity);
-      const min = num(raw.minStock ?? raw.seuilAlerte ?? 10);
+      const breakdown = formatHumanReadableStock(raw);
+      const stock = breakdown.baseCount;
+      const min = breakdown.thresholdBase;
       return {
         id: raw.id,
         patient: raw.name || raw.nom || 'Produit',
-        service: raw.category || raw.categorie || raw.famille || raw.type || 'Médicament',
+        service: raw.family || raw.category || raw.categorie || raw.famille || raw.type || 'Médicament',
         stock,
+        stockLabel: breakdown.fullText,
         seuil: min,
-        statut: stock <= 0 ? 'RUPTURE' : stock <= min ? 'CRITIQUE' : 'OK',
-        montant: num(raw.price ?? raw.unitPrice ?? 0) * stock,
+        statut: breakdown.isOutOfStock ? 'RUPTURE' : breakdown.isLowStock ? 'CRITIQUE' : 'OK',
+        montant: getProductDetailPrice(raw) * stock,
         jour,
         _date: d,
       };
@@ -559,7 +562,7 @@ export function executeLiveQuerySpec(
     pharmacie_stock: [
       { key: 'patient', label: 'Produit' },
       { key: 'service', label: 'Catégorie' },
-      { key: 'stock', label: 'Stock' },
+      { key: 'stockLabel', label: 'Stock (Base & Packs)' },
       { key: 'statut', label: 'État' },
     ],
     urgences: [

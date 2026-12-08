@@ -44,6 +44,15 @@ import { PharmacyCatalog } from '../components/pharmacy/PharmacyCatalog';
 import { PharmacyCheckoutPanel } from '../components/pharmacy/PharmacyCheckoutPanel';
 import { PrescriptionCheckoutModal } from '../components/pharmacy/PrescriptionCheckoutModal';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import {
+  calculateDispensationLine,
+  getProductBaseStock,
+  getProductBaseUnitLabel,
+  getProductDetailPrice,
+  pluralizeUnitFr,
+} from '../src/utils/pharmacyPackagingEngine';
+import { Partenaire, PartenaireAvantageRule } from '../src/types/partenaires';
+import { fetchActivePartnersAndRules } from '../src/utils/partenairesEngine';
 
 interface PharmacyProps {
   paymentRequests?: PaymentRequest[];
@@ -93,6 +102,21 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   const [patients, setPatients] = useState<Patient[]>([]);
   const [avoirsPatient, setAvoirsPatient] = useState<AvoirPatient[]>([]);
   const [dettesPatient, setDettesPatient] = useState<DettePatient[]>([]);
+  const [activePartners, setActivePartners] = useState<Partenaire[]>([]);
+  const [partnerRules, setPartnerRules] = useState<PartenaireAvantageRule[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchActivePartnersAndRules(activeTenantId).then(({ partners, rules }) => {
+      if (mounted) {
+        setActivePartners(partners);
+        setPartnerRules(rules);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [activeTenantId]);
   const [linkedPatient, setLinkedPatient] = useState<Patient | null>(null);
 
   // Cart for direct sales & stock reservations
@@ -368,12 +392,44 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       changeToAvanceAmount?: number;
       prescriberName?: string;
       prescriberLicense?: string;
+      partnerSummary?: {
+        partenaire_id: string;
+        partenaire_nom: string;
+        mode_avantage: string;
+        montant_initial: number;
+        taux_avantage: number;
+        montant_avantage: number;
+        net_a_payer: number;
+      } | null;
     }
   ) => {
     if (!activeSession) {
       alert("⚠️ CAISSE PHARMACIE FERMÉE !\n\nVeuillez ouvrir une session de caisse pharmacie avant de procéder au paiement.");
       setShowOpenSessionModal(true);
       return;
+    }
+
+    // Strict Base-Unit Stock Validation Guard before deducting
+    const stockAlreadyDeductedGuard = Boolean((presc as any)?.stock_deduit === true);
+    if (!stockAlreadyDeductedGuard) {
+      for (const it of items) {
+        const medId = it.id || it.medicationId;
+        const invItem =
+          inventory.find(i => i.id === medId) ||
+          inventory.find(i => (i.name || '').trim().toLowerCase() === (it.name || '').trim().toLowerCase());
+        if (invItem) {
+          const factor = Math.max(1, Number(it.quantiteUniteBase) || 1);
+          const totalBaseNeeded = Number(it.totalBaseUnits) || (Math.max(1, Number(it.quantity) || 1) * factor);
+          const availBase = getProductBaseStock(invItem);
+          if (totalBaseNeeded > availBase) {
+            const baseLbl = getProductBaseUnitLabel(invItem);
+            alert(
+              `⚠️ STOCK INSUFFISANT !\n\n${invItem.name} : besoin de ${totalBaseNeeded} ${pluralizeUnitFr(baseLbl, totalBaseNeeded)}, mais seulement ${availBase} ${pluralizeUnitFr(baseLbl, availBase)} disponible(s) en stock.`
+            );
+            return;
+          }
+        }
+      }
     }
 
     const avoirDeducted = financialOptions?.avoirAmount || 0;
@@ -394,6 +450,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
     const effectiveMethod = avoirDeducted >= totalAmount ? 'AVOIR' : debtGenerated >= (totalAmount - avoirDeducted) ? 'DETTE' : paymentMethod;
     const physicalChange = changeToAvance > 0 ? 0 : (receivedAmt >= netCashToPay ? receivedAmt - netCashToPay : 0);
 
+    const partnerSum = financialOptions?.partnerSummary || null;
     const paymentRecord: PaymentRequest = {
       id: reqId,
       patientId: patientId || 'PATIENT-COMPTANT',
@@ -403,12 +460,25 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       type: saleType === 'ORDONNANCE' ? 'PHARMACIE' : 'VENTE_DIRECTE',
       items: items.map((it, idx) => ({
         id: `item-${idx}`,
-        name: it.name,
+        name: it.formattedLineLabel || it.name,
         quantity: it.quantity || 1,
         unitPrice: it.price || it.unitPrice || 1500,
-        totalPrice: (it.price || it.unitPrice || 1500) * (it.quantity || 1)
+        totalPrice: it.totalPrice ?? ((it.price || it.unitPrice || 1500) * (it.quantity || 1)),
+        ...(it.selectedUnitLabel ? { selectedUnitLabel: it.selectedUnitLabel } : {}),
+        ...(it.totalBaseUnits ? { totalBaseUnits: it.totalBaseUnits } : {}),
       })),
       totalAmount,
+      ...(partnerSum && partnerSum.montant_avantage > 0
+        ? {
+            partenaire_id: partnerSum.partenaire_id,
+            partenaire_nom: partnerSum.partenaire_nom,
+            mode_avantage_partenaire: partnerSum.mode_avantage,
+            prix_unitaire_initial: partnerSum.montant_initial,
+            taux_avantage_applique: partnerSum.taux_avantage,
+            montant_avantage: partnerSum.montant_avantage,
+            net_a_payer_patient: partnerSum.net_a_payer,
+          }
+        : {}),
       amountPaid: (financialOptions?.cashRemis !== undefined) ? financialOptions.cashRemis : (receivedAmt || totalAmount),
       paymentMethod: effectiveMethod,
       avoirUtilise: avoirDeducted > 0 ? avoirDeducted : undefined,
@@ -514,51 +584,96 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         batch.set(doc(db, 'avoirs_patient', avoirId), sanitizeData(newAvoir));
       }
 
-      // 5. Atomically Deduct Inventory Stock, Clear Soft Lock & Log to mouvements_stock (Idempotent via stock_deduit)
+      // 5. Atomically Deduct Inventory Stock strictly in Base Units, Clear Soft Lock & Log to mouvements_stock (Idempotent via stock_deduit)
       const stockAlreadyDeducted = Boolean((presc as any)?.stock_deduit === true);
       const nowStockIso = new Date().toISOString();
       if (!stockAlreadyDeducted) {
         items.forEach(it => {
           const medId = it.id || it.medicationId;
-          const qty = Math.max(1, Number(it.quantity) || 1);
+          const qtySelected = Math.max(1, Number(it.quantity) || 1);
+          const factor = Math.max(1, Number(it.quantiteUniteBase) || 1);
+          const totalBaseToDeduct = Number(it.totalBaseUnits) || (qtySelected * factor);
           const invItem =
             inventory.find(i => i.id === medId) ||
             inventory.find(i => (i.name || '').trim().toLowerCase() === (it.name || '').trim().toLowerCase());
           if (invItem && invItem.id) {
-            const prevStock = Number(invItem.stock || 0);
-            const newStock = Math.max(0, prevStock - qty);
-            const newReserved = Math.max(0, (invItem.reservedStock || 0) - qty);
+            const prevStock = getProductBaseStock(invItem);
+            const newStock = Math.max(0, prevStock - totalBaseToDeduct);
+            const newReserved = Math.max(0, (invItem.reservedStock || 0) - totalBaseToDeduct);
+            const baseLbl = getProductBaseUnitLabel(invItem);
+            const chosenPackLabel = it.selectedUnitLabel || baseLbl;
+            const packagingNote =
+              factor > 1
+                ? `${qtySelected} ${pluralizeUnitFr(chosenPackLabel, qtySelected)} (-${totalBaseToDeduct} ${pluralizeUnitFr(baseLbl, totalBaseToDeduct)})`
+                : `-${totalBaseToDeduct} ${pluralizeUnitFr(baseLbl, totalBaseToDeduct)}`;
+
             batch.update(doc(db, 'pharmacy_inventory', invItem.id), {
               stock: newStock,
+              stock_actuel_base: newStock,
               reservedStock: newReserved,
               lastUpdated: nowStockIso
             });
 
-            // Traceability: immutable entry in `mouvements_stock`
+            // Traceability: immutable entry in `mouvements_stock` with chosen packaging & exact base-unit deduction
             const mvtRef = doc(collection(db, 'mouvements_stock'));
-            batch.set(mvtRef, sanitizeData({
+            batch.set(mvtRef, sanitizeData(stampTenantData({
               id: mvtRef.id,
               type: 'SORTIE',
               stockCollection: 'pharmacy_inventory',
               itemId: invItem.id,
               itemName: invItem.name || it.name,
-              quantity: qty,
+              quantity: totalBaseToDeduct,
+              selectedQuantity: qtySelected,
+              selectedUnitLabel: chosenPackLabel,
+              conversionFactor: factor,
+              packagingSummary: packagingNote,
               previousStock: prevStock,
               newStock,
               visite_id: (presc as any)?.visite_id || '',
               acte_id: reqId,
-              acte_name: `Délivrance Pharmacie (${saleType}) : ${invItem.name || it.name}`,
+              acte_name: `Délivrance Pharmacie (${saleType}) : ${it.formattedLineLabel || invItem.name || it.name}`,
               user_id: user?.id || '',
               user_name: user?.name || 'Pharmacien',
+              pharmacist_id: user?.id || '',
               patientId: paymentRecord.patientId,
               patientName: paymentRecord.patientName,
               moduleSource: 'Pharmacie',
               sourceDocCollection: 'payment_requests',
               sourceDocId: reqId,
               createdAt: nowStockIso
-            }));
+            }, user, establishment)));
           }
         });
+      }
+
+      // 5b. Record Partner Receivable Ledger (Créances Partenaires) if PRISE_EN_CHARGE
+      if (partnerSum && partnerSum.mode_avantage === 'PRISE_EN_CHARGE' && partnerSum.montant_avantage > 0) {
+        const creanceId = `CR-PHARM-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        batch.set(
+          doc(db, 'partenaire_creances', creanceId),
+          sanitizeData(
+            stampTenantData(
+              {
+                id: creanceId,
+                partenaire_id: partnerSum.partenaire_id,
+                partenaire_nom: partnerSum.partenaire_nom,
+                patient_id: paymentRecord.patientId,
+                patient_nom: paymentRecord.patientName,
+                visite_id: (presc as any)?.visite_id || '',
+                payment_request_id: reqId,
+                module_code: 'PHARMACIE',
+                montant_initial: partnerSum.montant_initial,
+                taux_avantage: partnerSum.taux_avantage,
+                montant_prise_en_charge: partnerSum.montant_avantage,
+                net_patient: partnerSum.net_a_payer,
+                statut: 'EN_ATTENTE',
+                createdAt: nowStockIso,
+              },
+              user,
+              establishment
+            )
+          )
+        );
       }
 
       // 6. Mark as DELIVERED in pending_prescriptions with idempotency flag `stock_deduit: true`
@@ -639,20 +754,57 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   // STOCK RESERVATION (SOFT LOCK) IN CART & PRESCRIPTION
   // ----------------------------------------------------
   const handleAddToCart = (med: any) => {
-    const availableStock = (med.stock || 0) - (med.reservedStock || 0);
+    const baseStock = getProductBaseStock(med);
+    const availableStock = Math.max(0, baseStock - (med.reservedStock || 0));
     const existingInCart = cart.find(c => c.id === med.id);
-    const currentQtyInCart = existingInCart ? existingInCart.quantity : 0;
-
-    if (currentQtyInCart + 1 > availableStock) {
-      alert(`⚠️ STOCK INSUFFISANT OU RÉSERVÉ !\n\nLe médicament "${med.name}" dispose de ${availableStock} unité(s) disponible(s) (stock physique: ${med.stock}).`);
-      return;
-    }
+    const baseLbl = getProductBaseUnitLabel(med);
 
     if (existingInCart) {
-      setCart(cart.map(c => c.id === med.id ? { ...c, quantity: c.quantity + 1 } : c));
+      const nextQty = (existingInCart.quantity || 1) + 1;
+      const calc = calculateDispensationLine(med, existingInCart.selectedUnitKey || 'BASE', nextQty);
+      if (calc.totalBaseUnits > availableStock) {
+        alert(`⚠️ STOCK INSUFFISANT !\n\n"${med.name}" dispose de ${availableStock} ${pluralizeUnitFr(baseLbl, availableStock)} disponible(s).`);
+        return;
+      }
+      setCart(
+        cart.map(c =>
+          c.id === med.id
+            ? {
+                ...c,
+                quantity: nextQty,
+                totalBaseUnits: calc.totalBaseUnits,
+                price: calc.unitPrice,
+                unitPrice: calc.unitPrice,
+                formattedLineLabel: calc.formattedLineLabel,
+              }
+            : c
+        )
+      );
     } else {
-      setCart([...cart, { ...med, quantity: 1 }]);
+      const calc = calculateDispensationLine(med, 'BASE', 1);
+      if (calc.totalBaseUnits > availableStock) {
+        alert(`⚠️ STOCK INSUFFISANT !\n\n"${med.name}" dispose de ${availableStock} ${pluralizeUnitFr(baseLbl, availableStock)} disponible(s).`);
+        return;
+      }
+      setCart([
+        ...cart,
+        {
+          ...med,
+          quantity: 1,
+          selectedUnitKey: 'BASE',
+          selectedUnitLabel: calc.unitOption.shortLabel,
+          quantiteUniteBase: 1,
+          totalBaseUnits: 1,
+          price: getProductDetailPrice(med),
+          unitPrice: getProductDetailPrice(med),
+          formattedLineLabel: calc.formattedLineLabel,
+        },
+      ]);
     }
+  };
+
+  const handleUpdateCartItem = (id: string, patch: any) => {
+    setCart(prev => prev.map(c => (c.id === id ? { ...c, ...patch } : c)));
   };
 
   const handleRemoveFromCart = (id: string) => {
@@ -1090,6 +1242,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
               <div className="lg:col-span-4">
                 <PharmacyCheckoutPanel 
                   cart={cart}
+                  inventory={inventory}
                   patients={patients}
                   avoirs={avoirsPatient}
                   dettes={dettesPatient}
@@ -1101,6 +1254,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                   user={user}
                   establishment={establishment}
                   onRemoveFromCart={handleRemoveFromCart}
+                  onUpdateCartItem={handleUpdateCartItem}
                   onSelectPatient={setLinkedPatient}
                   onSetPaymentMethod={setPaymentMethod}
                   onSetAmountReceived={setDirectAmountReceived}
@@ -1134,10 +1288,13 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         </>
       )}
 
-      {/* VIEW & ENCAISSER PRESCRIPTION MODAL WITH WALLET & AVOIRS / DETTES */}
+      {/* VIEW & ENCAISSER PRESCRIPTION MODAL WITH WALLET, PACKAGING & PARTENAIRES */}
       {selectedPresc && (
         <PrescriptionCheckoutModal 
           prescription={selectedPresc}
+          inventory={inventory}
+          activePartners={activePartners}
+          partnerRules={partnerRules}
           patients={patients}
           avoirs={avoirsPatient}
           dettes={dettesPatient}
@@ -1145,10 +1302,15 @@ const Pharmacy: React.FC<PharmacyProps> = ({
           currency={establishment.currency}
           onClose={() => setSelectedPresc(null)}
           onConfirmPayment={(options) => {
-            const total = selectedPresc.items.reduce((sum: number, item: any) => sum + (item.price || 0), 0);
+            const finalItems = options.resolvedItems && options.resolvedItems.length > 0
+              ? options.resolvedItems
+              : selectedPresc.items;
+            const total = options.resolvedTotal !== undefined
+              ? options.resolvedTotal
+              : finalItems.reduce((sum: number, item: any) => sum + ((item.price || 0) * (item.quantity || 1)), 0);
             handleProcessPayment(
               selectedPresc,
-              selectedPresc.items,
+              finalItems,
               total,
               selectedPresc.patient,
               selectedPresc.patientId,

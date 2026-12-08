@@ -102,13 +102,15 @@ export async function deductConsumablesForAct({
       stockDoc: any,
       qtyToDeduct: number
     ) => {
-      const currentStock = Number(stockDoc.stock ?? stockDoc.stockInitial ?? stockDoc.quantite ?? 0);
+      const currentStock = Number(stockDoc.stock_actuel_base ?? stockDoc.stock ?? stockDoc.stockInitial ?? stockDoc.quantite ?? 0);
       const nextStock = Math.max(0, currentStock - qtyToDeduct);
-      const threshold = Number(stockDoc.minStock ?? stockDoc.seuilAlerte ?? stockDoc.alertThreshold ?? 10);
+      const threshold = Number(stockDoc.seuil_alerte_base ?? stockDoc.minStock ?? stockDoc.seuilAlerte ?? stockDoc.alertThreshold ?? 10);
       const itemName = stockDoc.nom || stockDoc.name || stockDoc.nomCommercial || stockDoc.id;
+      const baseUnitLabel = stockDoc.unite_base_label || stockDoc.uniteGestion || stockDoc.unit || 'Unité';
 
       batch.update(doc(db, colName, stockDoc.id), sanitizeData({
         stock: nextStock,
+        stock_actuel_base: nextStock,
         stockInitial: nextStock,
         quantite: nextStock,
         lastUpdated: nowIso
@@ -123,6 +125,9 @@ export async function deductConsumablesForAct({
         itemId: stockDoc.id,
         itemName,
         quantity: qtyToDeduct,
+        selectedUnitLabel: baseUnitLabel,
+        conversionFactor: 1,
+        packagingSummary: `-${qtyToDeduct} ${baseUnitLabel}`,
         previousStock: currentStock,
         newStock: nextStock,
         visite_id: visiteId || '',

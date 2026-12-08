@@ -4,6 +4,13 @@ import { Medication, Supplier } from '../../types';
 import { db } from '../../src/firebase';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
+import {
+  formatHumanReadableStock,
+  getDispensationUnitOptions,
+  getProductBaseStock,
+  getProductBaseUnitLabel,
+  pluralizeUnitFr,
+} from '../../src/utils/pharmacyPackagingEngine';
 
 export type RestockItemType = 'MEDICATION' | 'CONSUMABLE';
 
@@ -19,7 +26,11 @@ interface RestockModalProps {
     itemType: RestockItemType;
     itemId: string;
     itemName: string;
-    quantity: number;
+    quantity: number; // Strictly in base units
+    selectedQuantity?: number;
+    selectedUnitLabel?: string;
+    conversionFactor?: number;
+    baseUnitLabel?: string;
     batchNumber: string;
     expiryDate: string;
     purchaseCost?: number;
@@ -59,6 +70,7 @@ const RestockModal: React.FC<RestockModalProps> = ({
 
   // Form inputs
   const [quantity, setQuantity] = useState<string>('');
+  const [selectedUnitKey, setSelectedUnitKey] = useState<string>('BASE');
   const [batchNumber, setBatchNumber] = useState<string>('');
   const [expiryDate, setExpiryDate] = useState<string>('');
   const [purchaseCost, setPurchaseCost] = useState<string>('');
@@ -115,10 +127,11 @@ const RestockModal: React.FC<RestockModalProps> = ({
           id: found.id,
           name: found.name,
           category: found.family || found.classeTherapeutique || 'Pharmacie',
-          unit: found.unit || found.typeConditionnement || 'Boîte',
-          stock: Number(found.stock) || 0,
+          unit: getProductBaseUnitLabel(found),
+          stock: getProductBaseStock(found),
           type: 'MEDICATION' as const,
-          code: found.codeInterne || ''
+          code: found.code_produit || found.codeInterne || '',
+          raw: found,
         };
       }
       return null;
@@ -129,19 +142,45 @@ const RestockModal: React.FC<RestockModalProps> = ({
           id: found.id,
           name: found.nom || found.name,
           category: found.categorie || 'Consommable',
-          unit: found.uniteGestion || found.unit || 'Unité',
-          stock: Number(found.stock !== undefined ? found.stock : (found.stockInitial || 0)),
+          unit: found.unite_base_label || found.uniteGestion || found.unit || 'Unité',
+          stock: Number(found.stock_actuel_base ?? found.stock ?? found.stockInitial ?? 0),
           type: 'CONSUMABLE' as const,
-          code: found.codeInterne || ''
+          code: found.codeInterne || '',
+          raw: found,
         };
       }
       return null;
     }
   }, [itemType, selectedMedId, selectedConsumableId, medicationsList, consumablesList, medication, consumable]);
 
+  const unitOptions = useMemo(() => {
+    if (!currentItem || currentItem.type !== 'MEDICATION') return [];
+    return getDispensationUnitOptions(currentItem.raw);
+  }, [currentItem]);
+
+  useEffect(() => {
+    setSelectedUnitKey('BASE');
+  }, [currentItem?.id, itemType]);
+
+  const activeUnitOption = useMemo(() => {
+    if (unitOptions.length === 0) {
+      return {
+        key: 'BASE',
+        isBase: true,
+        typeConditionnementId: 'cond_unite_base',
+        label: currentItem?.unit || 'Unité',
+        shortLabel: currentItem?.unit || 'Unité',
+        quantiteUniteBase: 1,
+        prixUnitaire: 0,
+      };
+    }
+    return unitOptions.find((u) => u.key === selectedUnitKey) || unitOptions[0];
+  }, [unitOptions, selectedUnitKey, currentItem?.unit]);
+
   const currentStock = currentItem?.stock || 0;
   const addedQty = parseInt(quantity, 10) || 0;
-  const projectedStock = currentStock + addedQty;
+  const addedBaseUnits = addedQty * activeUnitOption.quantiteUniteBase;
+  const projectedStock = currentStock + addedBaseUnits;
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -190,7 +229,11 @@ const RestockModal: React.FC<RestockModalProps> = ({
         itemType,
         itemId: currentItem.id,
         itemName: currentItem.name,
-        quantity: addedQty,
+        quantity: addedBaseUnits,
+        selectedQuantity: addedQty,
+        selectedUnitLabel: activeUnitOption.shortLabel,
+        conversionFactor: activeUnitOption.quantiteUniteBase,
+        baseUnitLabel: currentItem.unit,
         batchNumber: batchNumber.trim().toUpperCase() || (itemType === 'CONSUMABLE' ? `LOT-${Date.now().toString().slice(-6)}` : ''),
         expiryDate: expiryDate || '',
         purchaseCost: purchaseCost ? parseFloat(purchaseCost) : 0,
@@ -355,29 +398,59 @@ const RestockModal: React.FC<RestockModalProps> = ({
             {errors.item && <p className="text-xs text-rose-500 font-bold mt-1">{errors.item}</p>}
           </div>
 
-          {/* Quantity Received */}
-          <div>
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5 flex items-center gap-1.5">
-              <Package size={15} className="text-emerald-600" /> Quantité Reçue (Ajoutée) <span className="text-rose-500">*</span>
+          {/* Quantity Received & Packaging Selector */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <Package size={15} className="text-emerald-600" /> Quantité Reçue &amp; Conditionnement <span className="text-rose-500">*</span>
             </label>
-            <div className="relative">
-              <input 
-                type="number"
-                min="1"
-                value={quantity}
-                onChange={(e) => {
-                  setQuantity(e.target.value);
-                  if (errors.quantity) setErrors(prev => ({ ...prev, quantity: '' }));
-                }}
-                placeholder="Ex: 50"
-                className={`w-full p-3.5 bg-slate-50 border rounded-2xl focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-slate-900 text-base pr-20 ${
-                  errors.quantity ? 'border-rose-300 ring-1 ring-rose-300' : 'border-slate-200'
-                }`}
-              />
-              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-black text-xs text-slate-400 uppercase">
-                {currentItem?.unit || 'Unités'}
-              </span>
+            <div className={`grid grid-cols-1 ${unitOptions.length > 1 ? 'sm:grid-cols-12' : ''} gap-2.5`}>
+              {unitOptions.length > 1 && (
+                <div className="sm:col-span-6">
+                  <select
+                    value={selectedUnitKey}
+                    onChange={(e) => setSelectedUnitKey(e.target.value)}
+                    className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-slate-900 text-xs cursor-pointer"
+                  >
+                    {unitOptions.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className={`relative ${unitOptions.length > 1 ? 'sm:col-span-6' : ''}`}>
+                <input 
+                  type="number"
+                  min="1"
+                  value={quantity}
+                  onChange={(e) => {
+                    setQuantity(e.target.value);
+                    if (errors.quantity) setErrors(prev => ({ ...prev, quantity: '' }));
+                  }}
+                  placeholder="Ex: 10"
+                  className={`w-full p-3.5 bg-slate-50 border rounded-2xl focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-slate-900 text-base pr-24 ${
+                    errors.quantity ? 'border-rose-300 ring-1 ring-rose-300' : 'border-slate-200'
+                  }`}
+                />
+                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-black text-[11px] text-slate-400 uppercase truncate max-w-[84px]">
+                  {pluralizeUnitFr(activeUnitOption.shortLabel, addedQty || 2)}
+                </span>
+              </div>
             </div>
+            {currentItem && addedQty > 0 && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Conversion stock de base :{' '}
+                  {activeUnitOption.quantiteUniteBase > 1
+                    ? `${addedQty} ${pluralizeUnitFr(activeUnitOption.shortLabel, addedQty)} × ${activeUnitOption.quantiteUniteBase} = +${addedBaseUnits} ${pluralizeUnitFr(currentItem.unit, addedBaseUnits)}`
+                    : `+${addedBaseUnits} ${pluralizeUnitFr(currentItem.unit, addedBaseUnits)}`}
+                </span>
+                <span className="text-emerald-700">
+                  Nouveau stock : {formatHumanReadableStock({ ...(currentItem.raw || {}), stock_actuel_base: projectedStock, stock: projectedStock }).fullText}
+                </span>
+              </div>
+            )}
             {errors.quantity && <p className="text-xs text-rose-500 font-bold mt-1">{errors.quantity}</p>}
           </div>
 

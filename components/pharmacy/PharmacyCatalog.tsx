@@ -11,6 +11,13 @@ import {
   ShieldCheck, 
   Layers 
 } from 'lucide-react';
+import {
+  formatHumanReadableStock,
+  getProductBaseStock,
+  getProductBaseUnitLabel,
+  getProductConditionnements,
+  getProductDetailPrice,
+} from '../../src/utils/pharmacyPackagingEngine';
 
 interface PharmacyCatalogProps {
   inventory: any[];
@@ -119,12 +126,16 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
         <div className="p-5 sm:p-6 max-h-[640px] overflow-y-auto custom-scrollbar bg-slate-50/30">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-5">
             {filteredInventory.map((item, idx) => {
-              const stock = item.stock || 0;
+              const baseStock = getProductBaseStock(item);
               const reserved = item.reservedStock || 0;
-              const available = Math.max(0, stock - reserved);
+              const available = Math.max(0, baseStock - reserved);
+              const breakdown = formatHumanReadableStock({ ...item, stock_actuel_base: available, stock: available });
+              const packs = getProductConditionnements(item);
+              const baseLabel = getProductBaseUnitLabel(item);
+              const detailPrice = getProductDetailPrice(item);
               const inCart = cart.find(c => c.id === item.id);
-              const isLowStock = available > 0 && available <= 10;
-              const isOutOfStock = available === 0;
+              const isLowStock = !breakdown.isOutOfStock && breakdown.isLowStock;
+              const isOutOfStock = breakdown.isOutOfStock;
 
               return (
                 <div 
@@ -151,7 +162,7 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           isOutOfStock ? 'bg-rose-500' : isLowStock ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
                         }`} />
-                        {isOutOfStock ? 'Rupture' : `${available} dispo`}
+                        {isOutOfStock ? 'Rupture' : breakdown.primaryText}
                       </span>
                     </div>
 
@@ -159,10 +170,15 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                     <h3 className="font-bold text-slate-900 text-sm leading-snug line-clamp-2 min-h-[38px] group-hover:text-blue-900 transition-colors">
                       {item.name}
                     </h3>
+                    {breakdown.packBreakdownText && (
+                      <p className="text-[11px] font-bold text-indigo-600 mt-0.5">
+                        ({breakdown.packBreakdownText})
+                      </p>
+                    )}
 
                     {/* Metadata: Code & Expiry */}
                     <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 mt-2 pt-1 border-t border-slate-100">
-                      <span>Réf: {item.id}</span>
+                      <span>Réf: {item.code_produit || item.id}</span>
                       {item.expiryDate || item.expiry ? (
                         <span className={`font-sans font-semibold ${item.alert ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
                           Exp: {item.expiryDate || item.expiry}
@@ -174,10 +190,17 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                   {/* Footer: Price & Action */}
                   <div className="mt-4 pt-3.5 border-t border-slate-150 flex items-center justify-between gap-2">
                     <div>
-                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Prix Unitaire</span>
-                      <span className="text-base font-black text-blue-600 font-mono tracking-tight">
-                        {(item.price || 0).toLocaleString()} <span className="text-xs font-bold text-slate-400">F</span>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">
+                        Détail / {baseLabel}
                       </span>
+                      <span className="text-base font-black text-blue-600 font-mono tracking-tight">
+                        {detailPrice.toLocaleString()} <span className="text-xs font-bold text-slate-400">F</span>
+                      </span>
+                      {packs.length > 0 && (
+                        <span className="block text-[10px] font-bold text-emerald-700 mt-0.5">
+                          {packs[0].type_conditionnement_label} ({packs[0].quantite_unite_base}): {packs[0].prix_vente_conditionnement.toLocaleString()} F
+                        </span>
+                      )}
                     </div>
 
                     <button
@@ -228,11 +251,14 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredInventory.map((item, idx) => {
-                const stock = item.stock || 0;
+                const baseStock = getProductBaseStock(item);
                 const reserved = item.reservedStock || 0;
-                const available = Math.max(0, stock - reserved);
+                const available = Math.max(0, baseStock - reserved);
+                const breakdown = formatHumanReadableStock({ ...item, stock_actuel_base: available, stock: available });
+                const detailPrice = getProductDetailPrice(item);
                 const inCart = cart.find(c => c.id === item.id);
-                const isOutOfStock = available === 0;
+                const isOutOfStock = breakdown.isOutOfStock;
+                const isLowStock = !isOutOfStock && breakdown.isLowStock;
 
                 return (
                   <tr 
@@ -241,23 +267,23 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                   >
                     <td className="py-3 px-4">
                       <div className="font-black text-slate-800 text-xs">{item.name}</div>
-                      <span className="text-[9px] font-mono text-slate-400 font-bold">Réf: {item.id}</span>
+                      <span className="text-[9px] font-mono text-slate-400 font-bold">Réf: {item.code_produit || item.id}</span>
                     </td>
                     <td className="py-3 px-4 text-slate-600 font-semibold">{item.family || 'Général'}</td>
                     <td className="py-3 px-4 text-right font-black text-slate-900 font-mono">
-                      {(item.price || 0).toLocaleString()} F
+                      {detailPrice.toLocaleString()} F
                     </td>
-                    <td className="py-3 px-4 text-center font-bold text-slate-700 font-mono">
-                      {stock}
+                    <td className="py-3 px-4 text-center font-bold text-slate-700 font-mono text-[11px]">
+                      {formatHumanReadableStock(item).fullText}
                     </td>
                     <td className="py-3 px-4 text-center">
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        isOutOfStock ? 'bg-rose-100 text-rose-700' : available <= 10 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
+                        isOutOfStock ? 'bg-rose-100 text-rose-700' : isLowStock ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
                       }`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${
-                          isOutOfStock ? 'bg-rose-500' : available <= 10 ? 'bg-amber-500' : 'bg-emerald-500'
+                          isOutOfStock ? 'bg-rose-500' : isLowStock ? 'bg-amber-500' : 'bg-emerald-500'
                         }`} />
-                        {available} libre(s)
+                        {isOutOfStock ? 'Rupture' : breakdown.primaryText}
                       </span>
                     </td>
                     <td className="py-3 px-4">

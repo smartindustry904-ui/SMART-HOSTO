@@ -55,6 +55,7 @@ import RestockModal from './settings/RestockModal';
 import StockMovementsModal from './settings/StockMovementsModal';
 import AddMedicalActForm from './settings/AddMedicalActForm';
 import AddConsumableForm from './settings/AddConsumableForm';
+import PharmacyPackagingSettings from './settings/PharmacyPackagingSettings';
 import { Breadcrumbs } from '../components/common/Breadcrumbs';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
@@ -163,7 +164,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   });
 
   // --- State for Referentials ---
-  const [activeReferentialTab, setActiveReferentialTab] = useState<'acts' | 'medications' | 'consumables'>('acts');
+  const [activeReferentialTab, setActiveReferentialTab] = useState<'acts' | 'medications' | 'consumables' | 'packaging'>('acts');
   const [acts, setActs] = useState<MedicalAct[]>([]);
   const [meds, setMeds] = useState<Medication[]>([]);
   const [consumables, setConsumables] = useState<any[]>([]);
@@ -309,6 +310,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     itemId?: string;
     itemName?: string;
     quantity: number;
+    selectedQuantity?: number;
+    selectedUnitLabel?: string;
+    conversionFactor?: number;
+    baseUnitLabel?: string;
     batchNumber: string;
     expiryDate: string;
     purchaseCost?: number;
@@ -479,22 +484,28 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         }
 
         const currentMed = medSnap.data() as Medication;
-        const currentStock = Number(currentMed.stock) || 0;
+        const currentStock = Number(currentMed.stock_actuel_base ?? currentMed.stock ?? 0);
         const newStock = currentStock + data.quantity;
+        const nowIso = new Date().toISOString();
 
-        // 1. Accumulation logic: update pharmacy_inventory with new accumulated stock!
+        // 1. Accumulation logic: update pharmacy_inventory strictly in base units!
         await updateDoc(medRef, {
           stock: newStock,
+          stock_actuel_base: newStock,
           batchNumber: data.batchNumber,
           expiryDate: data.expiryDate,
           ...(data.purchaseCost !== undefined ? { prixAchat: data.purchaseCost } : {}),
-          lastRestockedAt: new Date().toISOString(),
+          lastRestockedAt: nowIso,
           lastRestockedBy: user?.name || 'Administrateur',
-          updatedAt: new Date().toISOString()
+          updatedAt: nowIso
         });
 
-        // 2. Audit Trail: Automatically generate an entry in stock_movements
+        // 2. Audit Trail: Automatically generate entries in stock_movements & mouvements_stock
         const movementId = `STK-MOV-${Date.now()}`;
+        const packSummary =
+          data.conversionFactor && data.conversionFactor > 1 && data.selectedQuantity
+            ? `${data.selectedQuantity} ${data.selectedUnitLabel || 'Pack'} (+${data.quantity} ${data.baseUnitLabel || 'unités'})`
+            : `+${data.quantity} ${data.baseUnitLabel || 'unités'}`;
         const movementEntry = {
           id: movementId,
           medicationId: targetItemId,
@@ -502,6 +513,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           type: 'REFILL',
           itemType: 'MEDICATION',
           quantity: data.quantity,
+          selectedQuantity: data.selectedQuantity || data.quantity,
+          selectedUnitLabel: data.selectedUnitLabel || data.baseUnitLabel || 'Unité',
+          conversionFactor: data.conversionFactor || 1,
+          packagingSummary: packSummary,
           previousStock: currentStock,
           newStock: newStock,
           batchNumber: data.batchNumber,
@@ -511,9 +526,24 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           notes: data.notes || '',
           adminName: user?.name || 'Administrateur',
           adminId: user?.id || '',
-          createdAt: new Date().toISOString()
+          createdAt: nowIso
         };
         await setDoc(doc(db, 'stock_movements', movementId), sanitizeData(stampTenantData(movementEntry, user, establishment)));
+        await setDoc(doc(db, 'mouvements_stock', movementId), sanitizeData(stampTenantData({
+          id: movementId,
+          type: 'ENTREE',
+          stockCollection: 'pharmacy_inventory',
+          itemId: targetItemId,
+          itemName: currentMed.name,
+          quantity: data.quantity,
+          packagingSummary: packSummary,
+          previousStock: currentStock,
+          newStock: newStock,
+          user_id: user?.id || '',
+          user_name: user?.name || 'Administrateur',
+          moduleSource: 'Approvisionnement',
+          createdAt: nowIso
+        }, user, establishment)));
 
         // 3. Automated Accounting Integration: Generate Supplier Invoice (Achats & Fournisseurs)
         const supplierName = (data.supplier || '').trim();
@@ -2147,7 +2177,26 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                 >
                   Consommables
                 </button>
+                <button
+                  onClick={() => setActiveReferentialTab('packaging')}
+                  className={`flex-1 px-6 py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap ${
+                    activeReferentialTab === 'packaging'
+                      ? 'bg-white text-blue-600 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/50'
+                  }`}
+                >
+                  Formes &amp; Conditionnements
+                </button>
               </div>
+
+              {activeReferentialTab === 'packaging' && (
+                <PharmacyPackagingSettings
+                  activeTenantId={activeTenantId}
+                  user={user}
+                  establishment={establishment}
+                  onNotify={(msg, type) => showMessage(type || 'success', msg)}
+                />
+              )}
 
               {/* Acts */}
               {activeReferentialTab === 'acts' && (
@@ -2942,6 +2991,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
       {showAddMedication && (
         <AddMedicationForm 
           initialData={editingMedication}
+          activeTenantId={activeTenantId}
           onClose={() => {
             setShowAddMedication(false);
             setEditingMedication(null);
@@ -2952,26 +3002,38 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               const payload: any = {
                 id: medId,
                 name: med.name,
+                code_produit: med.code_produit,
+                codeInterne: med.code_produit,
+                categorie: med.categorie,
                 family: med.family,
                 classeTherapeutique: med.family,
-                unit: med.unit,
-                typeConditionnement: med.unit,
-                price: med.price,
-                prixVente: med.price,
-                seuilAlerte: med.seuilAlerte,
+                forme_id: med.forme_id,
+                forme_label: med.forme_label,
+                formeGalenique: med.forme_label,
+                unit: med.unite_base_label,
+                unite_base_label: med.unite_base_label,
+                typeConditionnement: med.unite_base_label,
+                price: med.prix_vente_detail,
+                prixVente: med.prix_vente_detail,
+                prix_vente_detail: med.prix_vente_detail,
+                seuilAlerte: med.seuil_alerte_base,
+                seuil_alerte_base: med.seuil_alerte_base,
+                minStock: med.seuil_alerte_base,
+                conditionnements: med.conditionnements,
                 requiresPrescription: Boolean(med.requiresPrescription),
                 soumisOrdonnance: Boolean(med.requiresPrescription),
                 updatedAt: new Date().toISOString()
               };
               if (!editingMedication) {
                 payload.stock = 0;
+                payload.stock_actuel_base = 0;
                 payload.reservedStock = 0;
                 payload.createdAt = new Date().toISOString();
               }
               await setDoc(doc(db, 'pharmacy_inventory', medId), sanitizeData(stampTenantData(payload, user, establishment)), { merge: true });
               setShowAddMedication(false);
               setEditingMedication(null);
-              showMessage('success', editingMedication ? `Médicament "${med.name}" mis à jour avec succès` : `Médicament "${med.name}" ajouté avec succès`);
+              showMessage('success', editingMedication ? `Produit "${med.name}" mis à jour avec succès` : `Produit "${med.name}" ajouté avec succès`);
             } catch (error) {
               console.error("Error saving medication:", error);
               showMessage('error', 'Erreur lors de l\'enregistrement');

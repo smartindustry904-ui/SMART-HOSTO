@@ -1,18 +1,43 @@
-import React, { useState } from 'react';
-import { Pill, CreditCard, ShieldCheck, FileCheck2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Pill, CreditCard, ShieldCheck, FileCheck2, Package, Plus, Trash2 } from 'lucide-react';
 import { MultiStepForm, WizardStep } from '../../components/common/MultiStepForm';
+import {
+  FormeProduit,
+  ProduitConditionnement,
+  TypeConditionnement,
+} from '../../src/types/pharmacyPackaging';
+import {
+  getProductBaseUnitLabel,
+  getProductConditionnements,
+  getProductDetailPrice,
+  getProductAlertThreshold,
+  pluralizeUnitFr,
+  subscribeFormesProduits,
+  subscribeTypesConditionnement,
+} from '../../src/utils/pharmacyPackagingEngine';
+
+export interface MedicationFormSavePayload {
+  name: string;
+  code_produit: string;
+  categorie: 'Médicament' | 'Consommable';
+  family: string;
+  forme_id: string;
+  forme_label: string;
+  unit: string;
+  unite_base_label: string;
+  price: number;
+  prix_vente_detail: number;
+  seuilAlerte: number;
+  seuil_alerte_base: number;
+  requiresPrescription: boolean;
+  conditionnements: ProduitConditionnement[];
+}
 
 interface AddMedicationFormProps {
   initialData?: any;
+  activeTenantId?: string;
   onClose: () => void;
-  onSave: (medication: {
-    name: string;
-    family: string;
-    unit: string;
-    price: number;
-    seuilAlerte: number;
-    requiresPrescription: boolean;
-  }) => void;
+  onSave: (medication: MedicationFormSavePayload) => void | Promise<void>;
 }
 
 const CATEGORY_OPTIONS = [
@@ -26,31 +51,35 @@ const CATEGORY_OPTIONS = [
   'Anesthésie & Réanimation',
   'Solutés & Perfusions',
   'Vitamines & Suppléments',
+  'Consommables Médicaux',
   'Autre',
 ];
 
-const UNIT_OPTIONS = [
-  'Boîte',
-  'Flacon',
-  'Ampoule',
-  'Comprimé',
-  'Gélule',
-  'Tube',
-  'Poche',
-  'Flacon Sirop',
-  'Unité',
-];
-
 const DARK_INPUT =
-  'w-full px-4 py-3 bg-[#0D1425] border border-slate-700/80 rounded-xl text-sm font-semibold text-white placeholder-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/25 transition-all';
-const DARK_LABEL = 'block text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2';
+  'w-full px-3.5 py-2.5 bg-[#0D1425] border border-slate-700/80 rounded-xl text-sm font-semibold text-white placeholder-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/25 transition-all';
+const DARK_LABEL = 'block text-[11px] font-black uppercase tracking-wider text-slate-400 mb-1.5';
 
-const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onClose, onSave }) => {
+const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
+  initialData,
+  activeTenantId = 'default',
+  onClose,
+  onSave,
+}) => {
+  const [formes, setFormes] = useState<FormeProduit[]>([]);
+  const [typesCond, setTypesCond] = useState<TypeConditionnement[]>([]);
+
+  useEffect(() => {
+    const unsubF = subscribeFormesProduits(activeTenantId, setFormes);
+    const unsubC = subscribeTypesConditionnement(activeTenantId, setTypesCond);
+    return () => {
+      unsubF();
+      unsubC();
+    };
+  }, [activeTenantId]);
+
   const initialFam =
     initialData?.family || initialData?.classeTherapeutique || 'Antalgiques & Anti-pyrétiques';
   const isCustomFam = initialFam && !CATEGORY_OPTIONS.includes(initialFam);
-  const initialUnitVal = initialData?.unit || initialData?.typeConditionnement || 'Boîte';
-  const isCustomUnitVal = initialUnitVal && !UNIT_OPTIONS.includes(initialUnitVal);
 
   const [currentStep, setCurrentStep] = useState(0);
   const [maxUnlockedStep, setMaxUnlockedStep] = useState(initialData ? 2 : 0);
@@ -58,50 +87,64 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
 
   const [formData, setFormData] = useState({
     name: initialData?.name || initialData?.nomCommercial || initialData?.nom || '',
+    code_produit: initialData?.code_produit || initialData?.codeInterne || '',
+    categorie: (initialData?.categorie === 'Consommable' ? 'Consommable' : 'Médicament') as
+      | 'Médicament'
+      | 'Consommable',
     family: isCustomFam ? 'Autre' : initialFam || 'Antalgiques & Anti-pyrétiques',
     customFamily: isCustomFam ? initialFam : '',
-    unit: isCustomUnitVal ? 'Autre' : initialUnitVal || 'Boîte',
-    customUnit: isCustomUnitVal ? initialUnitVal : '',
-    price: (initialData?.price ?? initialData?.prixVente ?? '').toString(),
-    seuilAlerte: (initialData?.seuilAlerte ?? '10').toString(),
+    forme_id: initialData?.forme_id || 'forme_comprime',
+    forme_label: initialData?.forme_label || initialData?.formeGalenique || 'Comprimé',
+    unite_base_label: initialData ? getProductBaseUnitLabel(initialData) : 'Comprimé',
+    prix_vente_detail: initialData ? String(getProductDetailPrice(initialData)) : '',
+    seuil_alerte_base: initialData ? String(getProductAlertThreshold(initialData)) : '20',
     requiresPrescription: Boolean(
       initialData?.requiresPrescription || initialData?.soumisOrdonnance
     ),
   });
 
+  const [conditionnements, setConditionnements] = useState<ProduitConditionnement[]>(() =>
+    initialData ? getProductConditionnements(initialData) : []
+  );
+
   const selectedFamily = formData.family === 'Autre' ? formData.customFamily : formData.family;
-  const selectedUnit = formData.unit === 'Autre' ? formData.customUnit : formData.unit;
+  const detailPriceNum = parseFloat(formData.prix_vente_detail);
+  const thresholdNum = parseInt(formData.seuil_alerte_base, 10);
 
   const isStep1Valid =
     formData.name.trim().length > 0 &&
     selectedFamily.trim().length > 0 &&
-    selectedUnit.trim().length > 0;
+    formData.unite_base_label.trim().length > 0;
 
-  const priceNum = parseFloat(formData.price);
-  const thresholdNum = parseInt(formData.seuilAlerte, 10);
   const isStep2Valid =
-    formData.price !== '' &&
-    !isNaN(priceNum) &&
-    priceNum >= 0 &&
+    formData.prix_vente_detail !== '' &&
+    !isNaN(detailPriceNum) &&
+    detailPriceNum >= 0 &&
     !isNaN(thresholdNum) &&
-    thresholdNum >= 1;
+    thresholdNum >= 0 &&
+    conditionnements.every(
+      (c) =>
+        c.type_conditionnement_label.trim().length > 0 &&
+        Number(c.quantite_unite_base) >= 1 &&
+        Number(c.prix_vente_conditionnement) >= 0
+    );
 
   const isStep3Valid = isStep1Valid && isStep2Valid;
 
   const steps: WizardStep[] = [
     {
       id: 'infos',
-      label: 'Informations Générales',
-      shortLabel: 'Infos',
+      label: 'Produit & Unité de Base',
+      shortLabel: 'Produit & Unité',
       isValid: isStep1Valid,
-      validationHint: 'Renseignez la désignation, la famille thérapeutique et le conditionnement.',
+      validationHint: "Renseignez la désignation, la famille et l'unité de base (ex: Comprimé).",
     },
     {
       id: 'tarification',
-      label: 'Tarification & Alerte Stock',
-      shortLabel: 'Tarifs & Stock',
+      label: 'Prix Détail & Conditionnements',
+      shortLabel: 'Tarifs & Gros',
       isValid: isStep2Valid,
-      validationHint: 'Saisissez un prix de vente (≥ 0) et un seuil d’alerte (≥ 1).',
+      validationHint: 'Saisissez un prix détail (≥ 0) et des conditionnements valides.',
     },
     {
       id: 'validation',
@@ -110,6 +153,62 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
       isValid: isStep3Valid,
     },
   ];
+
+  const handleFormeChange = (formeId: string) => {
+    const matched = formes.find((f) => f.id === formeId);
+    setFormData((prev) => ({
+      ...prev,
+      forme_id: formeId,
+      forme_label: matched?.nom || prev.forme_label,
+      unite_base_label: matched?.unite_base_suggeree || prev.unite_base_label,
+    }));
+  };
+
+  const packTypeOptions = typesCond.filter((t) => !t.isBaseUnit);
+
+  const handleAddConditionnement = () => {
+    const defaultType = packTypeOptions.find((t) =>
+      !conditionnements.some((c) => c.type_conditionnement_id === t.id)
+    ) || packTypeOptions[0] || { id: 'cond_boite', nom: 'Boîte', quantite_defaut: 30 };
+
+    const qty = Math.max(1, Number(defaultType.quantite_defaut) || 10);
+    const basePrice = Number.isFinite(detailPriceNum) && detailPriceNum >= 0 ? detailPriceNum : 0;
+
+    setConditionnements((prev) => [
+      ...prev,
+      {
+        id: `cond_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        type_conditionnement_id: defaultType.id,
+        type_conditionnement_label: defaultType.nom,
+        quantite_unite_base: qty,
+        prix_vente_conditionnement: Math.round(qty * basePrice),
+      },
+    ]);
+  };
+
+  const handleUpdateConditionnement = (
+    id: string,
+    patch: Partial<ProduitConditionnement>,
+    recomputePrice = false
+  ) => {
+    const basePrice = Number.isFinite(detailPriceNum) && detailPriceNum >= 0 ? detailPriceNum : 0;
+    setConditionnements((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const next = { ...c, ...patch };
+        if (recomputePrice) {
+          next.prix_vente_conditionnement = Math.round(
+            Math.max(1, Number(next.quantite_unite_base) || 1) * basePrice
+          );
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleRemoveConditionnement = (id: string) => {
+    setConditionnements((prev) => prev.filter((c) => c.id !== id));
+  };
 
   const handleNext = () => {
     if (!steps[currentStep]?.isValid) return;
@@ -124,11 +223,23 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
     try {
       await onSave({
         name: formData.name.trim(),
+        code_produit: formData.code_produit.trim(),
+        categorie: formData.categorie,
         family: selectedFamily.trim(),
-        unit: selectedUnit.trim(),
-        price: priceNum,
+        forme_id: formData.forme_id,
+        forme_label: formData.forme_label.trim(),
+        unit: formData.unite_base_label.trim(),
+        unite_base_label: formData.unite_base_label.trim(),
+        price: detailPriceNum,
+        prix_vente_detail: detailPriceNum,
         seuilAlerte: thresholdNum,
+        seuil_alerte_base: thresholdNum,
         requiresPrescription: formData.requiresPrescription,
+        conditionnements: conditionnements.map((c) => ({
+          ...c,
+          quantite_unite_base: Math.max(1, Math.floor(Number(c.quantite_unite_base) || 1)),
+          prix_vente_conditionnement: Math.max(0, Number(c.prix_vente_conditionnement) || 0),
+        })),
       });
     } finally {
       setIsSubmitting(false);
@@ -137,8 +248,8 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
 
   return (
     <MultiStepForm
-      title={initialData ? 'Modifier le médicament' : 'Nouveau Médicament / Produit'}
-      subtitle="Référentiel Pharmacie & règles de dispensation"
+      title={initialData ? 'Modifier le produit pharmacie' : 'Nouveau Produit Pharmacie'}
+      subtitle="Unité de base indivisible, conditionnements & double tarification (Détail / Gros)"
       icon={<Pill size={22} />}
       steps={steps}
       currentStep={currentStep}
@@ -152,10 +263,11 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
       submitLabel={initialData ? 'Mettre à jour' : 'Enregistrer'}
       maxWidthClass="max-w-3xl"
     >
+      {/* STEP 1: PRODUCT IDENTITY & BASE UNIT */}
       {currentStep === 0 && (
-        <div className="space-y-5 animate-in fade-in duration-200">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="md:col-span-2">
+        <div className="space-y-4 animate-in fade-in duration-200">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-8">
               <label className={DARK_LABEL}>
                 Désignation / Nom commercial &amp; Dosage <span className="text-rose-400">*</span>
               </label>
@@ -163,23 +275,52 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
                 type="text"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="Ex: Amoxicilline 500mg, Paracétamol 1g..."
+                placeholder="Ex: Paracétamol 500mg, Amoxicilline 1g..."
+                className={DARK_INPUT}
+                required
+              />
+            </div>
+
+            <div className="md:col-span-4">
+              <label className={DARK_LABEL}>Code Produit</label>
+              <input
+                type="text"
+                value={formData.code_produit}
+                onChange={(e) => setFormData({ ...formData, code_produit: e.target.value })}
+                placeholder="Ex: PARA-500"
                 className={DARK_INPUT}
               />
             </div>
 
-            <div>
+            <div className="md:col-span-4">
+              <label className={DARK_LABEL}>Catégorie</label>
+              <select
+                value={formData.categorie}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    categorie: e.target.value as 'Médicament' | 'Consommable',
+                  })
+                }
+                className={DARK_INPUT}
+              >
+                <option value="Médicament">Médicament</option>
+                <option value="Consommable">Consommable</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-8">
               <label className={DARK_LABEL}>
-                Famille thérapeutique <span className="text-rose-400">*</span>
+                Famille Thérapeutique <span className="text-rose-400">*</span>
               </label>
               <select
                 value={formData.family}
                 onChange={(e) => setFormData({ ...formData, family: e.target.value })}
                 className={DARK_INPUT}
               >
-                {CATEGORY_OPTIONS.map((c) => (
-                  <option key={c} value={c} className="bg-[#0D1425]">
-                    {c}
+                {CATEGORY_OPTIONS.map((fam) => (
+                  <option key={fam} value={fam}>
+                    {fam}
                   </option>
                 ))}
               </select>
@@ -188,124 +329,299 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({ initialData, onCl
                   type="text"
                   value={formData.customFamily}
                   onChange={(e) => setFormData({ ...formData, customFamily: e.target.value })}
-                  placeholder="Préciser la famille..."
+                  placeholder="Précisez la famille..."
                   className={`${DARK_INPUT} mt-2`}
                 />
               )}
+            </div>
+
+            <div className="md:col-span-6">
+              <label className={DARK_LABEL}>
+                Forme Galénique <span className="text-rose-400">*</span>
+              </label>
+              <select
+                value={formData.forme_id}
+                onChange={(e) => handleFormeChange(e.target.value)}
+                className={DARK_INPUT}
+              >
+                {formes.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.nom}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-6">
+              <label className={DARK_LABEL}>
+                Unité de Base (Indivisible) <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={formData.unite_base_label}
+                onChange={(e) => setFormData({ ...formData, unite_base_label: e.target.value })}
+                placeholder="Ex: Comprimé, Gélule, Ampoule, ml..."
+                className={DARK_INPUT}
+                required
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Tout le stock est suivi, alerté et déduit dans cette unité de base.
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-3 p-3.5 rounded-xl bg-[#0D1425] border border-slate-700/80 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formData.requiresPrescription}
+              onChange={(e) =>
+                setFormData({ ...formData, requiresPrescription: e.target.checked })
+              }
+              className="w-4 h-4 rounded accent-blue-500 cursor-pointer"
+            />
+            <div>
+              <p className="text-xs font-bold text-white flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-amber-400" />
+                Soumis à ordonnance médicale obligatoire
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Affiche un avertissement en vente directe comptoir sans prescription.
+              </p>
+            </div>
+          </label>
+        </div>
+      )}
+
+      {/* STEP 2: RETAIL PRICE + PACKAGING TIERS */}
+      {currentStep === 1 && (
+        <div className="space-y-5 animate-in fade-in duration-200">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className={DARK_LABEL}>
+                Prix de Vente Détail (1 {formData.unite_base_label || 'Unité'}) — CFA{' '}
+                <span className="text-rose-400">*</span>
+              </label>
+              <div className="relative">
+                <CreditCard
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={formData.prix_vente_detail}
+                  onChange={(e) =>
+                    setFormData({ ...formData, prix_vente_detail: e.target.value })
+                  }
+                  placeholder="Ex: 100"
+                  className={`${DARK_INPUT} pl-10`}
+                  required
+                />
+              </div>
             </div>
 
             <div>
               <label className={DARK_LABEL}>
-                Conditionnement / Unité <span className="text-rose-400">*</span>
+                Seuil d&apos;Alerte Stock (en {pluralizeUnitFr(formData.unite_base_label, 2)}){' '}
+                <span className="text-rose-400">*</span>
               </label>
-              <select
-                value={formData.unit}
-                onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                className={DARK_INPUT}
-              >
-                {UNIT_OPTIONS.map((u) => (
-                  <option key={u} value={u} className="bg-[#0D1425]">
-                    {u}
-                  </option>
-                ))}
-                <option value="Autre" className="bg-[#0D1425]">Autre</option>
-              </select>
-              {formData.unit === 'Autre' && (
-                <input
-                  type="text"
-                  value={formData.customUnit}
-                  onChange={(e) => setFormData({ ...formData, customUnit: e.target.value })}
-                  placeholder="Préciser l'unité..."
-                  className={`${DARK_INPUT} mt-2`}
-                />
-              )}
-            </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-[#0B1222] border border-slate-800">
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={formData.requiresPrescription}
-                onChange={(e) =>
-                  setFormData({ ...formData, requiresPrescription: e.target.checked })
-                }
-                className="mt-0.5 w-5 h-5 rounded-md border-slate-600 bg-slate-900 text-amber-500 cursor-pointer"
-              />
-              <div>
-                <span className="text-sm font-black text-amber-400 flex items-center gap-1.5">
-                  <ShieldCheck size={16} />
-                  Soumis à ordonnance obligatoire
-                </span>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Bloque la vente libre au comptoir Pharmacie sans Nom du Prescripteur ou Numéro d&apos;Ordre.
-                </p>
-              </div>
-            </label>
-          </div>
-        </div>
-      )}
-
-      {currentStep === 1 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 animate-in fade-in duration-200">
-          <div className="p-5 rounded-2xl bg-[#0B1222] border border-slate-800 space-y-2">
-            <label className={DARK_LABEL}>
-              Prix de vente unitaire (FCFA) <span className="text-rose-400">*</span>
-            </label>
-            <div className="relative">
-              <CreditCard size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-400" />
               <input
                 type="number"
                 min={0}
-                value={formData.price}
-                onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                placeholder="Ex: 1500"
-                className={`${DARK_INPUT} pl-10 text-base font-black text-emerald-400`}
+                value={formData.seuil_alerte_base}
+                onChange={(e) =>
+                  setFormData({ ...formData, seuil_alerte_base: e.target.value })
+                }
+                placeholder="Ex: 30"
+                className={DARK_INPUT}
+                required
               />
             </div>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[#0B1222] border border-slate-800 space-y-2">
-            <label className={DARK_LABEL}>
-              Seuil d&apos;alerte stock minimum <span className="text-rose-400">*</span>
-            </label>
-            <input
-              type="number"
-              min={1}
-              value={formData.seuilAlerte}
-              onChange={(e) => setFormData({ ...formData, seuilAlerte: e.target.value })}
-              placeholder="Ex: 10"
-              className={DARK_INPUT}
-            />
+          {/* Packaging Conversion Tiers */}
+          <div className="rounded-2xl border border-slate-700/80 bg-[#0D1425] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                  <Package size={14} />
+                  Conditionnements &amp; Tarifs Gros (Optionnel)
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Ex: 1 Plaquette = 10 {pluralizeUnitFr(formData.unite_base_label, 10)} (900 CFA), 1 Boîte = 30{' '}
+                  {pluralizeUnitFr(formData.unite_base_label, 30)} (2 500 CFA).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddConditionnement}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus size={13} />
+                <span>Ajouter un conditionnement</span>
+              </button>
+            </div>
+
+            {conditionnements.length === 0 ? (
+              <p className="text-xs text-slate-400 italic py-3 text-center border border-dashed border-slate-700 rounded-xl">
+                Aucun conditionnement multi-unités configuré — ce produit sera vendu uniquement à l&apos;unité de base ({formData.unite_base_label}).
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {conditionnements.map((cond) => {
+                  const standardTotal =
+                    (Number.isFinite(detailPriceNum) ? detailPriceNum : 0) *
+                    Math.max(1, Number(cond.quantite_unite_base) || 1);
+                  const savings = standardTotal - (Number(cond.prix_vente_conditionnement) || 0);
+
+                  return (
+                    <div
+                      key={cond.id}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-slate-900/80 border border-slate-700/70"
+                    >
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                          Type Conditionnement
+                        </label>
+                        <select
+                          value={cond.type_conditionnement_id}
+                          onChange={(e) => {
+                            const matched = packTypeOptions.find((t) => t.id === e.target.value);
+                            handleUpdateConditionnement(
+                              cond.id,
+                              {
+                                type_conditionnement_id: e.target.value,
+                                type_conditionnement_label: matched?.nom || cond.type_conditionnement_label,
+                                quantite_unite_base: matched?.quantite_defaut || cond.quantite_unite_base,
+                              },
+                              true
+                            );
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-semibold text-white outline-none focus:border-blue-400"
+                        >
+                          {packTypeOptions.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.nom}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                          Contient ({pluralizeUnitFr(formData.unite_base_label, 2)})
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={cond.quantite_unite_base}
+                          onChange={(e) =>
+                            handleUpdateConditionnement(
+                              cond.id,
+                              { quantite_unite_base: Math.max(1, parseInt(e.target.value, 10) || 1) },
+                              true
+                            )
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-white outline-none focus:border-blue-400"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                          Prix Pack (CFA){' '}
+                          {savings > 0 && (
+                            <span className="text-emerald-400 ml-1">(-{savings.toLocaleString()} F)</span>
+                          )}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={cond.prix_vente_conditionnement}
+                          onChange={(e) =>
+                            handleUpdateConditionnement(cond.id, {
+                              prix_vente_conditionnement: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveConditionnement(cond.id)}
+                          title="Retirer"
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
 
+      {/* STEP 3: SUMMARY & VALIDATION */}
       {currentStep === 2 && (
         <div className="space-y-4 animate-in fade-in duration-200">
-          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-3 text-emerald-300 text-xs font-bold">
-            <FileCheck2 size={18} className="shrink-0" />
-            Vérifiez les paramètres du produit avant d&apos;enregistrer.
-          </div>
-          <div className="p-5 rounded-2xl bg-[#0B1222] border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <span className="text-slate-400 block">Désignation</span>
-              <span className="font-black text-white text-sm">{formData.name}</span>
+          <div className="p-4 rounded-2xl bg-[#0D1425] border border-slate-700/80 space-y-3">
+            <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs uppercase tracking-wider">
+              <FileCheck2 size={16} />
+              Récapitulatif du Produit
             </div>
-            <div>
-              <span className="text-slate-400 block">Famille &amp; Unité</span>
-              <span className="font-bold text-slate-200">{selectedFamily} ({selectedUnit})</span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <p className="text-slate-400 text-[10px] uppercase">Produit</p>
+                <p className="font-bold text-white">{formData.name}</p>
+              </div>
+              <div>
+                <p className="text-slate-400 text-[10px] uppercase">Forme / Unité de base</p>
+                <p className="font-bold text-sky-300">
+                  {formData.forme_label} ({formData.unite_base_label})
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400 text-[10px] uppercase">Catégorie</p>
+                <p className="font-bold text-white">{formData.categorie}</p>
+              </div>
+              <div>
+                <p className="text-slate-400 text-[10px] uppercase">Prix Détail (1 {formData.unite_base_label})</p>
+                <p className="font-black text-emerald-400">
+                  {(Number.isFinite(detailPriceNum) ? detailPriceNum : 0).toLocaleString()} CFA
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400 text-[10px] uppercase">Seuil d&apos;Alerte</p>
+                <p className="font-bold text-amber-300">
+                  {thresholdNum} {pluralizeUnitFr(formData.unite_base_label, thresholdNum)}
+                </p>
+              </div>
             </div>
-            <div>
-              <span className="text-slate-400 block">Prix de vente</span>
-              <span className="font-black text-emerald-400 text-sm">{priceNum.toLocaleString()} FCFA</span>
-            </div>
-            <div>
-              <span className="text-slate-400 block">Seuil d&apos;alerte &amp; Ordonnance</span>
-              <span className="font-bold text-slate-200">
-                Seuil: {thresholdNum} • {formData.requiresPrescription ? 'Ordonnance requise' : 'Vente libre'}
-              </span>
-            </div>
+
+            {conditionnements.length > 0 && (
+              <div className="pt-3 border-t border-slate-700/70">
+                <p className="text-[10px] font-bold uppercase text-slate-400 mb-2">
+                  Conditionnements configurés ({conditionnements.length})
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {conditionnements.map((c) => (
+                    <span
+                      key={c.id}
+                      className="px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-400/30 text-xs font-bold text-blue-200"
+                    >
+                      1 {c.type_conditionnement_label} = {c.quantite_unite_base}{' '}
+                      {pluralizeUnitFr(formData.unite_base_label, c.quantite_unite_base)} •{' '}
+                      {c.prix_vente_conditionnement.toLocaleString()} CFA
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -986,6 +986,23 @@ export interface Medication {
   signesAlerte?: string[];
   niveauRisque?: string;
   recommandations?: string;
+
+  // Dual-Unit Packaging & Base-Unit Stock Management
+  code_produit?: string;
+  categorie?: 'Médicament' | 'Consommable';
+  forme_id?: string;
+  forme_label?: string;
+  unite_base_label?: string;
+  prix_vente_detail?: number;
+  stock_actuel_base?: number;
+  seuil_alerte_base?: number;
+  conditionnements?: Array<{
+    id: string;
+    type_conditionnement_id: string;
+    type_conditionnement_label: string;
+    quantite_unite_base: number;
+    prix_vente_conditionnement: number;
+  }>;
 }
 
 export interface StockMovement {
