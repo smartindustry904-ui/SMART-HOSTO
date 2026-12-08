@@ -456,6 +456,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   };
 
   const handleSendPrompt = async (text: string) => {
+    const priorHistory = messages;
     const userMsg: StudioChatMessage = {
       id: `su-${Date.now()}`,
       role: 'user',
@@ -470,6 +471,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     try {
       const res = await runStudioAiTurn({
         prompt: text,
+        history: priorHistory,
         tenantId,
         hospitalName,
         widgets,

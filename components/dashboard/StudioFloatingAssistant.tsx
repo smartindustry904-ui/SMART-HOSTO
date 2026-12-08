@@ -64,6 +64,13 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
         { title: 'Mise en forme du rapport...', desc: 'Préparation de votre document téléchargeable' },
       ];
     }
+    if (/(filtr|filter)/i.test(q)) {
+      return [
+        { title: 'Analyse des colonnes du tableau...', desc: 'Détection des catégories et valeurs temps réel' },
+        { title: 'Activation des filtres interactifs...', desc: 'Configuration des contrôles de filtrage sur le widget' },
+        { title: 'Mise à jour du widget...', desc: 'Application instantanée sur votre canevas' },
+      ];
+    }
     if (/(graphique|diagramme|donut|anneau|camembert|courbe|barre|tableau|kpi|widget|ajoute|crée|cree|create|add|chart)/i.test(q)) {
       return [
         { title: 'Interrogation de la base de données...', desc: 'Récupération des chiffres réels en direct' },

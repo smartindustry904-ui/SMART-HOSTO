@@ -46,6 +46,8 @@ export interface LiveHospitalBiSnapshot {
     rxPending: number;
     rxDelivered30d: number;
     inventoryCount: number;
+    pharmacyCategories: { category: string; count: number }[];
+    pharmacySampleItems: { name: string; category: string; stock: number; status: string }[];
     outOfStockItems: { name: string; stock: number; minStock: number }[];
     lowStockItems: { name: string; stock: number; minStock: number }[];
   };
@@ -298,6 +300,26 @@ export async function fetchLiveHospitalBiSnapshot(
       ['DELIVRE', 'DISPENSED', 'COMPLETED', 'SERVI'].includes(String(p.status || p.statut || '').toUpperCase())
   ).length;
 
+  const catCounts: Record<string, number> = {};
+  const pharmacySampleItems = inventory.slice(0, 25).map((m) => {
+    const stock = num(m.stock ?? m.quantity);
+    const min = num(m.minStock ?? m.seuilAlerte ?? 10);
+    const category = String(m.category || m.categorie || m.famille || m.type || 'Médicament').trim() || 'Médicament';
+    return {
+      name: m.name || m.nom || 'Article',
+      category,
+      stock,
+      status: stock <= 0 ? 'RUPTURE' : stock <= min ? 'CRITIQUE' : 'OK',
+    };
+  });
+  inventory.forEach((m) => {
+    const cat = String(m.category || m.categorie || m.famille || m.type || 'Médicament').trim() || 'Médicament';
+    catCounts[cat] = (catCounts[cat] || 0) + 1;
+  });
+  const pharmacyCategories = Object.entries(catCounts)
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => b.count - a.count);
+
   const outOfStockItems = inventory
     .filter((m) => num(m.stock ?? m.quantity) <= 0)
     .map((m) => ({
@@ -371,6 +393,8 @@ export async function fetchLiveHospitalBiSnapshot(
       rxPending,
       rxDelivered30d,
       inventoryCount: inventory.length,
+      pharmacyCategories,
+      pharmacySampleItems,
       outOfStockItems,
       lowStockItems,
     },
@@ -491,12 +515,18 @@ export async function askHospitalBiAnalyst(
 ): Promise<{ text: string; engine: 'nemotron' | 'gemini' | 'local-bi'; modelUsed?: string }> {
   // 1. Primary Engine: NVIDIA Nemotron 3.5 via SmartHosto Google Cloud Run Backend
   try {
+    // Strip trailing duplicate user prompt if caller included current message in history
+    const cleanHistory = history
+      .filter((m, idx) => !(idx === history.length - 1 && m.role === 'user' && m.content.trim() === prompt.trim()))
+      .slice(-14)
+      .map((m) => ({ role: m.role, content: m.content }));
+
     const backendRes = await fetch(getApiUrl('/api/ai/bi-analyst'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         prompt,
-        history: history.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        history: cleanHistory,
         snapshot,
         userName,
       }),

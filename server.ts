@@ -6064,7 +6064,7 @@ app.get(['/api/health', '/api/ai/status'], async (req, res) => {
 
 app.post(['/api/ai/bi-analyst', '/ai/bi-analyst'], async (req, res) => {
   try {
-    const { prompt, history = [], snapshot, userName } = req.body || {};
+    const { prompt, history = [], snapshot, userName, customSystemInstruction } = req.body || {};
     if (!prompt || !String(prompt).trim()) {
       return res.status(400).json({ success: false, message: 'Question requise.' });
     }
@@ -6080,22 +6080,43 @@ app.post(['/api/ai/bi-analyst', '/ai/bi-analyst'], async (req, res) => {
     }
 
     const hospitalName = snapshot?.hospitalName || config.hospitalName || 'SmartHosto SIH';
-    const systemInstruction = `Tu es l'Analyste BI & Conseiller Direction IA officiel de SmartHosto SIH pour l'établissement "${hospitalName}".
+    const defaultSystemInstruction = `Tu es l'Analyste BI & Conseiller Direction IA officiel de SmartHosto SIH pour l'établissement "${hospitalName}".
 Règles strictes :
 1. Appuie-toi EXCLUSIVEMENT sur les données JSON temps réel fournies ci-dessous. N'invente JAMAIS un chiffre ou un nom de patient/produit absent du JSON.
-2. Réponds dans la langue de l'utilisateur (français par défaut), avec un ton professionnel, structuré et orienté décision (titres ##, sous-titres ###, listes à puces, montants en FCFA).
-3. Quand l'utilisateur demande un rapport, un document ou une note de service, produis un document complet prêt à être exporté en PDF/Word avec : En-tête, Synthèse Exécutive, Chiffres Clés, Analyse par Service, Points de Vigilance et Recommandations Concrètes.
-4. Utilisateur actuel : ${userName || 'Direction / Administrateur'}.
+2. Réponds dans la langue de l'utilisateur (français ou anglais selon son message), avec un ton fluide, naturel, professionnel et orienté décision.
+3. MÉMOIRE CONVERSATIONNELLE : Tu as accès à tout l'historique récent de cette conversation. Si l'utilisateur répond brièvement ("oui", "yes", "ok", "d'accord", "go ahead", "fais-le", "celui-là"), relie immédiatement sa réponse à ta proposition ou au sujet du tour précédent et agis sans redemander de contexte.
+4. TOLÉRANCE ORTHOGRAPHIQUE : Comprends toujours l'intention même en cas de fautes de frappe, abréviations ou franglais (ex: "cetegroy" -> catégorie, "statu" -> statut) sans jamais bloquer ni faire de remarque sur l'orthographe.
+5. Quand l'utilisateur demande un rapport, un document ou une note de service, produis un document complet prêt à être exporté en PDF/Word avec : En-tête, Synthèse Exécutive, Chiffres Clés, Analyse par Service, Points de Vigilance et Recommandations Concrètes.
+6. Utilisateur actuel : ${userName || 'Direction / Administrateur'}.
 
 DONNÉES TEMPS RÉEL DE L'ÉTABLISSEMENT (JSON) :
 ${JSON.stringify(snapshot || {}, null, 2)}`;
 
-    const recentHistory = Array.isArray(history)
-      ? history.slice(-6).map((m: any) => ({
-          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-          content: String(m.content || '')
-        }))
+    const systemInstruction = customSystemInstruction && String(customSystemInstruction).trim()
+      ? `${String(customSystemInstruction).trim()}
+
+DONNÉES TEMPS RÉEL DE L'ÉTABLISSEMENT (JSON) :
+${JSON.stringify(snapshot || {}, null, 2)}`
+      : defaultSystemInstruction;
+
+    const currentPrompt = String(prompt).trim();
+    const rawHistory = Array.isArray(history)
+      ? history
+          .filter((m: any) => m && String(m.content || '').trim().length > 0)
+          .slice(-16)
+          .map((m: any) => ({
+            role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: String(m.content || '').trim()
+          }))
       : [];
+
+    // Deduplicate trailing user turn if caller already appended current prompt into history
+    const recentHistory =
+      rawHistory.length > 0 &&
+      rawHistory[rawHistory.length - 1].role === 'user' &&
+      rawHistory[rawHistory.length - 1].content === currentPrompt
+        ? rawHistory.slice(0, -1)
+        : rawHistory;
 
     const nimRes = await callNvidiaNemotronChat({
       apiKey: nvidiaKey,
@@ -6103,7 +6124,7 @@ ${JSON.stringify(snapshot || {}, null, 2)}`;
       messages: [
         { role: 'system', content: systemInstruction },
         ...recentHistory,
-        { role: 'user', content: String(prompt).trim() }
+        { role: 'user', content: currentPrompt }
       ],
       temperature: 0.25,
       maxTokens: 2800

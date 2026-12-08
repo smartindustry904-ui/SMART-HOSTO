@@ -71,6 +71,8 @@ export interface StudioWidget {
   markdownContent?: string;
   /** Optional fallback chart series computed from verified live DB snapshot */
   fallbackChartRows?: { name: string; value: number }[];
+  /** Optional interactive filter bar fields displayed on the widget (e.g. ['service', 'statut', 'agent']) */
+  interactiveFilters?: string[];
   /** Optional secondary metrics for kpi_group or composite_board */
   secondarySpecs?: { label: string; spec: LiveQuerySpec; suffix?: string }[];
   createdAt: string;

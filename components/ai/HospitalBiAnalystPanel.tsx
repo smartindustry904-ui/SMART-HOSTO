@@ -192,6 +192,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
       timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
     };
 
+    const priorHistory = messages;
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     if (!customPrompt) setInput('');
@@ -203,7 +204,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
         snapshot || (await fetchLiveHospitalBiSnapshot(tenantId, hospitalName));
       if (!snapshot) setSnapshot(activeSnap);
 
-      const res = await askHospitalBiAnalyst(text, nextHistory, activeSnap, userName, geminiApiKey);
+      const res = await askHospitalBiAnalyst(text, priorHistory, activeSnap, userName, geminiApiKey);
       const aiMsg: BiChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',

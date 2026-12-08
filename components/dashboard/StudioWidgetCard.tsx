@@ -11,6 +11,8 @@ import {
   FileText,
   Layers,
   Activity,
+  Filter,
+  RotateCcw,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -75,6 +77,66 @@ function fmtVal(val: number, suffix?: string): string {
   return `${Math.round(val || 0).toLocaleString('fr-FR')}${suffix || ''}`;
 }
 
+/**
+ * Resolves a human / AI / misspelled filter field name (e.g. 'cetegroy', 'categorie', 'Catégorie', 'status', 'etat')
+ * to the actual normalized column { key, label } present on this widget's dataset.
+ */
+function resolveFilterColumn(
+  rawField: string,
+  cols: { key: string; label: string }[]
+): { key: string; label: string } | null {
+  const norm = String(rawField || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!norm) return null;
+
+  // 1. Direct key or label match
+  const direct = cols.find(
+    (c) =>
+      c.key.toLowerCase() === norm ||
+      c.label
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '') === norm
+  );
+  if (direct) return direct;
+
+  // 2. Semantic + typo-tolerant match
+  const isCategoryLike = /(cat|ceteg|cteg|gorie|gory|serv|dept|depart|famill|type|stand|exam|grav)/i.test(norm);
+  if (isCategoryLike) {
+    const svcCol = cols.find((c) => c.key === 'service');
+    if (svcCol) return svcCol;
+  }
+
+  const isStatusLike = /(stat|etat|state|sla|rupt|alert|dispon|occup)/i.test(norm);
+  if (isStatusLike) {
+    const stCol = cols.find((c) => c.key === 'statut');
+    if (stCol) return stCol;
+  }
+
+  const isAgentLike = /(agent|caiss|infirm|labor|user|staff|medec|doct)/i.test(norm);
+  if (isAgentLike) {
+    const agCol = cols.find((c) => c.key === 'agent');
+    if (agCol) return agCol;
+  }
+
+  const isDateLike = /(date|jour|day|period|mois)/i.test(norm);
+  if (isDateLike) {
+    const dtCol = cols.find((c) => c.key === 'jour');
+    if (dtCol) return dtCol;
+  }
+
+  const isProductLike = /(prod|nom|name|patient|libell|article|item)/i.test(norm);
+  if (isProductLike) {
+    const pCol = cols.find((c) => c.key === 'patient');
+    if (pCol) return pCol;
+  }
+
+  return cols[1] || cols[0] || null;
+}
+
 export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   widget,
   effectiveColSpan,
@@ -89,6 +151,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   onDropOn,
 }) => {
   const [tableSearch, setTableSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [isDragOver, setIsDragOver] = useState(false);
   const spanToUse = effectiveColSpan ?? widget.colSpan;
 
@@ -96,6 +159,41 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
     if (!widget.querySpec) return null;
     return executeLiveQuerySpec(widget.querySpec, collectionsData);
   }, [widget.querySpec, collectionsData]);
+
+  // Build resolved interactive filter controls configured on this widget (e.g., Catégorie, État, Service)
+  const filterControls = useMemo(() => {
+    if (!liveData || !Array.isArray(widget.interactiveFilters) || widget.interactiveFilters.length === 0) {
+      return [];
+    }
+    const cols = liveData.columns || [];
+    const seenKeys = new Set<string>();
+    const controls: { key: string; label: string; options: { value: string; count: number }[] }[] = [];
+
+    widget.interactiveFilters.forEach((rawField) => {
+      const col = resolveFilterColumn(rawField, cols);
+      if (!col || seenKeys.has(col.key)) return;
+      seenKeys.add(col.key);
+
+      const counts = new Map<string, number>();
+      liveData.tableRows.forEach((row) => {
+        const val = String(row[col.key] ?? '').trim();
+        if (!val) return;
+        counts.set(val, (counts.get(val) || 0) + 1);
+      });
+      const options = Array.from(counts.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+
+      controls.push({ key: col.key, label: col.label, options });
+    });
+
+    return controls;
+  }, [liveData, widget.interactiveFilters]);
+
+  const hasActiveFilterValue = useMemo(
+    () => Object.values(activeFilters).some((v) => v && v !== 'ALL'),
+    [activeFilters]
+  );
 
   const secondaryResults = useMemo(() => {
     if (!widget.secondarySpecs) return [];
@@ -108,15 +206,47 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 
   const filteredTableRows = useMemo(() => {
     if (!liveData) return [];
+    let rows = liveData.tableRows;
+
+    // Apply interactive dropdown/pill column filters
+    Object.entries(activeFilters).forEach(([colKey, selectedVal]) => {
+      if (selectedVal && selectedVal !== 'ALL') {
+        rows = rows.filter((row) => String(row[colKey] ?? '').trim() === selectedVal);
+      }
+    });
+
     const q = tableSearch.trim().toLowerCase();
-    if (!q) return liveData.tableRows;
-    return liveData.tableRows.filter((row) =>
+    if (!q) return rows;
+    return rows.filter((row) =>
       Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q))
     );
-  }, [liveData, tableSearch]);
+  }, [liveData, tableSearch, activeFilters]);
 
   const effectiveChartRows = useMemo(() => {
-    if (liveData?.chartRows && liveData.chartRows.length > 0) return liveData.chartRows;
+    if (liveData?.chartRows && liveData.chartRows.length > 0) {
+      // If user applied an interactive filter on a chart widget, reflect it cleanly
+      if (hasActiveFilterValue && widget.querySpec) {
+        const grp = widget.querySpec.groupBy?.[0] || 'service';
+        const agg = widget.querySpec.metrics?.[0]?.agg || 'COUNT';
+        const metricField = widget.querySpec.metrics?.[0]?.field || 'montant';
+        const map = new Map<string, number[]>();
+        filteredTableRows.forEach((r) => {
+          const k = String(r[grp] ?? 'Autre').slice(0, 22);
+          if (!map.has(k)) map.set(k, []);
+          map.get(k)!.push(Number(r[metricField] ?? 1) || 0);
+        });
+        return Array.from(map.entries()).map(([name, vals]) => ({
+          name,
+          value:
+            agg === 'COUNT'
+              ? vals.length
+              : agg === 'AVG'
+              ? Math.round(vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length))
+              : Math.round(vals.reduce((a, b) => a + b, 0)),
+        }));
+      }
+      return liveData.chartRows;
+    }
     if (widget.fallbackChartRows && widget.fallbackChartRows.length > 0) return widget.fallbackChartRows;
     return [];
   }, [liveData, widget.fallbackChartRows]);
@@ -230,23 +360,127 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
     );
   };
 
+  const renderInteractiveFilterBar = () => {
+    if (filterControls.length === 0) return null;
+    return (
+      <div
+        className={`mb-2.5 p-2 rounded-xl border flex flex-wrap items-center gap-2 ${
+          isDark ? 'bg-[#0b1120]/90 border-white/10' : 'bg-slate-50/90 border-slate-200/80'
+        }`}
+      >
+        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-sky-300 px-1">
+          <Filter size={11} />
+          Filtres
+        </span>
+
+        {filterControls.map((ctrl) => {
+          const selected = activeFilters[ctrl.key] || 'ALL';
+          // Compact clickable pills when <= 5 options; sleek select dropdown otherwise
+          if (ctrl.options.length > 0 && ctrl.options.length <= 5) {
+            return (
+              <div key={ctrl.key} className="flex flex-wrap items-center gap-1">
+                <span className="text-[10px] font-bold text-slate-400 mr-0.5">{ctrl.label} :</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveFilters((prev) => ({ ...prev, [ctrl.key]: 'ALL' }))}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${
+                    selected === 'ALL'
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                      : isDark
+                      ? 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Toutes ({liveData?.tableRows.length || 0})
+                </button>
+                {ctrl.options.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setActiveFilters((prev) => ({
+                        ...prev,
+                        [ctrl.key]: selected === opt.value ? 'ALL' : opt.value,
+                      }))
+                    }
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${
+                      selected === opt.value
+                        ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                        : isDark
+                        ? 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt.value} ({opt.count})
+                  </button>
+                ))}
+              </div>
+            );
+          }
+
+          return (
+            <label key={ctrl.key} className="inline-flex items-center gap-1.5 text-[11px] font-bold">
+              <span className="text-[10px] text-slate-400">{ctrl.label} :</span>
+              <select
+                value={selected}
+                onChange={(e) => setActiveFilters((prev) => ({ ...prev, [ctrl.key]: e.target.value }))}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold border outline-none cursor-pointer ${
+                  isDark
+                    ? 'bg-[#11192c] border-white/15 text-white'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <option value="ALL">Toutes ({liveData?.tableRows.length || 0})</option>
+                {ctrl.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value} ({opt.count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+
+        {hasActiveFilterValue && (
+          <button
+            type="button"
+            onClick={() => setActiveFilters({})}
+            className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+            title="Réinitialiser les filtres"
+          >
+            <RotateCcw size={10} />
+            Réinitialiser
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const renderTable = (compact = false) => {
     const cols = liveData?.columns || [];
     const rows = compact ? filteredTableRows.slice(0, 5) : filteredTableRows;
     return (
       <div className="space-y-2">
+        {!compact && renderInteractiveFilterBar()}
         {!compact && (
-          <div className="relative">
-            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={tableSearch}
-              onChange={(e) => setTableSearch(e.target.value)}
-              placeholder="Filtrer ce tableau..."
-              className={`w-full pl-8 pr-3 py-1.5 rounded-xl text-xs font-semibold border outline-none ${
-                isDark ? 'bg-[#0a0f1c] border-white/12 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
-              }`}
-            />
+          <div className="relative flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder="Filtrer ce tableau..."
+                className={`w-full pl-8 pr-3 py-1.5 rounded-xl text-xs font-semibold border outline-none ${
+                  isDark ? 'bg-[#0a0f1c] border-white/12 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+                }`}
+              />
+            </div>
+            {(hasActiveFilterValue || tableSearch.trim()) && (
+              <span className="text-[10.5px] font-bold text-slate-400 shrink-0 tabular-nums">
+                {rows.length} / {liveData?.tableRows.length || 0}
+              </span>
+            )}
           </div>
         )}
         <div className="overflow-auto max-h-[280px] rounded-xl border border-slate-200/80 dark:border-white/10">
@@ -426,7 +660,12 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         </div>
       )}
 
-      {widget.type === 'chart' && renderChart(240)}
+      {widget.type === 'chart' && (
+        <>
+          {renderInteractiveFilterBar()}
+          {renderChart(240)}
+        </>
+      )}
 
       {widget.type === 'table' && renderTable(false)}
 

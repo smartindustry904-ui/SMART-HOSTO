@@ -3,6 +3,7 @@ import {
   LiveQueryDateRange,
   LiveQuerySpec,
   StudioChartVariant,
+  StudioChatMessage,
   StudioColSpan,
   StudioDocumentAttachment,
   StudioExportFormat,
@@ -125,6 +126,11 @@ const GEMINI_TOOLS = [
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
             statut: { type: 'STRING' },
             groupBy: { type: 'STRING' },
+            interactiveFilters: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+              description: 'Champs de filtres interactifs affichés en haut du widget (ex: ["service"] pour Catégorie/Service, ["statut"] pour État/Statut, ["service", "statut"])',
+            },
             markdownContent: { type: 'STRING' },
           },
           required: ['type', 'title'],
@@ -132,7 +138,7 @@ const GEMINI_TOOLS = [
       },
       {
         name: 'update_widget',
-        description: 'Modifie un widget existant (titre, type de graphique, filtres, requête ou contenu).',
+        description: 'Modifie un widget existant (titre, type de graphique, filtres interactifs, requête ou contenu).',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -144,6 +150,11 @@ const GEMINI_TOOLS = [
             colSpan: { type: 'INTEGER' },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
             statut: { type: 'STRING' },
+            interactiveFilters: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+              description: 'Liste des colonnes à exposer comme filtres interactifs sur le widget (ex: ["service"] pour Catégorie/Service, ["statut"] pour État, ["agent"], ou [] pour retirer les filtres)',
+            },
             markdownContent: { type: 'STRING' },
           },
           required: ['widgetId'],
@@ -187,8 +198,90 @@ function sanitizeColSpan(val: any, fallback: StudioColSpan = 6): StudioColSpan {
   return fallback;
 }
 
+/**
+ * Normalizes AI/user filter names (including common typos like "cetegroy", "categorie", "status", "etat")
+ * into canonical normalized column keys used by executeLiveQuerySpec ('service', 'statut', 'agent', 'jour', 'patient').
+ */
+function normalizeFilterFieldName(raw: string): string | null {
+  const norm = String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!norm) return null;
+  if (['service', 'statut', 'agent', 'jour', 'patient', 'acte', 'mode'].includes(norm)) return norm;
+  if (/(cat|ceteg|cteg|gorie|gory|serv|dept|depart|famill|type|stand|exam|grav)/i.test(norm)) return 'service';
+  if (/(stat|etat|state|sla|rupt|alert|dispon|occup)/i.test(norm)) return 'statut';
+  if (/(agent|caiss|infirm|labor|user|staff|medec|doct)/i.test(norm)) return 'agent';
+  if (/(date|jour|day|period|mois)/i.test(norm)) return 'jour';
+  if (/(prod|nom|name|patient|libell|article|item)/i.test(norm)) return 'patient';
+  return norm;
+}
+
+function normalizeInteractiveFilters(raw: any): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const arr = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  const cleaned = arr
+    .map((x) => normalizeFilterFieldName(String(x)))
+    .filter((x): x is string => Boolean(x));
+  return Array.from(new Set(cleaned));
+}
+
+function extractRequestedFilterFieldsFromText(text: string): string[] {
+  const norm = String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const fields: string[] = [];
+  if (/(cat|ceteg|cteg|gorie|gory|serv|dept|famill|type|exam|grav)/i.test(norm)) fields.push('service');
+  if (/(stat|etat|state|rupt|alert|sla|dispo|occup)/i.test(norm)) fields.push('statut');
+  if (/(agent|caiss|infirm|labor|medec)/i.test(norm)) fields.push('agent');
+  if (/(date|jour)/i.test(norm)) fields.push('jour');
+  return Array.from(new Set(fields));
+}
+
+function inspectWidgetLiveSchema(w: StudioWidget, collectionsData: Record<string, any[]>) {
+  if (!w.querySpec) {
+    return {
+      id: w.id,
+      type: w.type,
+      title: w.title,
+      colSpan: w.colSpan,
+      footerLabel: w.footerLabel,
+      activeInteractiveFilters: w.interactiveFilters || [],
+    };
+  }
+  const live = executeLiveQuerySpec(w.querySpec, collectionsData);
+  const filterableFields: Record<string, { label: string; distinctValues: string[] }> = {};
+  live.columns.forEach((col) => {
+    if (col.key === 'stock' || col.key === 'montant') return;
+    const vals = Array.from(
+      new Set(
+        live.tableRows
+          .map((r) => String(r[col.key] ?? '').trim())
+          .filter((v) => v.length > 0)
+      )
+    ).slice(0, 20);
+    filterableFields[col.key] = { label: col.label, distinctValues: vals };
+  });
+  return {
+    id: w.id,
+    type: w.type,
+    title: w.title,
+    colSpan: w.colSpan,
+    chartVariant: w.chartVariant,
+    footerLabel: w.footerLabel,
+    entity: w.querySpec.entity,
+    rowCount: live.totalCount,
+    columns: live.columns,
+    filterableFields,
+    activeInteractiveFilters: w.interactiveFilters || [],
+  };
+}
+
 export async function runStudioAiTurn(params: {
   prompt: string;
+  history?: StudioChatMessage[];
   tenantId: string;
   hospitalName: string;
   widgets: StudioWidget[];
@@ -199,10 +292,37 @@ export async function runStudioAiTurn(params: {
   nvidiaApiKey?: string;
   nvidiaModel?: string;
 }): Promise<StudioOrchestratorResult> {
-  const { prompt, tenantId, hospitalName, widgets, targetWidget, collectionsData, actions, apiKey, nvidiaApiKey, nvidiaModel } = params;
+  const { prompt, history = [], tenantId, hospitalName, widgets, targetWidget, collectionsData, actions, apiKey, nvidiaApiKey, nvidiaModel } = params;
   const trimmed = prompt.trim();
   const q = trimmed.toLowerCase();
   const toolBadges: string[] = [];
+
+  // Infer implicit target widget from recent history if user didn't re-click @Widget on a follow-up turn
+  const resolvedTargetWidget: StudioWidget | null = (() => {
+    if (targetWidget) return targetWidget;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const h = history[i];
+      if (h.targetWidgetTitle) {
+        const match = widgets.find((w) => w.title === h.targetWidgetTitle);
+        if (match) return match;
+      }
+    }
+    return null;
+  })();
+
+  // Clean multi-turn conversation history (last 14 messages) so the AI remembers offers & follow-ups ("yes", "oui", etc.)
+  const formattedHistory: { role: 'user' | 'assistant'; content: string }[] = history
+    .filter((m) => m && String(m.content || '').trim().length > 0)
+    .slice(-14)
+    .map((m) => {
+      if (m.role === 'user') {
+        const prefix = m.targetWidgetTitle ? `[@Widget: ${m.targetWidgetTitle}] ` : '';
+        return { role: 'user' as const, content: `${prefix}${m.content.trim()}` };
+      }
+      const badgeNote =
+        m.toolBadges && m.toolBadges.length > 0 ? `\n[Actions déjà appliquées : ${m.toolBadges.join(', ')}]` : '';
+      return { role: 'assistant' as const, content: `${m.content.trim()}${badgeNote}` };
+    });
 
   const buildFriendlyCreatedBadge = (wType: StudioWidgetType, title: string) => {
     if (wType === 'chart' || wType === 'composite_board') return `Diagramme créé : ${title}`;
@@ -272,6 +392,8 @@ export async function runStudioAiTurn(params: {
         }
       }
 
+      const parsedInteractiveFilters = normalizeInteractiveFilters(args.interactiveFilters);
+
       const created = actions.createWidget({
         type: wType,
         title: titleStr,
@@ -282,6 +404,9 @@ export async function runStudioAiTurn(params: {
         valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
         markdownContent: args.markdownContent,
         fallbackChartRows,
+        ...(parsedInteractiveFilters && parsedInteractiveFilters.length > 0
+          ? { interactiveFilters: parsedInteractiveFilters }
+          : {}),
         querySpec:
           wType === 'text_board'
             ? undefined
@@ -301,7 +426,7 @@ export async function runStudioAiTurn(params: {
       return { confirmation: `Diagramme **« ${created.title} »** créé en temps réel.` };
     }
     if (name === 'update_widget') {
-      const wid = args.widgetId || targetWidget?.id;
+      const wid = args.widgetId || resolvedTargetWidget?.id;
       const existing = widgets.find((w) => w.id === wid);
       if (existing) {
         const patch: Partial<StudioWidget> = {};
@@ -311,6 +436,21 @@ export async function runStudioAiTurn(params: {
         if (args.chartVariant) patch.chartVariant = args.chartVariant;
         if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
         if (args.markdownContent) patch.markdownContent = args.markdownContent;
+
+        // Support adding, replacing, or clearing interactive filter controls on the widget
+        const nextFilters = normalizeInteractiveFilters(
+          args.interactiveFilters ?? args.filterFields ?? args.filtersBar
+        );
+        if (nextFilters !== undefined) {
+          if (args.replaceFilters === true || nextFilters.length === 0) {
+            patch.interactiveFilters = nextFilters;
+          } else {
+            patch.interactiveFilters = Array.from(
+              new Set([...(existing.interactiveFilters || []), ...nextFilters])
+            );
+          }
+        }
+
         if (existing.querySpec && (args.dateRange || args.statut || args.groupBy)) {
           patch.querySpec = {
             ...existing.querySpec,
@@ -323,13 +463,21 @@ export async function runStudioAiTurn(params: {
           };
         }
         actions.updateWidget(existing.id, patch);
-        toolBadges.push(`Diagramme mis à jour : ${existing.title}`);
+        if (nextFilters !== undefined) {
+          toolBadges.push(
+            nextFilters.length === 0
+              ? `Filtres retirés : ${existing.title}`
+              : `Filtres activés : ${existing.title}`
+          );
+        } else {
+          toolBadges.push(`Diagramme mis à jour : ${existing.title}`);
+        }
         return { confirmation: `Widget **« ${existing.title} »** mis à jour.` };
       }
       return {};
     }
     if (name === 'move_resize_widget') {
-      const wid = args.widgetId || targetWidget?.id;
+      const wid = args.widgetId || resolvedTargetWidget?.id;
       const existing = widgets.find((w) => w.id === wid);
       if (existing) {
         actions.moveResizeWidget(
@@ -343,7 +491,7 @@ export async function runStudioAiTurn(params: {
       return {};
     }
     if (name === 'delete_widget') {
-      const wid = args.widgetId || targetWidget?.id;
+      const wid = args.widgetId || resolvedTargetWidget?.id;
       const existing = widgets.find((w) => w.id === wid);
       if (existing) {
         actions.deleteWidget(existing.id);
@@ -400,39 +548,39 @@ export async function runStudioAiTurn(params: {
     return {};
   };
 
-  // 0. PRIMARY ENGINE: Cloud Run AI Backend (/api/ai/bi-analyst)
+  // 0. PRIMARY ENGINE: Cloud Run AI Backend (/api/ai/bi-analyst) with FULL multi-turn memory & live widget schema
   try {
     const liveSnap = await fetchLiveHospitalBiSnapshot(tenantId, hospitalName);
     latestSnapshotRef = liveSnap;
-    const canvasSummary = widgets.map((w) => ({
-      id: w.id,
-      type: w.type,
-      title: w.title,
-      colSpan: w.colSpan,
-      chartVariant: w.chartVariant,
-      footerLabel: w.footerLabel,
-      entity: w.querySpec?.entity,
-    }));
+    const canvasSummary = widgets.map((w) => inspectWidgetLiveSchema(w, collectionsData));
+    const targetSchema = resolvedTargetWidget ? inspectWidgetLiveSchema(resolvedTargetWidget, collectionsData) : null;
 
-    const studioMetaPrompt = `Tu es l'Assistant Studio IA de SmartHosto SIH pour "${hospitalName}".
-Réponds dans la MÊME LANGUE que l'utilisateur (français ou anglais).
+    const studioSystemInstruction = `Tu es l'Assistant Studio IA de SmartHosto SIH pour "${hospitalName}".
+Réponds dans la MÊME LANGUE que l'utilisateur (français ou anglais), de manière fluide, naturelle, directe et intelligente.
 
-CONTEXTE DU CANEVAS STUDIO (12 colonnes) :
+CONTEXTE RÉEL DU CANEVAS STUDIO (avec les VRAIES colonnes et valeurs live de chaque tableau/widget) :
 - Widgets actuels : ${JSON.stringify(canvasSummary)}
-- Widget ciblé (@Widget) : ${targetWidget ? JSON.stringify({ id: targetWidget.id, type: targetWidget.type, title: targetWidget.title, colSpan: targetWidget.colSpan, chartVariant: targetWidget.chartVariant, footerLabel: targetWidget.footerLabel, entity: targetWidget.querySpec?.entity }) : 'AUCUN'}
+- Widget ciblé actuellement (@Widget) : ${targetSchema ? JSON.stringify(targetSchema) : 'AUCUN'}
 
-RÈGLES D'EXÉCUTION STRICTES :
-1. Si l'utilisateur te salue ("hey", "bonjour", "merci") ou pose une question d'analyse/chiffres sans demander de modifier le canevas ni de fichier téléchargeable, réponds directement et naturellement en texte clair (avec les vrais chiffres du snapshot) SANS bloc JSON.
-2. Si l'utilisateur demande d'AJOUTER, MODIFIER (ex: titre, légende/label en bas footerLabel, type de graphique, période), REDIMENSIONNER/DÉPLACER ou SUPPRIMER un widget, OU de GÉNÉRER UN FICHIER TÉLÉCHARGEABLE (pdf, xlsx, docx, csv), inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` au format :
+RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
+1. MÉMOIRE CONVERSATIONNELLE FLUIDE : Tu lis TOUT l'historique récent de la conversation. Si l'utilisateur répond par une confirmation courte ("yes", "oui", "ok", "okay", "d'accord", "go ahead", "vas-y", "fais-le", "sure", "do it", "confirme") ou un suivi court ("ajoute aussi le statut", "passe-le en donut", "enlève-le"), relie IMMÉDIATEMENT sa réponse à ce que tu viens de proposer ou au widget discuté au tour précédent, et EXÉCUTE l'action directement avec \`\`\`studio_tool\`\`\` sans jamais redemander confirmation !
+2. INTELLIGENCE D'INTENTION & TOLÉRANCE ORTHOGRAPHIQUE : Comprends toujours l'intention même avec des fautes de frappe, des abréviations ou du franglais (ex: "cetegroy", "categ", "categorie" = colonne Catégorie / clé "service" ; "statu", "etat" = clé "statut" ; "donnut" = "donut"). Ne bloque JAMAIS et ne fais JAMAIS de remarque sur l'orthographe.
+3. VÉRITÉ DES COLONNES DU TABLEAU : Regarde TOUJOURS \`columns\` et \`filterableFields\` du widget ciblé ci-dessus ! Par exemple, pour \`pharmacie_stock\`, la colonne Catégorie existe bel et bien sous la clé \`"service"\` (label \`"Catégorie"\`) et l'état sous \`"statut"\` (label \`"État"\`). Ne prétends JAMAIS qu'un champ n'existe pas s'il figure dans \`columns\` ou \`filterableFields\` !
+4. ACTION DIRECTE SANS HÉSITATION : Dès que l'utilisateur demande d'ajouter un filtre interactif (ex: filtre par catégorie, par état, par service, par agent), de modifier un widget, de créer un graphique/tableau, de déplacer/redimensionner ou d'exporter un document, AGIS IMMÉDIATEMENT en incluant le bloc \`\`\`studio_tool\`\`\` (ne demande pas "Souhaitez-vous que je procède quand même ?").
+5. FORMAT D'EXÉCUTION :
+   - Pour une simple salutation ou question analytique sans modification du canevas, réponds naturellement en texte clair avec les vrais chiffres SANS bloc JSON.
+   - Pour toute action sur le canevas ou export, inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` :
 \`\`\`studio_tool
 {
   "tool": "create_widget | update_widget | move_resize_widget | delete_widget | generate_document",
   "args": {
-    "widgetId": "id du widget ciblé si modification/déplacement/suppression",
+    "widgetId": "id exact du widget ciblé si modification/déplacement/suppression",
     "type": "kpi_single | kpi_group | chart | table | text_board | summary_board | composite_board",
     "title": "Titre",
     "subtitle": "Sous-titre optionnel",
     "footerLabel": "Texte/légende explicative affichée en bas du widget",
+    "interactiveFilters": ["service", "statut"],
+    "replaceFilters": false,
     "colSpan": 6,
     "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
     "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite",
@@ -444,17 +592,20 @@ RÈGLES D'EXÉCUTION STRICTES :
   }
 }
 \`\`\`
-3. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".
+   - Pour ajouter des filtres interactifs (ex: Catégorie / Service -> \`"service"\`, État / Statut -> \`"statut"\`, Agent -> \`"agent"\`, Date -> \`"jour"\`), utilise \`update_widget\` avec \`"interactiveFilters": ["service"]\` (ou \`[]\` avec \`"replaceFilters": true\` pour retirer tous les filtres).
+6. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".`;
 
-MESSAGE UTILISATEUR :
-${trimmed}`;
+    const currentUserMessage = targetWidget
+      ? `[@Widget: ${targetWidget.title} (id=${targetWidget.id})] ${trimmed}`
+      : trimmed;
 
     const backendRes = await fetch(getApiUrl('/api/ai/bi-analyst'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: studioMetaPrompt,
-        history: [],
+        prompt: currentUserMessage,
+        history: formattedHistory,
+        customSystemInstruction: studioSystemInstruction,
         snapshot: liveSnap,
         userName: 'Direction Studio IA',
       }),
@@ -532,9 +683,11 @@ ${trimmed}`;
 
     const nimSystem = `You are the SmartHosto Studio AI Assistant for "${hospitalName}". Reply in the same language as the user (French or English).
 Rules:
+- Maintain full multi-turn conversational memory: if the user replies "yes", "oui", "ok", "go ahead", "fais-le", immediately execute the action you proposed in the previous turn.
+- Understand typos and intent naturally (e.g., "cetegroy" / "categorie" -> interactiveFilters: ["service"], "status"/"etat" -> ["statut"]).
 - For greetings ("hey", "bonjour", "thanks") or casual chat, reply naturally and concisely WITHOUT calling any tool.
-- If a widget is targeted (${targetWidget ? `id="${targetWidget.id}", title="${targetWidget.title}"` : 'none'}), use update_widget / move_resize_widget / delete_widget on that exact widgetId.
-- Current canvas widgets: ${JSON.stringify(widgets.map((w) => ({ id: w.id, type: w.type, title: w.title, colSpan: w.colSpan, chartVariant: w.chartVariant, footerLabel: w.footerLabel })))}.`;
+- If a widget is targeted (${resolvedTargetWidget ? `id="${resolvedTargetWidget.id}", title="${resolvedTargetWidget.title}"` : 'none'}), use update_widget / move_resize_widget / delete_widget on that exact widgetId.
+- Current canvas widgets with live columns: ${JSON.stringify(widgets.map((w) => inspectWidgetLiveSchema(w, collectionsData)))}.`;
 
     for (const model of models) {
       try {
@@ -548,7 +701,8 @@ Rules:
             model,
             messages: [
               { role: 'system', content: nimSystem },
-              { role: 'user', content: targetWidget ? `[@Widget: ${targetWidget.title} (id=${targetWidget.id})] ${trimmed}` : trimmed },
+              ...formattedHistory,
+              { role: 'user', content: resolvedTargetWidget ? `[@Widget: ${resolvedTargetWidget.title} (id=${resolvedTargetWidget.id})] ${trimmed}` : trimmed },
             ],
             tools: openAiTools,
             tool_choice: 'auto',
@@ -599,11 +753,30 @@ Rules:
   if (resolvedKey && resolvedKey !== 'undefined' && resolvedKey.length >= 10) {
     try {
       const systemPrompt = `Tu es l'Assistant Studio IA de SmartHosto SIH pour "${hospitalName}".
-Tu as accès à des outils pour interroger les données temps réel, générer des documents téléchargeables (PDF/XLSX/DOCX/CSV), et créer/modifier/déplacer/supprimer des widgets sur le canevas 12 colonnes.
+Tu as accès à des outils pour interroger les données temps réel, générer des documents téléchargeables (PDF/XLSX/DOCX/CSV), et créer/modifier/déplacer/supprimer des widgets sur le canevas 12 colonnes (y compris l'ajout de filtres interactifs interactiveFilters).
 Règles :
-- Si l'utilisateur te salue ("Bonjour", "Merci", etc.) ou pose une question générale, réponds naturellement en français SANS appeler d'outil de création de widget.
-- Si un widget est ciblé (@Widget), applique les modifications demandées directement sur cet ID (${targetWidget ? `${targetWidget.id} — "${targetWidget.title}"` : 'aucun'}).
-- Widgets actuellement sur le canevas : ${JSON.stringify(widgets.map((w) => ({ id: w.id, type: w.type, title: w.title, colSpan: w.colSpan, chartVariant: w.chartVariant })))}.`;
+- Garde la mémoire de la conversation : si l'utilisateur confirme ("oui", "yes", "ok", "vas-y"), exécute immédiatement la proposition précédente.
+- Comprends l'intention même avec des fautes d'orthographe (ex: "cetegroy" -> Catégorie ["service"]).
+- Si l'utilisateur te salue ("Bonjour", "Merci", etc.) ou pose une question générale, réponds naturellement SANS appeler d'outil de création de widget.
+- Si un widget est ciblé (@Widget), applique les modifications demandées directement sur cet ID (${resolvedTargetWidget ? `${resolvedTargetWidget.id} — "${resolvedTargetWidget.title}"` : 'aucun'}).
+- Widgets actuellement sur le canevas : ${JSON.stringify(widgets.map((w) => inspectWidgetLiveSchema(w, collectionsData)))}.`;
+
+      const geminiContents = [
+        ...formattedHistory.map((m) => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: m.content }],
+        })),
+        {
+          role: 'user',
+          parts: [
+            {
+              text: resolvedTargetWidget
+                ? `[@Widget: ${resolvedTargetWidget.title} (id=${resolvedTargetWidget.id})] ${trimmed}`
+                : trimmed,
+            },
+          ],
+        },
+      ];
 
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(resolvedKey)}`;
       const res = await fetch(endpoint, {
@@ -611,7 +784,7 @@ Règles :
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: targetWidget ? `[@Widget: ${targetWidget.title} (id=${targetWidget.id})] ${trimmed}` : trimmed }] }],
+          contents: geminiContents,
           tools: GEMINI_TOOLS,
           generationConfig: { temperature: 0.25 },
         }),
@@ -648,27 +821,90 @@ Règles :
     }
   }
 
-  // 2. Deterministic Bilingual (FR/EN) Multi-Intent Local Orchestrator
-  const isEnglish = /\b(hey|hi|hello|add|change|update|remove|delete|show|what|which|how many|label|bottom|chart|table|report|please|thanks)\b/i.test(q);
+  // 2. Deterministic Bilingual (FR/EN) Multi-Intent Local Orchestrator (with conversational follow-up awareness)
+  const isEnglish = /\b(hey|hi|hello|yes|yeah|sure|go ahead|add|change|update|remove|delete|filter|filters|show|what|which|how many|label|bottom|chart|table|report|please|thanks)\b/i.test(q);
+  const lastAssistantMsg = [...history].reverse().find((m) => m.role === 'assistant');
+  const isShortConfirmation = /^(yes|yeah|yep|yup|sure|ok|okay|oui|ouais|d'accord|daccord|vas-y|vasy|go ahead|do it|fais-le|fais le|confirme|je confirme|procède|procede|parfait|go|alright)\b/i.test(q) && q.length < 40;
+
+  // 2a-0. Follow-up confirmation ("yes", "oui", "ok", "go ahead") referencing previous assistant proposal
+  if (isShortConfirmation && lastAssistantMsg) {
+    const prevText = lastAssistantMsg.content.toLowerCase();
+    if (resolvedTargetWidget && /(filtre|filter|catégor|categor|ceteg|statut|état|etat)/i.test(prevText)) {
+      const inferredFields = extractRequestedFilterFieldsFromText(prevText);
+      const finalFields = inferredFields.length > 0 ? inferredFields : ['service'];
+      const merged = Array.from(new Set([...(resolvedTargetWidget.interactiveFilters || []), ...finalFields]));
+      actions.updateWidget(resolvedTargetWidget.id, { interactiveFilters: merged });
+      return {
+        reply: isEnglish
+          ? `Done! Interactive filters have been enabled on **"${resolvedTargetWidget.title}"**.`
+          : `C'est fait ! Les filtres interactifs ont été ajoutés sur **« ${resolvedTargetWidget.title} »**.`,
+        toolBadges: [`Filtres activés : ${resolvedTargetWidget.title}`],
+      };
+    }
+    if (/(pdf|excel|xlsx|word|docx|csv|rapport)/i.test(prevText)) {
+      const fmt: StudioExportFormat = prevText.includes('excel') || prevText.includes('xlsx') ? 'xlsx' : 'pdf';
+      const ent = resolvedTargetWidget?.querySpec?.entity || detectEntity(prevText);
+      const docAtt = await buildLiveDocumentAttachment({
+        format: fmt,
+        title: `Rapport ${ent.replace('_', ' ').toUpperCase()}`,
+        entity: ent,
+        dateRange: ent === 'pharmacie_stock' || ent === 'hospitalisations' ? 'ALL' : 'LAST_30_DAYS',
+        tenantId,
+        hospitalName,
+        collectionsData,
+      });
+      return {
+        reply: isEnglish
+          ? `Generated your report **${docAtt.filename}** from live data.`
+          : `J'ai généré votre rapport **${docAtt.filename}** à partir des données temps réel.`,
+        toolBadges: [`Document généré (.${fmt})`],
+        document: docAtt,
+      };
+    }
+  }
 
   // 2a. Natural greetings & casual conversation (NEVER dump DB overview or create widgets)
-  if (/^(hey|hi|hello|yo|bonjour|bonsoir|salut|coucou|merci|thanks|thank you|ok|okay|super|parfait|aide|help|how are you|ca va|ça va)\b/i.test(q) && q.length < 55) {
+  if (/^(hey|hi|hello|yo|bonjour|bonsoir|salut|coucou|merci|thanks|thank you|aide|help|how are you|ca va|ça va)\b/i.test(q) && q.length < 55) {
     return {
       reply: isEnglish
-        ? `Hey! I'm your **SmartHosto Studio AI Assistant** connected live to **${hospitalName}**.\n\nYou can:\n- Ask live questions (*"Which service generated the most revenue?"*, *"How many beds are free?"*)\n- Target any widget (🎯) to edit its label, chart type, size, or position\n- Create new live widgets or export **PDF / Excel / Word / CSV** reports.`
-        : `Bonjour ! Je suis votre **Assistant Studio IA** connecté en temps réel à **${hospitalName}**.\n\nJe peux :\n- Répondre à vos questions sur les chiffres en direct (recettes, lits, stocks, labo, soins)\n- Modifier un widget ciblé (🎯) : légende, titre, type de graphique, taille ou position\n- Créer des widgets live ou générer un rapport téléchargeable (**PDF, Excel, Word, CSV**).`,
+        ? `Hey! I'm your **SmartHosto Studio AI Assistant** connected live to **${hospitalName}**.\n\nYou can:\n- Ask live questions (*"Which service generated the most revenue?"*, *"How many beds are free?"*)\n- Target any widget (🎯) to add interactive filters, edit its label, chart type, size, or position\n- Create new live widgets or export **PDF / Excel / Word / CSV** reports.`
+        : `Bonjour ! Je suis votre **Assistant Studio IA** connecté en temps réel à **${hospitalName}**.\n\nJe peux :\n- Répondre à vos questions sur les chiffres en direct (recettes, lits, stocks, labo, soins)\n- Modifier un widget ciblé (🎯) : filtres interactifs, légende, titre, type de graphique, taille ou position\n- Créer des widgets live ou générer un rapport téléchargeable (**PDF, Excel, Word, CSV**).`,
       toolBadges: [],
     };
   }
 
-  // 2b. Delete targeted widget
-  if (/(supprime|efface|retire|enlève|enleve|delete|remove)/i.test(q) && targetWidget) {
-    actions.deleteWidget(targetWidget.id);
+  // 2a-2. Add / remove interactive filters on targeted widget (typo-tolerant: cetegroy, categorie, status, etc.)
+  const wantsInteractiveFilter = /(filtr|filter)/i.test(q) && Boolean(resolvedTargetWidget);
+  if (wantsInteractiveFilter && resolvedTargetWidget) {
+    if (/(supprime|retire|enlève|enleve|remove|clear|efface|sans)/i.test(q)) {
+      actions.updateWidget(resolvedTargetWidget.id, { interactiveFilters: [] });
+      return {
+        reply: isEnglish
+          ? `Removed interactive filters from **"${resolvedTargetWidget.title}"**.`
+          : `Les filtres interactifs ont été retirés de **« ${resolvedTargetWidget.title} »**.`,
+        toolBadges: [`Filtres retirés : ${resolvedTargetWidget.title}`],
+      };
+    }
+    const fields = extractRequestedFilterFieldsFromText(trimmed);
+    const toApply = fields.length > 0 ? fields : ['service'];
+    const merged = Array.from(new Set([...(resolvedTargetWidget.interactiveFilters || []), ...toApply]));
+    actions.updateWidget(resolvedTargetWidget.id, { interactiveFilters: merged });
     return {
       reply: isEnglish
-        ? `Widget **"${targetWidget.title}"** has been removed from your canvas.`
-        : `Le widget **« ${targetWidget.title} »** a été supprimé du canevas.`,
-      toolBadges: [`Supprimé : ${targetWidget.title}`],
+        ? `Interactive filters have been added to **"${resolvedTargetWidget.title}"** — you can now filter rows directly on the card.`
+        : `Les filtres interactifs ont été ajoutés sur **« ${resolvedTargetWidget.title} »** — vous pouvez maintenant filtrer directement depuis le tableau.`,
+      toolBadges: [`Filtres activés : ${resolvedTargetWidget.title}`],
+    };
+  }
+
+  // 2b. Delete targeted widget
+  if (/(supprime|efface|retire|enlève|enleve|delete|remove)/i.test(q) && resolvedTargetWidget) {
+    actions.deleteWidget(resolvedTargetWidget.id);
+    return {
+      reply: isEnglish
+        ? `Widget **"${resolvedTargetWidget.title}"** has been removed from your canvas.`
+        : `Le widget **« ${resolvedTargetWidget.title} »** a été supprimé du canevas.`,
+      toolBadges: [`Supprimé : ${resolvedTargetWidget.title}`],
     };
   }
 

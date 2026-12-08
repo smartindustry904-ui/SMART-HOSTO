@@ -148,7 +148,7 @@ function normalizeRecord(entity: LiveQueryEntity, raw: any, sourceCol: string): 
       return {
         id: raw.id,
         patient: raw.name || raw.nom || 'Produit',
-        service: raw.category || raw.categorie || 'Médicament',
+        service: raw.category || raw.categorie || raw.famille || raw.type || 'Médicament',
         stock,
         seuil: min,
         statut: stock <= 0 ? 'RUPTURE' : stock <= min ? 'CRITIQUE' : 'OK',
@@ -313,7 +313,8 @@ export function executeLiveQuerySpec(
 
   const lim = spec.limit && spec.limit > 0 ? spec.limit : 8;
 
-  const tableRows = records.slice(0, Math.max(lim, 12)).map((r) => {
+  // Keep enough rows so interactive widget filters (Catégorie, État, Service, Agent...) operate across the full live dataset
+  const tableRows = records.slice(0, Math.max(lim, 150)).map((r) => {
     const { _date, _source, ...clean } = r;
     return clean;
   });
