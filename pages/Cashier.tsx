@@ -17,6 +17,7 @@ import { LambdaConversionModal } from '../components/common/LambdaConversionModa
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
+import { logPartnerReceivableIfApplicable } from '../src/utils/partenairesEngine';
 
 interface CashierProps {
   user: any;
@@ -881,7 +882,19 @@ const Cashier: React.FC<CashierProps> = ({
         cashierName: user.name,
         sessionId: activeSession.id,
         caisseSessionId: activeSession.id,
-        status: 'VALIDATED'
+        status: 'VALIDATED',
+        ...((selectedRequest as any).partenaire_id
+          ? {
+              partenaire_id: (selectedRequest as any).partenaire_id,
+              partenaire_nom: (selectedRequest as any).partenaire_nom,
+              partenaire_matricule: (selectedRequest as any).partenaire_matricule,
+              mode_avantage: (selectedRequest as any).mode_avantage,
+              prix_unitaire_initial: (selectedRequest as any).prix_unitaire_initial,
+              taux_avantage_applique: (selectedRequest as any).taux_avantage_applique,
+              montant_avantage: (selectedRequest as any).montant_avantage,
+              net_a_payer_patient: (selectedRequest as any).net_a_payer_patient,
+            }
+          : {}),
       };
 
       const batch = writeBatch(db);
@@ -1007,6 +1020,31 @@ const Cashier: React.FC<CashierProps> = ({
         );
       }
       setCashierTransactions(prev => [newTransaction, ...prev.filter(t => t.id !== newTransaction.id)]);
+
+      // Log Créances Partenaires automatically when mode_avantage === 'PRISE_EN_CHARGE'
+      const partnerReqsToLog = (aggReqs && aggReqs.length > 0 ? aggReqs : [selectedRequest]).filter(
+        (r: any) => r?.partenaire_id && r?.mode_avantage === 'PRISE_EN_CHARGE' && Number(r?.montant_avantage || 0) > 0
+      );
+      partnerReqsToLog.forEach((pr: any) => {
+        logPartnerReceivableIfApplicable({
+          tenantId: activeTenantId,
+          partenaireId: pr.partenaire_id,
+          partenaireNom: pr.partenaire_nom,
+          modeAvantage: pr.mode_avantage,
+          patientId: pr.patientId,
+          patientName: formatPatientFullName(selectedPatientObj, pr.patientName),
+          partenaireMatricule: pr.partenaire_matricule,
+          visiteId: pr.visite_id,
+          paymentRequestId: pr.id,
+          transactionId,
+          moduleCode: pr.partenaire_module_code || pr.sourceModule || pr.type,
+          serviceLabel: pr.requestingService || pr.type || 'Prestation',
+          montantBrut: Number(pr.prix_unitaire_initial || pr.totalAmount || 0),
+          tauxAvantage: Number(pr.taux_avantage_applique || 0),
+          montantPartenaire: Number(pr.montant_avantage || 0),
+          netPatient: Number(pr.net_a_payer_patient ?? pr.totalAmount ?? 0),
+        });
+      });
 
       if (surplusAction === 'AVANCE' && surplus > 0) {
         setAvoirsPatient(prev => [
@@ -2157,6 +2195,33 @@ const Cashier: React.FC<CashierProps> = ({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* Partner / Convention Pricing Breakdown Banner */}
+              {(selectedRequest as any).partenaire_id && (
+                <div className="p-3 bg-indigo-50/80 rounded-2xl border border-indigo-200 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-black uppercase">
+                      Partenaire : {(selectedRequest as any).partenaire_nom}
+                    </span>
+                    <span className="text-[10px] font-bold text-indigo-700">
+                      {(selectedRequest as any).mode_avantage === 'PRISE_EN_CHARGE'
+                        ? 'Prise en charge (Créance Partenaire)'
+                        : 'Remise Directe'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                    <span className="text-slate-600">
+                      Brut : <strong>{Number((selectedRequest as any).prix_unitaire_initial || 0).toLocaleString()} {establishment.currency}</strong>
+                    </span>
+                    <span className="font-black text-indigo-700">
+                      -{Number((selectedRequest as any).taux_avantage_applique || 0)}% (-{Number((selectedRequest as any).montant_avantage || 0).toLocaleString()} {establishment.currency})
+                    </span>
+                    <span className="font-black text-emerald-700">
+                      Net Patient : {Number((selectedRequest as any).net_a_payer_patient ?? selectedRequest.totalAmount ?? 0).toLocaleString()} {establishment.currency}
+                    </span>
                   </div>
                 </div>
               )}

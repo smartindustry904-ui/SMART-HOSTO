@@ -52,6 +52,12 @@ import { MicroHeader } from '../components/common/MicroHeader';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
 import { getApiUrl } from '../src/utils/apiConfig';
+import { Partenaire, PartenaireAvantageRule } from '../src/types/partenaires';
+import {
+  computePartnerPricing,
+  fetchActivePartnersAndRules,
+  normalizeToPartnerModuleCode,
+} from '../src/utils/partenairesEngine';
 
 interface ReceptionProps {
   user?: UserType;
@@ -948,6 +954,23 @@ const Reception: React.FC<ReceptionProps> = ({
       height: 170, weight: 70, bmi: 24.2, waistCirc: 85
     }
   });
+
+  // Active Partners & Advantage Rules for automatic Accueil assignment and downstream pricing
+  const [activePartners, setActivePartners] = useState<Partenaire[]>([]);
+  const [partnerRules, setPartnerRules] = useState<PartenaireAvantageRule[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchActivePartnersAndRules(activeTenantId).then(({ partners, rules }) => {
+      if (mounted) {
+        setActivePartners(partners);
+        setPartnerRules(rules);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [activeTenantId]);
 
   // Helper to normalize phone numbers for deduplication
   const normalizePhone = (phone?: string) => {
@@ -2574,6 +2597,35 @@ const Reception: React.FC<ReceptionProps> = ({
         }
       }
 
+      // Snapshot active partner / convention onto the patient's active visite_id cycle
+      const assignedPartnerId = String((finalPatient as any).partenaire_id || (currentPatient as any).partenaire_id || '').trim();
+      const assignedPartnerObj = activePartners.find((p) => p.id === assignedPartnerId) || null;
+      const assignedMatricule = String((finalPatient as any).partenaire_matricule || (currentPatient as any).partenaire_matricule || '').trim();
+      if (activeVisiteId && assignedPartnerObj) {
+        updateDoc(doc(db, 'visites', activeVisiteId), sanitizeData({
+          partenaire_id: assignedPartnerObj.id,
+          partenaire_nom: assignedPartnerObj.nom,
+          partenaire_code: assignedPartnerObj.code_partenaire,
+          partenaire_mode_avantage: assignedPartnerObj.mode_avantage,
+          ...(assignedMatricule ? { partenaire_matricule: assignedMatricule } : {}),
+        })).catch(() => {});
+      }
+
+      // Compute automatic partner advantage pricing breakdown if a valid active partner is attached
+      const partnerModuleCode = normalizeToPartnerModuleCode(
+        selectedMotif?.category || selectedMotif?.serviceId || selectedMotif?.label || reqType
+      );
+      const partnerPricing = computePartnerPricing({
+        partner: assignedPartnerObj,
+        rules: partnerRules,
+        moduleCode: partnerModuleCode,
+        prixInitial: totalToPay,
+        acteId: selectedMotif?.actId || selectedMotif?.id,
+        acteLabel: selectedMotif?.label || visitMotif || undefined,
+      });
+
+      const finalBillAmount = partnerPricing ? partnerPricing.net_a_payer_patient : totalToPay;
+
       let p5 = Promise.resolve();
       let reqIdForLog = '';
       let createdRequest: PaymentRequest | null = null;
@@ -2587,9 +2639,9 @@ const Reception: React.FC<ReceptionProps> = ({
           sourceModule: 'Reception',
           type: reqType,
           items: effectiveItems,
-          totalAmount: totalToPay,
+          totalAmount: finalBillAmount,
           amountPaid: 0,
-          status: 'PENDING',
+          status: finalBillAmount <= 0 ? 'PAID' : 'PENDING',
           createdAt: new Date().toISOString(),
           createdBy: user?.name || user?.username || 'Système',
           createdById: user?.id || '',
@@ -2600,8 +2652,22 @@ const Reception: React.FC<ReceptionProps> = ({
           requestedById: user?.id || '',
           prescriberName: soinsPrescriberName.trim() || undefined,
           prescriberLicense: soinsPrescriberLicense.trim() || undefined,
-          requiresPrescription: Boolean(selectedMotif?.requiresPrescription)
-        };
+          requiresPrescription: Boolean(selectedMotif?.requiresPrescription),
+          ...(partnerPricing
+            ? {
+                partenaire_id: partnerPricing.partenaire_id,
+                partenaire_nom: partnerPricing.partenaire_nom,
+                partenaire_code: partnerPricing.partenaire_code,
+                partenaire_matricule: assignedMatricule || undefined,
+                mode_avantage: partnerPricing.mode_avantage,
+                partenaire_module_code: partnerPricing.module_code,
+                prix_unitaire_initial: partnerPricing.prix_unitaire_initial,
+                taux_avantage_applique: partnerPricing.taux_avantage_applique,
+                montant_avantage: partnerPricing.montant_avantage,
+                net_a_payer_patient: partnerPricing.net_a_payer_patient,
+              }
+            : {}),
+        } as any;
         reqIdForLog = createdRequest.id;
         const tenantStampedRequest = stampTenantData(createdRequest, user, establishment);
         p5 = setDoc(doc(db, 'payment_requests', createdRequest.id), sanitizeData(tenantStampedRequest));
@@ -4384,6 +4450,46 @@ const Reception: React.FC<ReceptionProps> = ({
                        </div>
                        <span className="text-xs font-mono font-bold text-blue-600">{currentPatient.id}</span>
                     </div>
+
+                    {/* Optional Partner / Convention Assignment on Patient Profile */}
+                    {activePartners.length > 0 && (
+                      <div className="p-3 bg-indigo-50/70 border border-indigo-200/80 rounded-xl space-y-2">
+                        <label className="block text-[11px] font-black uppercase tracking-wider text-indigo-700">
+                          Partenaire / Convention (Optionnel)
+                        </label>
+                        <select
+                          value={(currentPatient as any).partenaire_id || ''}
+                          onChange={(e) => {
+                            const chosen = activePartners.find((p) => p.id === e.target.value);
+                            setCurrentPatient({
+                              ...currentPatient,
+                              ...(chosen
+                                ? { partenaire_id: chosen.id, partenaire_nom: chosen.nom }
+                                : { partenaire_id: '', partenaire_nom: '' }),
+                            } as any);
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
+                        >
+                          <option value="">Aucun partenaire (Tarif standard)</option>
+                          {activePartners.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.nom} ({p.type_partenaire} • {p.global_rate_pct}%{p.use_granular_rules ? '+' : ''})
+                            </option>
+                          ))}
+                        </select>
+                        {Boolean((currentPatient as any).partenaire_id) && (
+                          <input
+                            type="text"
+                            value={(currentPatient as any).partenaire_matricule || ''}
+                            onChange={(e) =>
+                              setCurrentPatient({ ...currentPatient, partenaire_matricule: e.target.value } as any)
+                            }
+                            placeholder="N° Matricule / Carte Membre (optionnel)"
+                            className="w-full px-3 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -4775,8 +4881,69 @@ const Reception: React.FC<ReceptionProps> = ({
                       ? selectedSoinsMotifs.some(s => Boolean(s.requiresPrescription))
                       : Boolean(selectedMotif.requiresPrescription);
                     const hasValidPrescriber = !requiresRx || soinsPrescriberName.trim().length > 0 || soinsPrescriberLicense.trim().length > 0;
+                    const activeCyclePartner = activePartners.find((p) => p.id === (currentPatient as any).partenaire_id) || null;
+                    const previewPartnerPricing = computePartnerPricing({
+                      partner: activeCyclePartner,
+                      rules: partnerRules,
+                      moduleCode: normalizeToPartnerModuleCode(selectedMotif.category || selectedMotif.serviceId || selectedMotif.label),
+                      prixInitial: displayFee,
+                      acteId: selectedMotif.actId || selectedMotif.id,
+                      acteLabel: displayLabel,
+                    });
                     return (
                     <div className="mt-4 pt-4 border-t border-slate-200 space-y-3 bg-blue-50/50 p-3.5 rounded-xl border border-blue-200/80 animate-in fade-in">
+                      {/* Optional Partner / Convention Selector on Active Cycle Routing */}
+                      {activePartners.length > 0 && (
+                        <div className="p-2.5 bg-white/90 border border-indigo-200/80 rounded-xl flex flex-wrap items-center gap-2">
+                          <span className="text-[10.5px] font-black uppercase tracking-wider text-indigo-700 shrink-0">
+                            Partenaire / Convention :
+                          </span>
+                          <select
+                            value={(currentPatient as any).partenaire_id || ''}
+                            onChange={(e) => {
+                              const chosen = activePartners.find((p) => p.id === e.target.value);
+                              setCurrentPatient((prev) => ({
+                                ...prev,
+                                ...(chosen
+                                  ? { partenaire_id: chosen.id, partenaire_nom: chosen.nom }
+                                  : { partenaire_id: '', partenaire_nom: '' }),
+                              } as any));
+                            }}
+                            className="flex-1 min-w-[180px] px-2.5 py-1.5 bg-indigo-50/60 border border-indigo-200 rounded-lg text-xs font-bold text-slate-800 outline-none"
+                          >
+                            <option value="">Aucun (Tarif standard)</option>
+                            {activePartners.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.nom} ({p.type_partenaire})
+                              </option>
+                            ))}
+                          </select>
+                          {activeCyclePartner && (
+                            <input
+                              type="text"
+                              value={(currentPatient as any).partenaire_matricule || ''}
+                              onChange={(e) =>
+                                setCurrentPatient((prev) => ({ ...prev, partenaire_matricule: e.target.value } as any))
+                              }
+                              placeholder="N° Carte / Matricule"
+                              className="w-40 px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-semibold text-slate-800 outline-none"
+                            />
+                          )}
+                          {previewPartnerPricing && (
+                            <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-indigo-100 text-[11px]">
+                              <span className="font-bold text-slate-600">
+                                Brut : <strong>{previewPartnerPricing.prix_unitaire_initial.toLocaleString()} F</strong>
+                              </span>
+                              <span className="font-black text-indigo-700">
+                                Avantage {previewPartnerPricing.partenaire_nom} (-{previewPartnerPricing.taux_avantage_applique}%) : -{previewPartnerPricing.montant_avantage.toLocaleString()} F
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-black">
+                                Net Patient : {previewPartnerPricing.net_a_payer_patient.toLocaleString()} F
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-9 h-9 bg-blue-600 text-white rounded-xl flex items-center justify-center shrink-0">

@@ -29,6 +29,7 @@ import {
   BriefcaseMedical,
   Building2,
   ArrowUpRight,
+  Handshake,
 } from 'lucide-react';
 import { useFestiveAmbiance } from '../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
@@ -195,6 +196,17 @@ const MODULE_VISUALS: Record<string, ModuleVisualTheme> = {
     accentHex: '#f97316',
     tagline: 'Trésorerie, rapprochements bancaires & gestion RH',
   },
+  [Role.PARTENAIRES]: {
+    category: 'finance',
+    categoryLabel: 'Conventions & Assurances',
+    badgeCode: 'PRT',
+    heroBg: 'from-[#4f46e5] via-[#3730a3] to-[#1e1b4b]',
+    orbBg: 'from-[#818cf8] to-[#4f46e5]',
+    iconBg: 'from-[#6366f1] to-[#4338ca]',
+    featureBg: 'from-[#6366f1] via-[#3730a3] to-[#1e1b4b]',
+    accentHex: '#6366f1',
+    tagline: 'Assurances, entreprises, ONG, règles d’avantages (%) & suivi créances',
+  },
   [Role.ADMIN]: {
     category: 'direction',
     categoryLabel: 'Pilotage & IA',
@@ -286,6 +298,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
     [Role.LAB]: Microscope,
     [Role.PHARMACY]: Pill,
     [Role.ACCOUNTANT]: TrendingUp,
+    [Role.PARTENAIRES]: Handshake,
     [Role.SUPER_ADMIN]: ShieldAlert,
     ['SETTING']: Settings,
     [Role.ADMIN]: LayoutDashboard,
@@ -296,7 +309,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
     return CANONICAL_MODULES.filter((m) => {
       if (m.role === Role.SUPER_ADMIN || m.id === 'super_admin') return false;
       if (m.status !== 'IMPLEMENTED') return false;
-      if (!isModuleActiveAndAvailable(m.role, services)) return false;
+      if (!isModuleActiveAndAvailable(m.role, services, establishment)) return false;
       return isUserAuthorizedForModule(user, m.role, customRoles);
     });
   }, [services, user, customRoles]);

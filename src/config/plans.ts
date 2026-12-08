@@ -73,7 +73,8 @@ export const SAAS_PLANS: Record<SaaSPlanId, SaaSPlan> = {
       'SRV-LABO',
       'SRV-PHARMACIE',
       'SRV-CAISSE',
-      'SRV-COMPTABILITE'
+      'SRV-COMPTABILITE',
+      'SRV-PARTENAIRES'
     ]
   },
   PREMIUM: {
@@ -96,7 +97,8 @@ export const SAAS_PLANS: Record<SaaSPlanId, SaaSPlan> = {
       'SRV-LABO',
       'SRV-PHARMACIE',
       'SRV-CAISSE',
-      'SRV-COMPTABILITE'
+      'SRV-COMPTABILITE',
+      'SRV-PARTENAIRES'
     ]
   },
   ENTERPRISE: {
@@ -119,7 +121,8 @@ export const SAAS_PLANS: Record<SaaSPlanId, SaaSPlan> = {
       'SRV-LABO',
       'SRV-PHARMACIE',
       'SRV-CAISSE',
-      'SRV-COMPTABILITE'
+      'SRV-COMPTABILITE',
+      'SRV-PARTENAIRES'
     ]
   }
 };

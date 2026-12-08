@@ -132,6 +132,17 @@ export const CANONICAL_MODULES: CanonicalModule[] = [
     defaultAccessRoles: [Role.ADMIN, Role.SUPER_ADMIN, Role.ACCOUNTANT],
     color: 'orange'
   },
+  {
+    id: 'partenaires',
+    role: Role.PARTENAIRES,
+    label: 'Partenaires',
+    description: 'Assurances, conventions entreprises, ONG, règles d’avantages (%) & statistiques',
+    componentName: 'Partenaires',
+    status: 'IMPLEMENTED',
+    serviceId: 'SRV-PARTENAIRES',
+    defaultAccessRoles: [Role.ADMIN, Role.SUPER_ADMIN, Role.RECEPTION, Role.CASHIER, Role.ACCOUNTANT],
+    color: 'indigo'
+  },
   // System Administration Modules (Protected by user role, independent of clinical services)
   {
     id: 'parametrage',
@@ -237,14 +248,19 @@ export const isModuleActiveAndAvailable = (
     return true;
   }
 
+  // Explicit SaaS feature flag override (e.g., module_partenaires set by Super Admin)
+  if (mod.id === 'partenaires' && establishment?.featureFlags && typeof establishment.featureFlags.module_partenaires === 'boolean') {
+    return establishment.featureFlags.module_partenaires;
+  }
+
   // Find the corresponding service in hospital_services
   const service = (servicesList || []).find(
     s => s.id.toUpperCase() === mod.serviceId?.toUpperCase()
   );
 
   if (!service) {
-    // Legacy establishments seeded before SRV-COMPTABILITE existed should still expose Comptabilité if not explicitly disabled
-    return mod.serviceId === 'SRV-COMPTABILITE';
+    // Legacy establishments seeded before SRV-COMPTABILITE / SRV-PARTENAIRES existed should still expose them unless explicitly disabled by Super Admin
+    return mod.serviceId === 'SRV-COMPTABILITE' || mod.serviceId === 'SRV-PARTENAIRES';
   }
   return service.status === 'active' && service.is_active !== false;
 };
@@ -270,6 +286,7 @@ export const MODULE_KEY_MAP: Record<string, string> = {
   'pharmacie': 'module_pharmacie',
   'caisse': 'module_caisse',
   'comptabilite': 'module_comptabilite',
+  'partenaires': 'module_partenaires',
   'urgences': 'module_urgence',
   'laboratoire': 'module_laboratoire',
   'imagerie': 'module_imagerie',
@@ -285,6 +302,7 @@ export const MODULE_KEY_MAP: Record<string, string> = {
   [Role.LAB]: 'module_laboratoire',
   [Role.MATERNITY]: 'module_maternite',
   [Role.ACCOUNTANT]: 'module_comptabilite',
+  [Role.PARTENAIRES]: 'module_partenaires',
 };
 
 export interface UserModulePermissions {

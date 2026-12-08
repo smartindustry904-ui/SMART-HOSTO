@@ -22,6 +22,7 @@ const Emergency = lazyWithRetry(() => import('./pages/Emergency'));
 const Settings = lazyWithRetry(() => import('./pages/Settings'));
 const ComingSoon = lazyWithRetry(() => import('./pages/ComingSoon'));
 const ControlCenter = lazyWithRetry(() => import('./pages/ControlCenter').then(m => ({ default: m.ControlCenter })));
+const Partenaires = lazyWithRetry(() => import('./pages/Partenaires'));
 
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
 import { UserProfileModal } from './components/profile/UserProfileModal';
@@ -904,6 +905,14 @@ const App: React.FC = () => {
             theme={theme}
           />
         ); 
+      case Role.PARTENAIRES:
+        return (
+          <Partenaires
+            user={user}
+            onBackToDashboard={() => setCurrentModule('DASHBOARD')}
+            theme={theme}
+          />
+        );
       case Role.URGENCE:
         return (
           <Emergency 

@@ -57,7 +57,8 @@ import {
   Sun,
   Moon,
   Sparkles,
-  Layers
+  Layers,
+  Handshake
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../src/firebase';
@@ -157,6 +158,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: Role.PHARMACY, icon: Pill, label: 'Pharmacie', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.PHARMACY] },
     { id: Role.CASHIER, icon: CreditCard, label: 'Caisse & Facturation', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.CASHIER, Role.ACCOUNTANT] },
     { id: Role.ACCOUNTANT, icon: TrendingUp, label: 'Gestion & Compta', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.ACCOUNTANT] },
+    { id: Role.PARTENAIRES, icon: Handshake, label: 'Partenaires', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.RECEPTION, Role.CASHIER, Role.ACCOUNTANT] },
     { id: 'SETTING', icon: Settings, label: 'Paramétrage', access: [Role.ADMIN, Role.SUPER_ADMIN], special: true },
   ];
 
