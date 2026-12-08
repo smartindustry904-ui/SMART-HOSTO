@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { X, ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle } from 'lucide-react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { X, ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, RotateCcw } from 'lucide-react';
 import { useGuideOverlay } from '../../contexts/GuideOverlayContext';
 
 interface GuideItem {
@@ -7,6 +7,7 @@ interface GuideItem {
   index: number;
   title: string;
   description: string;
+  isStaticChrome: boolean;
   rect: { top: number; left: number; width: number; height: number };
 }
 
@@ -23,7 +24,7 @@ function isElementVisible(el: HTMLElement): boolean {
   return true;
 }
 
-function scanUsefulElements(): GuideItem[] {
+function scanUsefulElements(): { allItems: Omit<GuideItem, 'index'>[]; pageSignature: string } {
   const found: Omit<GuideItem, 'index'>[] = [];
   const usedCenters: { x: number; y: number }[] = [];
 
@@ -38,6 +39,10 @@ function scanUsefulElements(): GuideItem[] {
     if (!isElementVisible(el)) return;
     const rect = el.getBoundingClientRect();
     if (isTooClose(rect)) return;
+    const isStaticChrome = Boolean(
+      el.closest('aside, nav, header, .fluent-rail, .micro-header-compact') ||
+        el.getAttribute('data-guide-static') === 'true'
+    );
     usedCenters.push({
       x: rect.left + Math.min(rect.width, 160) / 2,
       y: rect.top + Math.min(rect.height, 44) / 2,
@@ -46,6 +51,7 @@ function scanUsefulElements(): GuideItem[] {
       id: `${idPrefix}-${found.length}`,
       title,
       description,
+      isStaticChrome,
       rect: {
         top: rect.top,
         left: rect.left,
@@ -126,7 +132,16 @@ function scanUsefulElements(): GuideItem[] {
     });
   }
 
-  return found.slice(0, 40).map((item, idx) => ({ ...item, index: idx + 1 }));
+  const pageSignature = found
+    .filter((f) => !f.isStaticChrome)
+    .map((f) => f.title)
+    .sort()
+    .join('|');
+
+  return {
+    allItems: found.slice(0, 40),
+    pageSignature,
+  };
 }
 
 export const InteractiveGuideOverlay: React.FC = () => {
@@ -134,21 +149,59 @@ export const InteractiveGuideOverlay: React.FC = () => {
   const [items, setItems] = useState<GuideItem[]>([]);
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [showAllLabels, setShowAllLabels] = useState<boolean>(false);
+  const [skippedStaticCount, setSkippedStaticCount] = useState<number>(0);
+
+  // Track static chrome elements (Sidebar, Top Tabs) already viewed on prior pages so navigating pages keeps the journey fluid
+  const seenStaticKeysRef = useRef<Set<string>>(new Set());
+  const currentPageStaticKeysRef = useRef<Set<string>>(new Set());
+  const lastPageSignatureRef = useRef<string>('');
 
   const rescan = useCallback(() => {
-    const next = scanUsefulElements();
-    setItems(next);
-    setActiveIndex((prev) => (next.length === 0 ? 0 : Math.min(prev, next.length - 1)));
+    const { allItems, pageSignature } = scanUsefulElements();
+
+    // Detect page/tab transition: mark previously visible static chrome elements as already seen
+    if (lastPageSignatureRef.current && pageSignature && pageSignature !== lastPageSignatureRef.current) {
+      currentPageStaticKeysRef.current.forEach((k) => seenStaticKeysRef.current.add(k));
+      setActiveIndex(0);
+    }
+
+    if (pageSignature) {
+      lastPageSignatureRef.current = pageSignature;
+    }
+
+    const staticKeysNow = new Set<string>();
+    allItems.forEach((it) => {
+      if (it.isStaticChrome) staticKeysNow.add(it.title);
+    });
+    currentPageStaticKeysRef.current = staticKeysNow;
+
+    const unseenItems = allItems.filter(
+      (it) => !(it.isStaticChrome && seenStaticKeysRef.current.has(it.title))
+    );
+    const hasFreshContent = unseenItems.length > 0;
+    const finalRaw = hasFreshContent ? unseenItems : allItems;
+    const skipped = hasFreshContent ? allItems.length - unseenItems.length : 0;
+
+    setSkippedStaticCount(skipped);
+    const numbered = finalRaw.map((item, idx) => ({ ...item, index: idx + 1 }));
+    setItems(numbered);
+    setActiveIndex((prev) => (numbered.length === 0 ? 0 : Math.min(prev, numbered.length - 1)));
   }, []);
 
   useEffect(() => {
-    if (!isGuideActive) return;
+    if (!isGuideActive) {
+      seenStaticKeysRef.current.clear();
+      currentPageStaticKeysRef.current.clear();
+      lastPageSignatureRef.current = '';
+      setSkippedStaticCount(0);
+      return;
+    }
     rescan();
 
     const onUpdate = () => rescan();
     window.addEventListener('resize', onUpdate);
     window.addEventListener('scroll', onUpdate, true);
-    const interval = window.setInterval(rescan, 900);
+    const interval = window.setInterval(rescan, 700);
 
     return () => {
       window.removeEventListener('resize', onUpdate);
@@ -268,6 +321,22 @@ export const InteractiveGuideOverlay: React.FC = () => {
               <ChevronRight size={15} />
             </button>
           </div>
+        )}
+
+        {skippedStaticCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              seenStaticKeysRef.current.clear();
+              setSkippedStaticCount(0);
+              rescan();
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border bg-white/5 border-white/15 text-sky-300 hover:text-white transition-colors cursor-pointer"
+            title="Réafficher aussi les éléments de navigation déjà vus"
+          >
+            <RotateCcw size={11} />
+            <span className="hidden sm:inline">Tout revoir (+{skippedStaticCount})</span>
+          </button>
         )}
 
         <button
