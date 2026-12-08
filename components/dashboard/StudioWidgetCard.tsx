@@ -14,6 +14,7 @@ import {
   Filter,
   RotateCcw,
   CalendarDays,
+  Columns2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,9 +54,10 @@ interface StudioWidgetCardProps {
   inKpiStrip?: boolean;
   onTarget: (widget: StudioWidget) => void;
   onMove: (id: string, dir: 'up' | 'down') => void;
+  onToggleWidth?: (id: string) => void;
   onDelete: (id: string) => void;
   onDragStart: (id: string) => void;
-  onDropOn: (targetId: string) => void;
+  onDropOn: (targetId: string, side?: 'left' | 'right') => void;
 }
 
 const COLORS = ['#2563eb', '#10b981', '#6366f1', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6'];
@@ -233,6 +235,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   inKpiStrip = false,
   onTarget,
   onMove,
+  onToggleWidth,
   onDelete,
   onDragStart,
   onDropOn,
@@ -240,7 +243,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   const [tableSearch, setTableSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [selectedDay, setSelectedDay] = useState<string>('ALL');
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [dragSide, setDragSide] = useState<'left' | 'right' | null>(null);
   const spanToUse = effectiveColSpan ?? widget.colSpan;
   const palette =
     widget.styleConfig?.chartPalette && widget.styleConfig.chartPalette.length > 0
@@ -689,19 +692,26 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
       onDragStart={() => onDragStart(widget.id)}
       onDragOver={(e) => {
         e.preventDefault();
-        setIsDragOver(true);
+        const rect = e.currentTarget.getBoundingClientRect();
+        const midX = rect.left + rect.width / 2;
+        setDragSide(e.clientX < midX ? 'left' : 'right');
       }}
-      onDragLeave={() => setIsDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setDragSide(null);
+        }
+      }}
       onDrop={(e) => {
         e.preventDefault();
-        setIsDragOver(false);
-        onDropOn(widget.id);
+        const side = dragSide || 'left';
+        setDragSide(null);
+        onDropOn(widget.id, side);
       }}
       className={`${isFloatingPreview || inKpiStrip ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-2xl border p-3 flex flex-col transition-all duration-200 ${
         isTargeted
           ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/80 shadow-[0_12px_32px_-6px_rgba(59,158,255,0.38),inset_0_1px_0_rgba(255,255,255,0.28)]'
-          : isDragOver
-          ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/45 scale-[1.01]'
+          : dragSide
+          ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/45 scale-[1.005]'
           : widget.styleConfig?.borderColor && TONE_BORDER_CLASS[widget.styleConfig.borderColor]
           ? `${isDark ? 'bg-[#28282c]' : 'bg-white'} ${TONE_BORDER_CLASS[widget.styleConfig.borderColor]}`
           : isDark
@@ -713,9 +723,22 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
           : ''
       }`}
     >
-      {/* Visual Drop Insertion Indicator when dragging a widget over this card */}
-      {isDragOver && !isFloatingPreview && (
-        <div className="absolute -left-2 inset-y-2 w-1.5 rounded-full bg-blue-500 shadow-[0_0_12px_rgba(37,99,235,0.85)] pointer-events-none" />
+      {/* Directional Side-by-Side Drop Indicator when dragging another widget over left/right half */}
+      {dragSide && !isFloatingPreview && (
+        <>
+          <div
+            className={`absolute ${
+              dragSide === 'left' ? '-left-2' : '-right-2'
+            } inset-y-2 w-1.5 rounded-full bg-blue-500 shadow-[0_0_14px_rgba(37,99,235,0.9)] pointer-events-none z-20`}
+          />
+          <span
+            className={`absolute top-2 ${
+              dragSide === 'left' ? 'left-2' : 'right-2'
+            } z-20 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-black shadow-md pointer-events-none`}
+          >
+            {dragSide === 'left' ? '⇤ Côte à côte (Gauche)' : 'Côte à côte (Droite) ⇥'}
+          </span>
+        </>
       )}
 
       {/* Clean Studio Header (No cluttered percentage buttons) */}
@@ -763,6 +786,16 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
             <span className="hidden sm:inline">{isTargeted ? 'Ciblé' : 'Cibler'}</span>
           </button>
 
+          {onToggleWidth && !inKpiStrip && (
+            <button
+              type="button"
+              onClick={() => onToggleWidth(widget.id)}
+              title="Ajuster la largeur (1/2 • 1/3 • Pleine largeur)"
+              className="p-1 rounded-lg text-slate-400 hover:text-blue-600 dark:hover:text-sky-300 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <Columns2 size={12} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onMove(widget.id, 'up')}

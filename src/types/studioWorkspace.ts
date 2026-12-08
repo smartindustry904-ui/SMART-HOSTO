@@ -7,7 +7,8 @@ export type LiveQueryEntity =
   | 'pharmacie_stock'
   | 'urgences'
   | 'maternite'
-  | 'comptabilite';
+  | 'comptabilite'
+  | 'personnel';
 
 export type LiveQueryDateRange = 'TODAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL';
 

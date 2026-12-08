@@ -551,7 +551,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   // Always subscribe to active entities used by widgets + pending floating widgets + core entities
   const activeEntities = useMemo<LiveQueryEntity[]>(() => {
-    const set = new Set<LiveQueryEntity>(['factures', 'visites', 'hospitalisations', 'pharmacie_stock', 'labo_examens', 'soins']);
+    const set = new Set<LiveQueryEntity>(['factures', 'visites', 'hospitalisations', 'pharmacie_stock', 'labo_examens', 'soins', 'personnel']);
     widgets.forEach((w) => {
       if (w.querySpec?.entity) set.add(w.querySpec.entity);
       w.secondarySpecs?.forEach((s) => set.add(s.spec.entity));
@@ -582,16 +582,15 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           i++;
         }
         sections.push({ kind: 'kpi_strip', items: kpiRun });
-      } else if (w.type === 'composite_board' || w.colSpan === 12) {
+      } else if (w.colSpan === 12) {
         sections.push({ kind: 'grid_run', items: [{ widget: w, span: 12 }] });
         i++;
       } else {
-        // Pack consecutive charts, tables, summary_boards, text_boards economically (2 or 3 per row!)
+        // Pack consecutive charts, tables, summary_boards, text_boards, and squeezed composites economically (2 or 3 per row!)
         const run: StudioWidget[] = [];
         while (
           i < widgets.length &&
           widgets[i].type !== 'kpi_single' &&
-          widgets[i].type !== 'composite_board' &&
           widgets[i].colSpan !== 12
         ) {
           run.push(widgets[i]);
@@ -728,22 +727,91 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     [targetWidgetId, persistWidgets]
   );
 
-  const handleDropOn = (targetId: string) => {
+  const cycleWidgetWidth = useCallback(
+    (id: string) => {
+      const next = widgetsRef.current.map((w) => {
+        if (w.id !== id) return w;
+        const nextSpan: StudioColSpan = w.colSpan === 12 ? 6 : w.colSpan === 6 ? 4 : 12;
+        return { ...w, colSpan: nextSpan, updatedAt: new Date().toISOString() };
+      });
+      persistWidgets(next);
+    },
+    [persistWidgets]
+  );
+
+  const handleDropOn = (targetId: string, side: 'left' | 'right' = 'left') => {
     if (!draggedId) return;
-    // Dropping a floating newly-created AI widget onto any canvas card inserts it right before that card
+    const now = new Date().toISOString();
+
+    // Case 1: Dropping a floating newly-created AI widget onto the left/right side of a canvas card
+    // Squeezes both side-by-side so they admit each other without replacing the target!
     if (pendingWidgetsRef.current.some((pw) => pw.id === draggedId)) {
-      const toIdx = widgets.findIndex((w) => w.id === targetId);
-      placePendingWidget(toIdx === -1 ? widgets.length : toIdx, draggedId);
+      const currentList = pendingWidgetsRef.current;
+      const dropped = currentList.find((pw) => pw.id === draggedId);
+      if (!dropped) return;
+      const remaining = currentList.filter((pw) => pw.id !== draggedId);
+
+      const next = [...widgetsRef.current];
+      const toIdx = next.findIndex((w) => w.id === targetId);
+      if (toIdx === -1) {
+        next.push(dropped);
+      } else {
+        const target = next[toIdx];
+        const squeezedTarget: StudioWidget =
+          target.type !== 'kpi_single' && target.colSpan === 12
+            ? { ...target, colSpan: 6, updatedAt: now }
+            : target;
+        const squeezedDropped: StudioWidget =
+          dropped.type !== 'kpi_single' && dropped.colSpan === 12
+            ? { ...dropped, colSpan: 6, updatedAt: now }
+            : dropped;
+        next[toIdx] = squeezedTarget;
+        const insertAt = side === 'right' ? toIdx + 1 : toIdx;
+        next.splice(insertAt, 0, squeezedDropped);
+      }
+      persistWidgets(next);
+      setTargetWidgetId(dropped.id);
+      pendingWidgetsRef.current = remaining;
+      setPendingWidgets(remaining);
       setDraggedId(null);
       return;
     }
+
     if (draggedId === targetId) return;
-    const list = [...widgets];
+
+    // Case 2: Dragging an existing widget onto the left/right side of another widget
+    // Both widgets squeeze (e.g. 12 -> 6) and sit side-by-side instead of replacing each other!
+    const list = [...widgetsRef.current];
     const fromIdx = list.findIndex((w) => w.id === draggedId);
+    if (fromIdx === -1) return;
+    const [rawMoved] = list.splice(fromIdx, 1);
+
     const toIdx = list.findIndex((w) => w.id === targetId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const [moved] = list.splice(fromIdx, 1);
-    list.splice(toIdx, 0, moved);
+    if (toIdx === -1) {
+      list.push(rawMoved);
+    } else {
+      const rawTarget = list[toIdx];
+      let moved = rawMoved;
+      let target = rawTarget;
+
+      // Squeeze both non-KPI widgets so they share the same row cleanly
+      if (moved.type !== 'kpi_single' && target.type !== 'kpi_single') {
+        const movedSpan: StudioColSpan = moved.colSpan >= 12 ? 6 : moved.colSpan;
+        const targetSpan: StudioColSpan = target.colSpan >= 12 ? 6 : target.colSpan;
+        if (movedSpan + targetSpan > 12) {
+          moved = { ...moved, colSpan: 6, updatedAt: now };
+          target = { ...target, colSpan: 6, updatedAt: now };
+        } else {
+          if (movedSpan !== moved.colSpan) moved = { ...moved, colSpan: movedSpan, updatedAt: now };
+          if (targetSpan !== target.colSpan) target = { ...target, colSpan: targetSpan, updatedAt: now };
+        }
+      }
+
+      list[toIdx] = target;
+      const insertAt = side === 'right' ? toIdx + 1 : toIdx;
+      list.splice(insertAt, 0, moved);
+    }
+
     setDraggedId(null);
     persistWidgets(list);
   };
@@ -1238,6 +1306,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
                       setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
                     }
                     onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
+                    onToggleWidth={cycleWidgetWidth}
                     onDelete={deleteWidget}
                     onDragStart={setDraggedId}
                     onDropOn={handleDropOn}

@@ -462,6 +462,7 @@ async function dispatchWhatsAppDocument(
 
 function detectEntity(text: string): LiveQueryEntity {
   const q = text.toLowerCase();
+  if (/(staff|personnel|employ|équipe|equipe|utilisat|membres|rh\b|\bhr\b)/i.test(q)) return 'personnel';
   if (/(pharm|stock|rupture|médicament|medicament|drug|meds|inventory)/i.test(q)) return 'pharmacie_stock';
   if (/(labo|lab\b|examen|exam|analyse|test|biolog)/i.test(q)) return 'labo_examens';
   if (/(soin|infirm|nurs|care|sla)/i.test(q)) return 'soins';
@@ -630,7 +631,7 @@ const GEMINI_TOOLS = [
           properties: {
             entity: {
               type: 'STRING',
-              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite'],
+              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite', 'personnel'],
             },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
             statut: { type: 'STRING' },
@@ -649,7 +650,7 @@ const GEMINI_TOOLS = [
             title: { type: 'STRING' },
             entity: {
               type: 'STRING',
-              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite'],
+              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite', 'personnel'],
             },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
           },
@@ -669,7 +670,7 @@ const GEMINI_TOOLS = [
             chartVariant: { type: 'STRING', enum: ['bar', 'stacked_bar', 'line', 'area', 'pie', 'donut', 'combo'] },
             entity: {
               type: 'STRING',
-              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite'],
+              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite', 'personnel'],
             },
             agg: { type: 'STRING', enum: ['SUM', 'COUNT', 'AVG'] },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
@@ -774,7 +775,7 @@ const GEMINI_TOOLS = [
             title: { type: 'STRING', description: 'Titre du rapport à générer.' },
             entity: {
               type: 'STRING',
-              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite'],
+              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite', 'personnel'],
             },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
             caption: { type: 'STRING', description: 'Message court accompagnant la pièce jointe sur WhatsApp.' },
@@ -924,6 +925,7 @@ function findActiveWidgetByReference(
     { entity: 'urgences', re: /(urgenc|triage|emergenc)/i },
     { entity: 'maternite', re: /(matern|cpn|accouch)/i },
     { entity: 'comptabilite', re: /(compta|depens|charge|tresor)/i },
+    { entity: 'personnel', re: /(staff|personnel|employ|equipe|utilisat|membre|rh\b|\bhr\b)/i },
   ];
 
   const matchedEntities = entityHints.filter((h) => h.re.test(queryText)).map((h) => h.entity);
@@ -1103,7 +1105,7 @@ export async function runStudioAiTurn(params: {
           : args.statut;
 
       const resolvedDateRange: LiveQueryDateRange =
-        entity === 'hospitalisations' || entity === 'pharmacie_stock'
+        entity === 'hospitalisations' || entity === 'pharmacie_stock' || entity === 'personnel'
           ? 'ALL'
           : (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS';
 
@@ -1348,7 +1350,7 @@ export async function runStudioAiTurn(params: {
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
       const dateRange =
         (args.dateRange as LiveQueryDateRange) ||
-        (entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : detectDateRange(trimmed));
+        (entity === 'pharmacie_stock' || entity === 'hospitalisations' || entity === 'personnel' ? 'ALL' : detectDateRange(trimmed));
       const docResult = await buildLiveDocumentAttachment({
         format,
         title: args.title || `Rapport ${entity}`,
@@ -1374,7 +1376,7 @@ export async function runStudioAiTurn(params: {
         metrics: [{ field: 'montant', agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT', alias: 'total' }],
         groupBy: [args.groupBy || 'service'],
         filters: {
-          dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' ? 'ALL' : args.dateRange || 'LAST_30_DAYS',
+          dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' || entity === 'personnel' ? 'ALL' : args.dateRange || 'LAST_30_DAYS',
           ...(args.statut ? { statut: args.statut } : {}),
         },
         orderBy: { field: 'total', dir: 'DESC' },
@@ -1504,7 +1506,7 @@ export async function runStudioAiTurn(params: {
         const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
         const dateRange =
           (args.dateRange as LiveQueryDateRange) ||
-          (entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : detectDateRange(trimmed));
+          (entity === 'pharmacie_stock' || entity === 'hospitalisations' || entity === 'personnel' ? 'ALL' : detectDateRange(trimmed));
         docResult = await buildLiveDocumentAttachment({
           format,
           title: args.title || `Rapport ${entity.replace('_', ' ')}`,
@@ -1646,8 +1648,8 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
     "replaceFilters": false,
     "colSpan": 6,
     "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
-    "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite",
-    "groupBy": "service | statut | standing | standing_statut | agent | jour",
+    "entity": "factures | visites | hospitalisations | soins | labo_examens | pharmacie_stock | urgences | maternite | comptabilite | personnel",
+    "groupBy": "service | statut | standing | standing_statut | agent | role | jour",
     "agg": "COUNT | SUM | AVG",
     "dateRange": "TODAY | LAST_7_DAYS | LAST_30_DAYS | ALL",
     "position": "top | bottom | up | down",

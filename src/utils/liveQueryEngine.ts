@@ -26,6 +26,7 @@ export const ENTITY_COLLECTIONS: Record<LiveQueryEntity, string[]> = {
   urgences: ['emergency_patients'],
   maternite: ['pregnancy_dossiers', 'maternity_deliveries'],
   comptabilite: ['cashier_transactions', 'expenses'],
+  personnel: ['hospital_users'],
 };
 
 function num(v: any): number {
@@ -210,6 +211,25 @@ function normalizeRecord(
         _date: d,
       };
     }
+    case 'personnel': {
+      const roleRaw = String(raw.role || (Array.isArray(raw.roles) ? raw.roles[0] : '') || 'STAFF').toUpperCase();
+      const stRaw = String(raw.status || raw.statut || 'ACTIF').toUpperCase();
+      const isInactive = stRaw === 'INACTIVE' || stRaw === 'INACTIF' || stRaw === 'DISABLED' || raw.active === false;
+      const displayName = raw.name || raw.fullName || raw.username || 'Membre';
+      return {
+        id: raw.id,
+        nom: displayName,
+        patient: displayName,
+        role: roleRaw,
+        service: raw.department || raw.service || raw.profession || roleRaw,
+        profession: raw.profession || raw.specialty || '—',
+        telephone: raw.phone || raw.telephone || '—',
+        statut: isInactive ? 'INACTIF' : 'ACTIF',
+        montant: 1,
+        jour,
+        _date: d,
+      };
+    }
   }
 }
 
@@ -271,9 +291,9 @@ export function executeLiveQuerySpec(
     }
   }
 
-  // Date range filter (NEVER filter live current-state inventory like pharmacy stock or hospital beds by creation date!)
+  // Date range filter (NEVER filter live current-state inventory like pharmacy stock, hospital beds, or staff directory by creation date!)
   const dr = spec.filters?.dateRange;
-  if (dr && dr !== 'ALL' && spec.entity !== 'pharmacie_stock' && !isBedsInventoryQuery) {
+  if (dr && dr !== 'ALL' && spec.entity !== 'pharmacie_stock' && spec.entity !== 'personnel' && !isBedsInventoryQuery) {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
@@ -418,6 +438,13 @@ export function executeLiveQuerySpec(
       { key: 'montant', label: 'Montant (F)' },
       { key: 'statut', label: 'Type' },
     ],
+    personnel: [
+      { key: 'nom', label: 'Nom' },
+      { key: 'role', label: 'Rôle' },
+      { key: 'profession', label: 'Profession' },
+      { key: 'telephone', label: 'Téléphone' },
+      { key: 'statut', label: 'Statut' },
+    ],
   };
 
   return {
@@ -461,7 +488,14 @@ export function useStudioLiveCollections(activeTenantId: string | null | undefin
           collection(db, colName),
           (snap) => {
             const docs = snap.docs
-              .map((d) => ({ id: d.id, ...d.data() }))
+              .map((d) => {
+                const raw = { id: d.id, ...(d.data() as Record<string, any>) };
+                if (colName === 'hospital_users') {
+                  delete raw.password;
+                  delete raw.passwordHash;
+                }
+                return raw;
+              })
               .filter((row) => belongsToTenant(row, activeTenantId));
             setCollectionsData((prev) => ({ ...prev, [colName]: docs }));
             setLastUpdated(new Date());
