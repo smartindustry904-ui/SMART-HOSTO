@@ -614,8 +614,8 @@ const Sidebar: React.FC<SidebarProps> = ({
             </>
           )}
 
-          {/* Dedicated "Pages Studio IA" Section in Sidebar */}
-          {canSeeStudioPages && studioPages.length > 0 && (
+          {/* Dedicated "Pages Studio IA" Section — strictly inside Tableau de Bord Admin sidebar */}
+          {currentRole === Role.ADMIN && studioPages.length > 0 && (
             <div
               data-guide-title="Pages Studio IA Personnalisées"
               data-guide-desc="Retrouvez et ouvrez en 1 clic toutes les pages analytiques personnalisées créées dans le Mode Studio IA."
