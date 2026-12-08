@@ -2091,12 +2091,13 @@ Règles :
     const fields = extractRequestedFilterFieldsFromText(trimmed);
     const toApply = fields.length > 0 ? fields : ['service'];
     const merged = Array.from(new Set([...(resolvedTargetWidget.interactiveFilters || []), ...toApply]));
+    const targetName = (resolvedTargetWidget.title || '').trim() || 'Widget';
     actions.updateWidget(resolvedTargetWidget.id, { interactiveFilters: merged });
     return {
       reply: isEnglish
-        ? `Interactive filters have been added to **"${resolvedTargetWidget.title}"** — you can now filter rows directly on the card.`
-        : `Les filtres interactifs ont été ajoutés sur **« ${resolvedTargetWidget.title} »** — vous pouvez maintenant filtrer directement depuis le tableau.`,
-      toolBadges: [`Filtres activés : ${resolvedTargetWidget.title}`],
+        ? `Interactive filters have been added to **"${targetName}"** — you can now filter rows directly on the card.`
+        : `Les filtres interactifs ont été ajoutés sur **« ${targetName} »** — vous pouvez maintenant filtrer directement depuis le tableau.`,
+      toolBadges: [`Filtres activés : ${targetName}`],
     };
   }
 
@@ -2184,6 +2185,9 @@ Règles :
 
     if (desiredVariant) {
       patch.chartVariant = desiredVariant;
+      if (resolvedTargetWidget.type !== 'chart' && resolvedTargetWidget.type !== 'composite_board') {
+        patch.type = 'chart';
+      }
       changes.push(`type → **${desiredVariant}**`);
     }
 
@@ -2243,15 +2247,16 @@ Règles :
     }
 
     if (Object.keys(patch).length > 0) {
+      const targetName = (resolvedTargetWidget.title || '').trim() || 'Widget';
       actions.updateWidget(resolvedTargetWidget.id, patch);
       return {
         reply: isEnglish
-          ? `Updated **"${resolvedTargetWidget.title}"** (${changes.join(', ')}).`
-          : `Widget **« ${resolvedTargetWidget.title} »** mis à jour (${changes.join(', ')}).`,
+          ? `Updated **"${targetName}"** (${changes.join(', ')}).`
+          : `Widget **« ${targetName} »** mis à jour (${changes.join(', ')}).`,
         toolBadges: [
           patch.showDataLabels
-            ? `Étiquettes activées : ${resolvedTargetWidget.title}`
-            : `Diagramme mis à jour : ${resolvedTargetWidget.title}`,
+            ? `Étiquettes activées : ${targetName}`
+            : `Diagramme mis à jour : ${targetName}`,
         ],
       };
     }

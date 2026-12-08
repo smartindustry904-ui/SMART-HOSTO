@@ -283,7 +283,12 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         const validPages: StudioPage[] = parsed.pages.map((p: any, i: number) => ({
           id: String(p.id || `page-${i}`),
           name: String(p.name || `Page ${i + 1}`),
-          widgets: Array.isArray(p.widgets) ? p.widgets : [],
+          widgets: Array.isArray(p.widgets)
+            ? p.widgets.map((w: any, wi: number) => ({
+                ...w,
+                title: (typeof w?.title === 'string' && w.title.trim()) ? w.title : `Widget ${wi + 1}`,
+              }))
+            : [],
           createdAt: String(p.createdAt || new Date().toISOString()),
         }));
         const nextActive = validPages.some((p) => p.id === parsed.activePageId)
@@ -633,8 +638,12 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const createWidget = useCallback(
     (w: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>): StudioWidget => {
       const now = new Date().toISOString();
+      const safeTitle =
+        (typeof w.title === 'string' && w.title.trim()) ||
+        (w.type === 'chart' ? 'Graphique Live' : w.type === 'table' ? 'Tableau Live' : 'Indicateur Live');
       const created: StudioWidget = {
         ...w,
+        title: safeTitle,
         id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         order: widgetsRef.current.length + pendingWidgetsRef.current.length,
         createdAt: now,
@@ -643,6 +652,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       const nextPending = [...pendingWidgetsRef.current, created];
       pendingWidgetsRef.current = nextPending;
       setPendingWidgets(nextPending);
+      // Clear any old background canvas target so follow-ups ("make it a donut chart") immediately edit the newly created floating card!
+      setTargetWidgetId(null);
       return created;
     },
     []
@@ -830,10 +841,13 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     setIsThinking(true);
 
     try {
-      // Include all active floating preview widgets in the orchestrator's live awareness so "convert it to card" edits them directly!
+      // Include all active floating preview widgets in the orchestrator's live awareness so follow-ups ("make it a donut chart", "add filters") edit the floating card first!
       const currentPendingList = pendingWidgetsRef.current;
       const allLiveWidgets = [...widgetsRef.current, ...currentPendingList];
-      const effectiveTarget = targetWidget || currentPendingList[currentPendingList.length - 1] || null;
+      const effectiveTarget =
+        currentPendingList.length > 0
+          ? currentPendingList[currentPendingList.length - 1]
+          : targetWidget;
 
       const res = await runStudioAiTurn({
         prompt: text,
@@ -1322,7 +1336,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       <StudioFloatingAssistant
         hospitalName={hospitalName}
         isDark={isDark}
-        targetWidget={targetWidget}
+        targetWidget={pendingWidgets.length > 0 ? pendingWidgets[pendingWidgets.length - 1] : targetWidget}
         onClearTarget={() => setTargetWidgetId(null)}
         messages={messages}
         onClearMessages={() => setMessages([])}
