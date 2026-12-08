@@ -562,44 +562,65 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     return Array.from(set);
   }, [widgets, pendingWidgets]);
 
-  // Compute balanced visual 12-column row spans so widgets NEVER leave haphazard gaps
-  const balancedSpanMap = useMemo(() => {
-    const map: Record<string, StudioColSpan> = {};
-    let row: StudioWidget[] = [];
-    let rowSum = 0;
+  // Economical auto-packing layout:
+  // - Consecutive KPIs are grouped into a single compact horizontal strip (2..6 per row on one line!)
+  // - Consecutive charts/tables/summaries pack cleanly 2 or 3 per row (6+6 or 4+4+4)
+  // - Composite boards take full 12-column width
+  const layoutSections = useMemo(() => {
+    type Section =
+      | { kind: 'kpi_strip'; items: StudioWidget[] }
+      | { kind: 'grid_run'; items: { widget: StudioWidget; span: StudioColSpan }[] };
 
-    const flushRow = () => {
-      if (row.length === 0) return;
-      if (rowSum < 12) {
-        if (row.length === 1) {
-          map[row[0].id] = 12;
-        } else if (row.length === 2) {
-          map[row[0].id] = 6;
-          map[row[1].id] = 6;
-        } else if (row.length === 3) {
-          row.forEach((w) => { map[w.id] = 4; });
-        } else {
-          row.forEach((w) => { map[w.id] = 3; });
+    const sections: Section[] = [];
+    let i = 0;
+    while (i < widgets.length) {
+      const w = widgets[i];
+      if (w.type === 'kpi_single') {
+        const kpiRun: StudioWidget[] = [];
+        while (i < widgets.length && widgets[i].type === 'kpi_single') {
+          kpiRun.push(widgets[i]);
+          i++;
         }
+        sections.push({ kind: 'kpi_strip', items: kpiRun });
+      } else if (w.type === 'composite_board' || w.colSpan === 12) {
+        sections.push({ kind: 'grid_run', items: [{ widget: w, span: 12 }] });
+        i++;
       } else {
-        row.forEach((w) => { map[w.id] = w.colSpan; });
+        // Pack consecutive charts, tables, summary_boards, text_boards economically (2 or 3 per row!)
+        const run: StudioWidget[] = [];
+        while (
+          i < widgets.length &&
+          widgets[i].type !== 'kpi_single' &&
+          widgets[i].type !== 'composite_board' &&
+          widgets[i].colSpan !== 12
+        ) {
+          run.push(widgets[i]);
+          i++;
+        }
+        const packed: { widget: StudioWidget; span: StudioColSpan }[] = [];
+        let r = 0;
+        while (r < run.length) {
+          const rem = run.length - r;
+          if (rem === 1) {
+            packed.push({ widget: run[r], span: 12 });
+            r += 1;
+          } else if (rem === 2 || rem === 4) {
+            // 2 per row (6 + 6)
+            packed.push({ widget: run[r], span: 6 });
+            packed.push({ widget: run[r + 1], span: 6 });
+            r += 2;
+          } else {
+            // 3 per row (4 + 4 + 4) — handles 3, 5 (3+2), 6 (3+3), 7 (3+2+2), etc.
+            packed.push({ widget: run[r], span: 4 });
+            packed.push({ widget: run[r + 1], span: 4 });
+            packed.push({ widget: run[r + 2], span: 4 });
+            r += 3;
+          }
+        }
+        sections.push({ kind: 'grid_run', items: packed });
       }
-      row = [];
-      rowSum = 0;
-    };
-
-    widgets.forEach((w) => {
-      if (rowSum + w.colSpan > 12) {
-        flushRow();
-      }
-      row.push(w);
-      rowSum += w.colSpan;
-      if (rowSum === 12) {
-        flushRow();
-      }
-    });
-    flushRow();
-    return map;
+    }
+    return sections;
   }, [widgets]);
 
   const { collectionsData, lastUpdated } = useStudioLiveCollections(tenantId, activeEntities);
@@ -1163,25 +1184,68 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         <div
           data-guide-title="Canevas Live 12 Colonnes (Studio IA)"
           data-guide-desc="Glissez-déposez vos widgets pour les réorganiser, cliquez sur Cibler (🎯) pour modifier un widget via l'IA (couleurs, filtres, conversion en carte/tableau/graphique)."
-          className="grid grid-cols-12 gap-4 items-stretch"
+          className="space-y-3"
         >
-          {widgets.map((w) => (
-            <StudioWidgetCard
-              key={w.id}
-              widget={w}
-              effectiveColSpan={balancedSpanMap[w.id] ?? w.colSpan}
-              collectionsData={collectionsData}
-              isTargeted={targetWidgetId === w.id}
-              isDark={isDark}
-              onTarget={(widget) =>
-                setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
-              }
-              onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
-              onDelete={deleteWidget}
-              onDragStart={setDraggedId}
-              onDropOn={handleDropOn}
-            />
-          ))}
+          {layoutSections.map((sec, sIdx) => {
+            if (sec.kind === 'kpi_strip') {
+              const count = sec.items.length;
+              const kpiGridCols =
+                count === 1
+                  ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                  : count === 2
+                  ? 'grid-cols-2'
+                  : count === 3
+                  ? 'grid-cols-2 lg:grid-cols-3'
+                  : count === 4
+                  ? 'grid-cols-2 lg:grid-cols-4'
+                  : count === 5
+                  ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                  : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6';
+              return (
+                <div key={`kpi-strip-${sIdx}`} className={`grid ${kpiGridCols} gap-3 items-stretch`}>
+                  {sec.items.map((w) => (
+                    <StudioWidgetCard
+                      key={w.id}
+                      widget={w}
+                      inKpiStrip
+                      collectionsData={collectionsData}
+                      isTargeted={targetWidgetId === w.id}
+                      isDark={isDark}
+                      onTarget={(widget) =>
+                        setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
+                      }
+                      onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
+                      onDelete={deleteWidget}
+                      onDragStart={setDraggedId}
+                      onDropOn={handleDropOn}
+                    />
+                  ))}
+                </div>
+              );
+            }
+
+            return (
+              <div key={`grid-run-${sIdx}`} className="grid grid-cols-12 gap-3 items-stretch">
+                {sec.items.map(({ widget: w, span }) => (
+                  <StudioWidgetCard
+                    key={w.id}
+                    widget={w}
+                    effectiveColSpan={span}
+                    collectionsData={collectionsData}
+                    isTargeted={targetWidgetId === w.id}
+                    isDark={isDark}
+                    onTarget={(widget) =>
+                      setTargetWidgetId((prev) => (prev === widget.id ? null : widget.id))
+                    }
+                    onMove={(id, dir) => moveResizeWidget(id, undefined, dir)}
+                    onDelete={deleteWidget}
+                    onDragStart={setDraggedId}
+                    onDropOn={handleDropOn}
+                  />
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
 

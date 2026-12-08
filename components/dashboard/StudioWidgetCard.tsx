@@ -50,6 +50,7 @@ interface StudioWidgetCardProps {
   isTargeted: boolean;
   isDark: boolean;
   isFloatingPreview?: boolean;
+  inKpiStrip?: boolean;
   onTarget: (widget: StudioWidget) => void;
   onMove: (id: string, dir: 'up' | 'down') => void;
   onDelete: (id: string) => void;
@@ -229,6 +230,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   isTargeted,
   isDark,
   isFloatingPreview = false,
+  inKpiStrip = false,
   onTarget,
   onMove,
   onDelete,
@@ -638,7 +640,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
             )}
           </div>
         )}
-        <div className="overflow-auto max-h-[280px] rounded-xl border border-slate-200/80 dark:border-white/10">
+        <div className="overflow-auto max-h-[235px] rounded-xl border border-slate-200/80 dark:border-white/10">
           {rows.length === 0 ? (
             <div className="py-8 text-center text-xs font-bold text-slate-400">
               <Table2 size={22} className="mx-auto mb-1 opacity-60" />
@@ -695,7 +697,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         setIsDragOver(false);
         onDropOn(widget.id);
       }}
-      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-[20px] border p-4 flex flex-col transition-all duration-200 ${
+      className={`${isFloatingPreview || inKpiStrip ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-2xl border p-3 flex flex-col transition-all duration-200 ${
         isTargeted
           ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/80 shadow-[0_12px_32px_-6px_rgba(59,158,255,0.38),inset_0_1px_0_rgba(255,255,255,0.28)]'
           : isDragOver
@@ -717,7 +719,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
       )}
 
       {/* Clean Studio Header (No cluttered percentage buttons) */}
-      <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-100 dark:border-white/8">
+      <div className="flex items-center justify-between gap-1.5 mb-2 pb-1.5 border-b border-slate-100 dark:border-white/8">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-blue-500 shrink-0"
@@ -791,17 +793,17 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 
       {/* Polymorphic Body */}
       {widget.type === 'kpi_single' && (
-        <div className="py-1 flex items-end justify-between gap-2">
-          <div>
-            <p className="text-2xl sm:text-3xl font-black tracking-tight tabular-nums">
+        <div className="py-0.5 flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xl sm:text-2xl font-black tracking-tight tabular-nums truncate">
               {fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}
             </p>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-              {liveData?.totalCount || 0} enregistrement(s) temps réel
+            <p className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              {liveData?.totalCount || 0} enr. temps réel
             </p>
           </div>
-          <span className={`w-9 h-9 rounded-xl flex items-center justify-center ${TONE_ACCENT_ICON_CLASS[accentTone]}`}>
-            <Activity size={18} />
+          <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${TONE_ACCENT_ICON_CLASS[accentTone]}`}>
+            <Activity size={16} />
           </span>
         </div>
       )}
@@ -824,7 +826,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
       {widget.type === 'chart' && (
         <>
           {renderInteractiveFilterBar()}
-          {renderChart(240)}
+          {renderChart(205)}
         </>
       )}
 
