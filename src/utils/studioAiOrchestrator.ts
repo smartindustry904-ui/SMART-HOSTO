@@ -39,7 +39,7 @@ function detectEntity(text: string): LiveQueryEntity {
   if (/(urgence|emergenc|triage|\ber\b)/i.test(q)) return 'urgences';
   if (/(matern|cpn|accouchement|birth|deliver|pregnan)/i.test(q)) return 'maternite';
   if (/(compta|account|dépense|depense|expense|charge|payroll|salary|salaire)/i.test(q)) return 'comptabilite';
-  if (/(visite|visit|accueil|reception|patient|consultation|admission)/i.test(q)) return 'visites';
+  if (/(visite|visit|accueil|reception|patient|consult|conusl|admission)/i.test(q)) return 'visites';
   return 'factures';
 }
 
@@ -420,9 +420,7 @@ export async function runStudioAiTurn(params: {
         const prefix = m.targetWidgetTitle ? `[@Widget: ${m.targetWidgetTitle}] ` : '';
         return { role: 'user' as const, content: `${prefix}${m.content.trim()}` };
       }
-      const badgeNote =
-        m.toolBadges && m.toolBadges.length > 0 ? `\n[Actions déjà appliquées : ${m.toolBadges.join(', ')}]` : '';
-      return { role: 'assistant' as const, content: `${m.content.trim()}${badgeNote}` };
+      return { role: 'assistant' as const, content: m.content.trim() };
     });
 
   const buildFriendlyCreatedBadge = (wType: StudioWidgetType, title: string) => {
@@ -796,8 +794,17 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
       const bData = await backendRes.json();
       if (bData?.success && bData?.text) {
         const rawReply = String(bData.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-        const toolMatch = rawReply.match(/```studio_tool\s*([\s\S]*?)```/i);
-        const visibleText = rawReply.replace(/```studio_tool[\s\S]*?```/gi, '').trim();
+        let toolMatch = rawReply.match(/```studio_tool\s*([\s\S]*?)```/i);
+        if (!toolMatch) {
+          const jsonFence = rawReply.match(/```json\s*([\s\S]*?)```/i);
+          if (jsonFence?.[1] && /"(tool|action|name|function)"\s*:/i.test(jsonFence[1])) {
+            toolMatch = jsonFence;
+          }
+        }
+        const visibleText = rawReply
+          .replace(/```(?:studio_tool|json)[\s\S]*?```/gi, '')
+          .replace(/\[Actions\s+déjà\s+appliquées\s*:[^\]]*\]/gi, '')
+          .trim();
 
         if (toolMatch?.[1]) {
           try {
@@ -822,17 +829,27 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
               if (r.doc) generatedDoc = r.doc;
               if (r.confirmation) confirmations.push(r.confirmation);
             }
-            return {
-              reply: visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
-              toolBadges,
-              document: generatedDoc,
-            };
+            if (toolBadges.length > 0 || generatedDoc) {
+              return {
+                reply: visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
+                toolBadges,
+                document: generatedDoc,
+              };
+            }
           } catch (parseErr) {
             console.warn('Studio tool JSON parse warning:', parseErr);
           }
         }
 
-        if (visibleText) {
+        // Anti-hallucination guard: if the user asked for a canvas mutation (or the LLM falsely claimed it added/updated/deleted a widget)
+        // WITHOUT emitting a real studio_tool block, do NOT return the hollow reply — fall through to execute the real mutation!
+        const userAskedForMutation =
+          /(ajoute|crée|cree|add|create|insert|build|make|mets|place|supprime|delete|remove|modifie|change|update|filtre|filter)/i.test(trimmed) &&
+          /(widget|carte|card|kpi|graph|diagramme|chart|tableau|table|résumé|resume|summary|board|bloc|courbe|barre|donut|camembert|filtre|filter|label)/i.test(trimmed);
+        const llmHallucinatedAction =
+          /(j'ai ajouté|j'ai créé|j'ai mis à jour|j'ai modifié|j'ai supprimé|actions déjà appliquées|i've added|i have added|i created|has been added|added a summary|added a card|carte récapitulative.*ajout)/i.test(rawReply);
+
+        if (visibleText && !userAskedForMutation && !llmHallucinatedAction) {
           return {
             reply: visibleText,
             toolBadges: [],
@@ -1238,11 +1255,17 @@ Règles :
     const entity = detectEntity(q);
     const dateRange = detectDateRange(q);
     const variant = detectChartVariant(q) || 'bar';
-    const isComposite = q.includes('composite') || q.includes('complet') || q.includes('vue département');
+    const hasGraphIntent = /(graph|chart|diagramme|courbe|barre|donut|camembert|pie)/i.test(q);
     const isTable = q.includes('tableau') || q.includes('table') || q.includes('liste') || q.includes('list');
-    const isKpi = q.includes('kpi') || q.includes('compteur') || q.includes('indicateur') || q.includes('total ');
-    const isText = q.includes('note') || q.includes('texte') || q.includes('checklist');
-    const isSummary = q.includes('scorecard') || q.includes('alerte') || q.includes('résumé') || q.includes('summary');
+    const isComposite =
+      q.includes('composite') ||
+      q.includes('complet') ||
+      q.includes('vue département') ||
+      (isTable && hasGraphIntent) ||
+      ((q.includes('summary') || q.includes('résumé') || q.includes('resume') || q.includes('récap')) && (isTable || hasGraphIntent));
+    const isKpi = !isComposite && (q.includes('kpi') || q.includes('compteur') || q.includes('indicateur') || q.includes('total '));
+    const isText = !isComposite && (q.includes('note') || q.includes('texte') || q.includes('checklist'));
+    const isSummary = !isComposite && (q.includes('scorecard') || q.includes('alerte') || q.includes('résumé') || q.includes('summary'));
 
     const wType: StudioWidgetType = isComposite
       ? 'composite_board'
@@ -1277,11 +1300,13 @@ Règles :
       } else {
         customTitle = isEnglish ? 'Total Hospital Beds' : 'Total des Lits';
       }
+    } else if (entity === 'visites' && /(consult|conusl)/i.test(q)) {
+      customTitle = isEnglish ? 'Consultation Summary (Table & Chart)' : 'Résumé des Consultations (Tableau & Graphique)';
     }
 
     const titleMap: Record<LiveQueryEntity, string> = {
       factures: isEnglish ? 'Cashier Revenue' : 'Recettes & Facturation Caisse',
-      visites: isEnglish ? 'Patient Visits' : 'Flux Patients & Visites',
+      visites: customTitle || (isEnglish ? 'Patient Visits' : 'Flux Patients & Visites'),
       hospitalisations: customTitle || (isEnglish ? 'Total Hospital Beds' : 'Total des Lits'),
       soins: isEnglish ? 'Nursing Care & SLA' : 'Soins Infirmiers & SLA',
       labo_examens: isEnglish ? 'Lab Exams' : 'Examens Laboratoire',
@@ -1298,6 +1323,9 @@ Règles :
       colSpan: desiredSpan || (wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
       chartVariant: variant,
       valueSuffix: isMoney ? ' F' : '',
+      ...(wType === 'composite_board' || wType === 'table'
+        ? { interactiveFilters: ['service', 'statut'] }
+        : {}),
       markdownContent: isText
         ? `### Note Opérationnelle — ${hospitalName}\n- Vérifier les factures en attente Caisse avant la sortie administrative.\n- Contrôler les produits en rupture critique en Pharmacie.`
         : undefined,
@@ -1306,7 +1334,7 @@ Règles :
         : {
             entity,
             metrics: [{ field: 'montant', agg: isMoney ? 'SUM' : 'COUNT', alias: 'total' }],
-            groupBy: [isBedSplit ? 'statut' : 'service'],
+            groupBy: [isBedSplit ? 'statut' : /(doctor|médecin|medecin|agent)/i.test(q) ? 'agent' : 'service'],
             filters: {
               dateRange: entity === 'hospitalisations' || entity === 'pharmacie_stock' ? 'ALL' : dateRange,
               ...(statutFilter ? { statut: statutFilter } : {}),
