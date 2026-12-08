@@ -264,22 +264,22 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       {/* 1. COMPACT SINGLE-LINE TOP BAR (52px max)                             */}
       {/* ===================================================================== */}
       <header
-        className={`relative h-[52px] px-4 rounded-2xl border flex items-center justify-between gap-3 shrink-0 z-30 ${
+        className={`relative h-[52px] px-4 rounded-xl border flex items-center justify-between gap-3 shrink-0 z-30 ${
           isDark
-            ? 'bg-gradient-to-b from-[#171a26] to-[#0f111a] border-white/15 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.16)]'
-            : 'bg-white border-slate-200/90 shadow-xs'
+            ? 'bg-[#2b2b2e]/95 border-white/[0.07]'
+            : 'bg-white border-slate-200/85 shadow-[0_1px_4px_rgba(15,23,42,0.04)]'
         }`}
       >
         {/* Left: Title + Active Hospital Badge */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-blue-600/15 border border-blue-500/30 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white flex items-center justify-center shrink-0 shadow-[0_3px_10px_rgba(0,120,212,0.35)]">
             <LayoutDashboard size={16} />
           </div>
-          <h1 className="text-sm sm:text-base font-black tracking-tight truncate">
+          <h1 className="text-sm sm:text-[15px] font-bold tracking-tight truncate">
             Tableau de Bord Administration
           </h1>
           <span
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border truncate max-w-[200px] ${
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border truncate max-w-[200px] ${
               isDark
                 ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
                 : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -293,16 +293,16 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           <div
             data-guide-title="Mode Standard / Mode Studio IA"
             data-guide-desc="Basculez entre le Tableau de Bord Standard et le Mode Studio IA (canevas 12 colonnes personnalisable + Assistant IA Flottant)."
-            className={`inline-flex items-center p-0.5 rounded-xl border shrink-0 ${
-              isDark ? 'bg-[#0b0d14] border-white/15' : 'bg-slate-100 border-slate-200'
+            className={`inline-flex items-center p-0.5 rounded-lg border shrink-0 ${
+              isDark ? 'bg-[#1f1f21] border-white/[0.07]' : 'bg-slate-100 border-slate-200'
             }`}
           >
             <button
               type="button"
               onClick={() => setDashboardMode('standard')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 dashboardMode === 'standard'
-                  ? 'bg-blue-600 text-white shadow-xs'
+                  ? 'bg-[#0078d4] text-white'
                   : isDark
                   ? 'text-zinc-400 hover:text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -314,12 +314,12 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             <button
               type="button"
               onClick={() => setDashboardMode('studio')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 dashboardMode === 'studio'
-                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-xs'
+                  ? 'bg-[#0078d4] text-white'
                   : isDark
-                  ? 'text-sky-300 hover:text-white'
-                  : 'text-indigo-700 hover:text-indigo-900'
+                  ? 'text-[#60cdff] hover:text-white'
+                  : 'text-[#0067c0] hover:text-[#005a9e]'
               }`}
             >
               <Sparkles size={12} />
@@ -334,8 +334,8 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           <div
             data-guide-title="Filtre de Période"
             data-guide-desc="Actualise tous les KPIs, graphiques et tableaux sur Aujourd'hui, 7 jours, 30 jours ou une plage de dates personnalisée."
-            className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
-              isDark ? 'bg-[#0b0d14] border-white/12' : 'bg-slate-100 border-slate-200'
+            className={`flex items-center gap-0.5 p-0.5 rounded-lg border ${
+              isDark ? 'bg-[#1f1f21] border-white/[0.07]' : 'bg-slate-100 border-slate-200'
             }`}
           >
             {(
@@ -350,9 +350,9 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
                 key={opt.id}
                 type="button"
                 onClick={() => setPeriod(opt.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   period === opt.id
-                    ? 'bg-blue-600 text-white shadow-xs'
+                    ? 'bg-[#0078d4] text-white'
                     : isDark
                     ? 'text-zinc-400 hover:text-white'
                     : 'text-slate-600 hover:text-slate-900'
@@ -552,12 +552,12 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
               key={mod.key}
               type="button"
               onClick={() => handleSelectModule(mod.key)}
-              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold border transition-all shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold border transition-all shrink-0 cursor-pointer ${
                 isActive
-                  ? 'bg-blue-600 text-white border-blue-500 shadow-[0_4px_14px_-2px_rgba(37,99,235,0.45)]'
+                  ? 'bg-[#0078d4] text-white border-[#3b9eff]/50'
                   : isDark
-                  ? 'bg-[#121622] text-zinc-300 border-white/10 hover:border-white/25 hover:text-white'
-                  : 'bg-white text-slate-700 border-slate-200/90 hover:border-blue-300 hover:text-blue-700'
+                  ? 'bg-[#2b2b2e] text-zinc-300 border-white/[0.07] hover:bg-[#323236] hover:text-white'
+                  : 'bg-white text-slate-700 border-slate-200/90 hover:border-[#0078d4]/50 hover:text-[#0067c0]'
               }`}
             >
               <Icon size={13} style={{ color: isActive ? '#ffffff' : mod.color }} />
@@ -600,10 +600,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           return (
             <div
               key={`${activeModule}-kpi-${idx}`}
-              className={`relative h-[96px] px-4 py-3 rounded-2xl border overflow-hidden flex flex-col justify-between transition-all ${
+              className={`relative h-[96px] px-4 py-3 rounded-xl border overflow-hidden flex flex-col justify-between transition-all ${
                 isDark
-                  ? 'bg-gradient-to-b from-[#171b28] to-[#0f121c] border-white/12 shadow-[0_10px_26px_-8px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.14)]'
-                  : 'bg-white border-slate-200/90 shadow-xs'
+                  ? 'bg-[#2b2b2e] border-white/[0.07] hover:bg-[#323236]'
+                  : 'bg-white border-slate-200/85 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
               }`}
             >
               {/* Subtle top specular accent line */}
@@ -655,10 +655,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
         <div
           data-guide-title="Graphique Analytique"
           data-guide-desc="Répartition visuelle temps réel (recettes par service, activité médecins, triage, standing chambres ou stocks) sur la période active."
-          className={`lg:col-span-5 rounded-2xl border p-4 flex flex-col min-h-[380px] ${
+          className={`lg:col-span-5 rounded-xl border p-4 flex flex-col min-h-[380px] ${
             isDark
-              ? 'bg-gradient-to-b from-[#151926] to-[#0e111a] border-white/12 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.8)]'
-              : 'bg-white border-slate-200/90 shadow-xs'
+              ? 'bg-[#2b2b2e] border-white/[0.07]'
+              : 'bg-white border-slate-200/85 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -749,10 +749,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
         <div
           data-guide-title="Tableau Opérationnel Temps Réel"
           data-guide-desc="Liste détaillée des activités prioritaires du module sélectionné avec montants, horodatage, agent responsable et badges de statut."
-          className={`lg:col-span-7 rounded-2xl border p-4 flex flex-col min-h-[380px] overflow-hidden ${
+          className={`lg:col-span-7 rounded-xl border p-4 flex flex-col min-h-[380px] overflow-hidden ${
             isDark
-              ? 'bg-gradient-to-b from-[#151926] to-[#0e111a] border-white/12 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.8)]'
-              : 'bg-white border-slate-200/90 shadow-xs'
+              ? 'bg-[#2b2b2e] border-white/[0.07]'
+              : 'bg-white border-slate-200/85 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -787,9 +787,9 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             ) : (
               <table className="w-full text-left border-collapse">
                 <thead
-                  className={`sticky top-0 z-10 text-[11px] font-extrabold uppercase tracking-wider border-b ${
+                  className={`sticky top-0 z-10 text-[11px] font-bold uppercase tracking-wider border-b ${
                     isDark
-                      ? 'bg-[#101422] text-zinc-400 border-white/10'
+                      ? 'bg-[#242426] text-zinc-400 border-white/[0.07]'
                       : 'bg-slate-50 text-slate-500 border-slate-200'
                   }`}
                 >

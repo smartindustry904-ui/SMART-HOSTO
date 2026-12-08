@@ -52,7 +52,9 @@ import {
   Syringe,
   Home,
   MessageSquare,
-  Palette
+  Palette,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { Role, User, EmergencySubMenu, NurseSubMenu, ReceptionSubMenu, CashierSubMenu, LabSubMenu, InpatientSubMenu, PharmacySubMenu, AccountingSubMenu, MaternitySubMenu, ConsultationSubMenu } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
@@ -297,56 +299,42 @@ const Sidebar: React.FC<SidebarProps> = ({
         animate={{ 
           x: isOpen || window.innerWidth >= 768 ? 0 : -120,
           opacity: isOpen || window.innerWidth >= 768 ? 1 : 0,
-          width: isExpanded ? 284 : 88,
-          height: 'calc(100vh - 32px)',
-          top: '16px',
-          left: '16px'
+          width: isExpanded ? 248 : 74,
+          height: '100vh',
+          top: '0px',
+          left: '0px'
         }}
-        className={`fixed z-50 transition-all duration-300 rounded-[28px] ${
+        className={`fluent-rail fixed z-50 transition-colors duration-200 select-none ${
           isFestive
-            ? 'bg-gradient-to-b from-[#0e1933]/96 to-[#070d1d]/96 border-amber-200/25 shadow-[0_24px_50px_-12px_rgba(2,6,23,0.92),0_0_26px_-6px_rgba(125,211,252,0.22),inset_0_1px_0_0_rgba(253,230,138,0.22)]'
-            : theme === 'dark' 
-            ? 'bg-gradient-to-b from-[#171a26] to-[#0d0f17] border-white/15 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.9),0_0_30px_-5px_rgba(59,130,246,0.12),inset_0_1px_0_0_rgba(255,255,255,0.22)]' 
-            : 'bg-gradient-to-b from-white to-slate-50/95 border-slate-200/90 shadow-[0_20px_45px_-10px_rgba(15,23,42,0.09),inset_0_1px_0_0_#ffffff]'
-        } backdrop-blur-2xl border overflow-hidden flex flex-col`}
+            ? 'bg-[#081022]/92 border-r border-sky-300/15 backdrop-blur-xl'
+            : theme === 'dark'
+            ? 'bg-[#1f1f21]'
+            : 'bg-[#f3f4f8]'
+        } ${isExpanded ? (theme === 'dark' ? 'shadow-[12px_0_32px_rgba(0,0,0,0.45)] border-r border-white/[0.06]' : 'shadow-[12px_0_32px_rgba(15,23,42,0.08)] border-r border-slate-200/80') : ''} overflow-hidden flex flex-col`}
       >
-        {/* Top Specular Shiny Rim Highlight */}
-        <div className={`absolute top-0 left-6 right-6 h-px pointer-events-none z-20 ${
-          theme === 'dark' 
-            ? 'bg-gradient-to-r from-transparent via-blue-400/50 to-transparent' 
-            : 'bg-gradient-to-r from-transparent via-blue-500/30 to-transparent'
-        }`} />
-
-        {/* Subtle Ambient Glow */}
-        <div className={`absolute top-0 left-0 w-full h-40 pointer-events-none opacity-35 ${theme === 'dark' ? 'bg-gradient-to-b from-blue-500/15 to-transparent' : 'bg-gradient-to-b from-blue-100/60 to-transparent'}`}></div>
-
-        {/* Logo Section */}
-        <div className={`pt-5 pb-4 flex flex-col ${isExpanded ? 'items-start px-5' : 'items-center px-0'} gap-3.5 relative z-10 transition-all`}>
+        {/* Top Brand Mark (Harmonized with Microsoft Store Fluent Launcher) */}
+        <div className={`pt-3 pb-2.5 flex flex-col ${isExpanded ? 'items-start px-3.5' : 'items-center px-1.5'} gap-2.5 relative z-10 transition-all`}>
           <div className={`flex items-center ${isExpanded ? 'justify-between w-full' : 'justify-center w-full'}`}>
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={() => setRole('DASHBOARD')}
-                className={`relative w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group cursor-pointer ${
-                  theme === 'dark' || isFestive
-                    ? 'bg-gradient-to-br from-blue-500 to-blue-700 text-white border border-blue-400/50 shadow-[0_8px_20px_rgba(37,99,235,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]' 
-                    : 'bg-gradient-to-br from-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25'
-                }`}
-                title="Accueil / Tableau de bord"
-              >
-                <Home size={22} className="group-hover:scale-110 transition-transform" />
+            <button 
+              onClick={() => setRole('DASHBOARD')}
+              className="flex items-center gap-2.5 cursor-pointer group min-w-0"
+              title="Accueil SmartHosto"
+            >
+              <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white flex items-center justify-center shrink-0 shadow-[0_3px_12px_rgba(0,120,212,0.42),inset_0_1px_0_rgba(255,255,255,0.32)] group-hover:scale-[1.04] transition-transform">
+                <Activity size={18} />
                 <FestiveLogoAccent />
-              </button>
+              </div>
               {isExpanded && (
-                <div className="flex flex-col">
-                  <h1 className={`text-base font-black tracking-tight uppercase leading-none ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                <div className="flex flex-col text-left min-w-0">
+                  <h1 className={`text-[13.5px] font-semibold tracking-tight leading-none truncate ${theme === 'dark' || isFestive ? 'text-zinc-100' : 'text-slate-900'}`}>
                     SmartHosto
                   </h1>
-                  <span className="text-xs font-bold text-blue-500 dark:text-blue-400 uppercase tracking-wider mt-1">
-                    SIH Clinique
+                  <span className={`text-[10.5px] font-medium mt-1 truncate ${theme === 'dark' || isFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>
+                    Portail Clinique
                   </span>
                 </div>
               )}
-            </div>
+            </button>
 
             {isExpanded && (
               <button 
@@ -354,22 +342,21 @@ const Sidebar: React.FC<SidebarProps> = ({
                   e.stopPropagation();
                   onToggleLock();
                 }}
-                className={`p-2 rounded-xl transition-all cursor-pointer border ${
+                className={`p-1.5 rounded-lg transition-all cursor-pointer border shrink-0 ${
                   isLocked 
-                    ? 'bg-blue-600 text-white border-blue-400/50 shadow-[0_0_15px_rgba(59,130,246,0.4)]'
-                    : (theme === 'dark' ? 'bg-zinc-800/90 text-zinc-300 border-white/15 hover:text-white hover:border-white/30' : 'bg-slate-100 text-slate-600 border-slate-200 hover:text-blue-600')
+                    ? 'bg-[#0078d4] text-white border-[#3b9eff]/50'
+                    : (theme === 'dark' || isFestive ? 'bg-white/[0.06] text-zinc-400 border-white/[0.08] hover:text-white hover:bg-white/[0.1]' : 'bg-white text-slate-500 border-slate-200 hover:text-[#0067c0]')
                 }`}
                 title={isLocked ? "Déverrouiller le menu" : "Épingler le menu"}
               >
-                {isLocked ? <Lock size={16} /> : <Unlock size={16} />}
+                {isLocked ? <Lock size={14} /> : <Unlock size={14} />}
               </button>
             )}
           </div>
-          <div className={`h-px ${isExpanded ? 'w-full' : 'w-10 mx-auto'} ${theme === 'dark' ? 'bg-white/12' : 'bg-slate-200/80'} transition-all`}></div>
         </div>
         
         {/* Navigation Items */}
-        <nav className={`flex-1 ${isExpanded ? 'px-4 items-stretch' : 'px-0 items-center w-full'} space-y-1.5 overflow-y-auto no-scrollbar py-2 relative z-10 flex flex-col transition-all`}>
+        <nav className={`flex-1 ${isExpanded ? 'px-2.5 items-stretch' : 'px-1.5 items-center w-full'} space-y-1 overflow-y-auto no-scrollbar py-1 relative z-10 flex flex-col transition-all`}>
           {currentRole === 'DASHBOARD' ? (
             filteredItems.map((item) => {
               const alertInfo = getModuleAlertInfo(item.id);
@@ -525,83 +512,67 @@ const Sidebar: React.FC<SidebarProps> = ({
           )}
         </nav>
 
-        {/* Bottom Actions */}
-        <div className={`pb-5 flex flex-col ${isExpanded ? 'items-start px-4' : 'items-center px-0'} gap-2.5 relative z-10 transition-all`}>
-          <div className={`h-px ${isExpanded ? 'w-full' : 'w-10 mx-auto'} ${theme === 'dark' ? 'bg-white/12' : 'bg-slate-200/80'} transition-all`}></div>
-          
+        {/* Bottom Fluent Rail Actions (Harmonized with ModuleSelector) */}
+        <div className={`pb-3 pt-2 flex flex-col ${isExpanded ? 'items-stretch px-2.5' : 'items-center px-1.5'} gap-1 relative z-10 transition-all border-t ${theme === 'dark' || isFestive ? 'border-white/[0.06]' : 'border-slate-200/80'}`}>
           <button 
             onClick={toggleTheme}
-            className={`flex items-center transition-all duration-200 border cursor-pointer ${
+            className={`w-full rounded-lg transition-all duration-150 cursor-pointer flex items-center ${
               isExpanded 
-                ? 'w-full px-4 justify-start gap-3 h-11 rounded-2xl' 
-                : 'w-11 h-11 px-0 justify-center mx-auto rounded-2xl'
+                ? 'px-3 py-2 justify-start gap-3' 
+                : 'py-2 flex-col justify-center gap-1'
             } ${
-              theme === 'dark' 
-                ? 'bg-gradient-to-b from-zinc-800 to-zinc-900 text-amber-400 hover:border-amber-400/50 border-white/15 shadow-[0_4px_15px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)] hover:shadow-[0_0_18px_rgba(251,191,36,0.25)]' 
-                : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200/90 shadow-xs'
+              theme === 'dark' || isFestive
+                ? 'text-zinc-400 hover:bg-white/[0.06] hover:text-amber-300'
+                : 'text-slate-600 hover:bg-slate-200/70 hover:text-[#0067c0]'
             }`}
-            title={!isExpanded ? "Changer de thème" : undefined}
+            title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
           >
-            <div className="shrink-0 flex items-center justify-center">
-              {theme === 'dark' ? <Zap size={19} /> : <Activity size={19} />}
-            </div>
-            {isExpanded && <span className="text-sm font-bold tracking-tight">Mode {theme === 'dark' ? 'Sombre' : 'Clair'}</span>}
+            {theme === 'dark' ? <Sun size={18} className="shrink-0" /> : <Moon size={18} className="shrink-0" />}
+            <span className={isExpanded ? 'text-[12.5px] font-medium truncate' : 'text-[10px] leading-none font-medium'}>
+              {isExpanded ? (theme === 'dark' ? 'Mode Clair' : 'Mode Sombre') : (theme === 'dark' ? 'Clair' : 'Sombre')}
+            </span>
           </button>
 
           <button 
             onClick={onLogout}
-            className={`flex items-center transition-all duration-200 border cursor-pointer ${
+            className={`w-full rounded-lg transition-all duration-150 cursor-pointer flex items-center ${
               isExpanded 
-                ? 'w-full px-4 justify-start gap-3 h-11 rounded-2xl' 
-                : 'w-11 h-11 px-0 justify-center mx-auto rounded-2xl'
+                ? 'px-3 py-2 justify-start gap-3' 
+                : 'py-2 flex-col justify-center gap-1'
             } ${
-              theme === 'dark' 
-                ? 'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 border-rose-500/30 hover:border-rose-400/50 shadow-[0_4px_12px_rgba(0,0,0,0.4)]' 
-                : 'bg-rose-50 text-rose-600 hover:bg-rose-100 border-rose-200/80 shadow-2xs'
+              theme === 'dark' || isFestive
+                ? 'text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400'
+                : 'text-slate-600 hover:bg-rose-50 hover:text-rose-600'
             }`}
-            title={!isExpanded ? "Déconnexion" : undefined}
+            title="Se déconnecter"
           >
-            <div className="shrink-0 flex items-center justify-center">
-              <LogOut size={19} />
-            </div>
-            {isExpanded && <span className="text-sm font-bold tracking-tight">Déconnexion</span>}
+            <LogOut size={18} className="shrink-0" />
+            <span className={isExpanded ? 'text-[12.5px] font-medium truncate' : 'text-[10px] leading-none font-medium'}>
+              {isExpanded ? 'Déconnexion' : 'Sortir'}
+            </span>
           </button>
 
-          {/* Mini Profile (Clickable: Opens Mon Profil & Finances) */}
-          <div 
+          {/* Circular Fluent User Profile Trigger */}
+          <button
+            type="button"
             onClick={() => onOpenProfile ? onOpenProfile() : window.dispatchEvent(new CustomEvent('open-user-profile'))}
-            className={`relative group mt-1 flex items-center cursor-pointer transition-all ${
-              isExpanded 
-                ? `w-full px-3 gap-3 py-2 rounded-2xl border ${
-                    theme === 'dark' 
-                      ? 'bg-gradient-to-b from-zinc-800/80 to-zinc-900/80 border-white/12 hover:border-blue-400/50 shadow-[0_4px_12px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.1)]' 
-                      : 'bg-slate-50/80 border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/30'
-                  }` 
-                : 'justify-center w-full px-0'
+            className={`mt-1 w-full rounded-lg transition-all cursor-pointer flex items-center ${
+              isExpanded
+                ? `px-2.5 py-2 gap-2.5 ${theme === 'dark' || isFestive ? 'hover:bg-white/[0.06]' : 'hover:bg-slate-200/70'}`
+                : 'py-1.5 justify-center'
             }`}
-            title="Mon Profil & Mes Finances"
+            title={`${user.name} (${user.role}) — Mon Profil`}
           >
-            <Avatar 
-              user={user} 
-              size={40} 
-              roundedClassName="rounded-xl" 
-              className={`border-2 ${theme === 'dark' ? 'border-white/20' : 'border-white'} shadow-md group-hover:border-blue-500 transition-colors mx-auto ${isExpanded ? 'mx-0' : ''}`} 
-            />
+            <div className={`p-0.5 rounded-full ring-1 shrink-0 ${theme === 'dark' || isFestive ? 'ring-white/15 hover:ring-[#60cdff]/70' : 'ring-slate-300 hover:ring-[#0078d4]'}`}>
+              <Avatar user={user} size={30} roundedClassName="rounded-full" />
+            </div>
             {isExpanded && (
               <div className="flex flex-col overflow-hidden text-left min-w-0">
-                <p className={`text-sm font-extrabold truncate group-hover:text-blue-400 transition-colors ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{user.name}</p>
-                <p className="text-xs font-bold text-blue-500 dark:text-blue-400 uppercase tracking-wider truncate">{user.role}</p>
+                <p className={`text-[12.5px] font-semibold truncate ${theme === 'dark' || isFestive ? 'text-zinc-100' : 'text-slate-900'}`}>{user.name}</p>
+                <p className={`text-[10.5px] font-medium truncate ${theme === 'dark' || isFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>{user.role}</p>
               </div>
             )}
-            {!isExpanded && (
-              <div className={`absolute left-full ml-4 top-1/2 -translate-y-1/2 px-4 py-2.5 rounded-2xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-all duration-200 z-50 ${
-                theme === 'dark' ? 'bg-[#151824] text-white border border-white/20 shadow-[0_15px_35px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.2)]' : 'bg-white text-slate-900 shadow-xl border border-slate-200'
-              }`}>
-                <p className="text-sm font-extrabold">{user.name}</p>
-                <p className="text-xs font-bold text-blue-500 uppercase tracking-wider">{user.role} • Mon Profil</p>
-              </div>
-            )}
-          </div>
+          </button>
         </div>
 
         {/* Minimalist Snow-Dusted Pine Trees & Warm Fairy Lights Silhouette */}
@@ -611,7 +582,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   );
 };
 
-// Sub-component for navigation icons with tooltips
+// Sub-component for Windows 11 Fluent Navigation Rail Items
 interface NavIconProps {
   icon: any;
   label: string;
@@ -624,63 +595,67 @@ interface NavIconProps {
 }
 
 const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, theme, isExpanded, badgeCount, badgeType }) => {
+  const isDark = theme === 'dark';
+  const compactLabel = label.split(/\s+/)[0].replace(/['’]$/, '').slice(0, 10);
+
   return (
-    <div className={`relative group/nav ${isExpanded ? 'w-full' : 'w-full flex justify-center'}`}>
+    <div className="relative group/nav w-full">
       <button
         onClick={onClick}
         title={!isExpanded ? label : undefined}
-        className={`h-11 rounded-2xl flex items-center transition-all duration-200 relative overflow-hidden group cursor-pointer ${
-          isExpanded 
-            ? 'w-full px-4 justify-start gap-3.5' 
-            : 'w-11 px-0 justify-center mx-auto'
+        className={`relative w-full rounded-lg flex items-center transition-all duration-150 cursor-pointer ${
+          isExpanded
+            ? 'px-3 py-2.5 justify-start gap-3'
+            : 'py-2 px-1 flex-col justify-center gap-1'
         } ${
           active
-            ? (theme === 'dark' 
-                ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white border border-blue-400/60 shadow-[0_8px_20px_-4px_rgba(37,99,235,0.6),inset_0_1px_0_rgba(255,255,255,0.35)]' 
-                : 'bg-gradient-to-r from-slate-900 to-slate-800 text-white shadow-lg shadow-slate-900/20')
-            : theme === 'dark'
-            ? 'text-zinc-300 hover:text-white hover:bg-white/[0.07] border border-transparent hover:border-white/15'
-            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 border border-transparent hover:border-slate-200/80'
+            ? isDark
+              ? 'bg-white/[0.08] text-[#60cdff]'
+              : 'bg-white text-[#0067c0] shadow-[0_1px_3px_rgba(15,23,42,0.08)]'
+            : isDark
+            ? 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
+            : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
         }`}
       >
+        {/* Signature Windows 11 3px Active Blue Vertical Pill */}
+        {active && (
+          <span
+            className={`absolute left-0.5 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full ${
+              isDark ? 'bg-[#60cdff]' : 'bg-[#0067c0]'
+            }`}
+          />
+        )}
+
         <div className="relative shrink-0 flex items-center justify-center">
-          <Icon size={20} className={`transition-transform duration-200 ${active ? 'scale-110' : 'group-hover/nav:scale-110'}`} />
+          <Icon size={19} strokeWidth={active ? 2.2 : 1.8} />
           {badgeCount && badgeCount > 0 && !isExpanded && (
-            <span className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ${badgeType === 'critical' ? 'bg-rose-500 animate-pulse ring-2 ring-white dark:ring-slate-900' : 'bg-amber-500'}`} />
+            <span className={`absolute -top-1 -right-1.5 w-2 h-2 rounded-full ${badgeType === 'critical' ? 'bg-rose-500 animate-pulse' : 'bg-[#60cdff]'}`} />
           )}
         </div>
-        
-        {isExpanded && (
-          <div className="flex items-center justify-between flex-1 min-w-0 pr-1">
-            <span className="text-[13.5px] font-bold tracking-tight whitespace-nowrap overflow-hidden text-ellipsis leading-none">
+
+        {isExpanded ? (
+          <div className="flex items-center justify-between flex-1 min-w-0 pr-0.5">
+            <span className={`text-[12.5px] font-medium tracking-tight truncate leading-none ${
+              active ? (isDark ? 'text-white font-semibold' : 'text-[#0067c0] font-semibold') : ''
+            }`}>
               {label}
             </span>
             {badgeCount && badgeCount > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-xs font-extrabold text-white ${badgeType === 'critical' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'}`}>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white ${badgeType === 'critical' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'}`}>
                 {badgeCount}
               </span>
             )}
           </div>
-        )}
-        
-        {/* Active Indicator Dot */}
-        {active && isExpanded && !badgeCount && (
-          <div className="absolute right-3 w-2 h-2 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.9)]" />
+        ) : (
+          <span className={`text-[10px] leading-none font-medium tracking-tight max-w-full truncate ${
+            active
+              ? isDark ? 'text-white' : 'text-[#0067c0]'
+              : isDark ? 'text-zinc-400 group-hover/nav:text-zinc-200' : 'text-slate-600'
+          }`}>
+            {compactLabel}
+          </span>
         )}
       </button>
-
-      {!isExpanded && (
-        <div className={`absolute left-full ml-4 top-1/2 -translate-y-1/2 px-4 py-2 rounded-2xl whitespace-nowrap opacity-0 pointer-events-none group-hover/nav:opacity-100 transition-all duration-200 z-50 translate-x-1 group-hover/nav:translate-x-0 flex items-center gap-2 ${
-          theme === 'dark' ? 'bg-[#151824] text-white border border-white/20 shadow-[0_15px_35px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.2)]' : 'bg-slate-900 text-white shadow-xl'
-        }`}>
-          <span className="text-sm font-bold">{label}</span>
-          {badgeCount && badgeCount > 0 && (
-            <span className={`px-2 py-0.5 rounded-full text-xs font-extrabold text-white ${badgeType === 'critical' ? 'bg-rose-500' : 'bg-amber-500'}`}>
-              {badgeCount}
-            </span>
-          )}
-        </div>
-      )}
     </div>
   );
 };

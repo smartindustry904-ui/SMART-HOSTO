@@ -297,7 +297,7 @@ const Maternity: React.FC<MaternityProps> = ({
   }, [selectedPatient]);
 
   return (
-    <div className={`h-screen flex flex-col overflow-hidden p-3 sm:p-5 font-sans ${theme === 'dark' ? 'bg-[#090d16] text-slate-100' : 'bg-[#F8FAFC] text-slate-900'}`}>
+    <div className={`h-screen md:h-[calc(100vh-8px)] flex flex-col overflow-hidden p-3 sm:p-5 font-sans ${theme === 'dark' ? 'bg-transparent text-zinc-100' : 'bg-transparent text-slate-900'}`}>
       {/* Universal MicroHeader with 5 tabs conforming to Section 1 & Section 17 */}
       <MicroHeader
         icon={Baby}

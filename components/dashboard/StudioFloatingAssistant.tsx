@@ -122,7 +122,7 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        className="fixed bottom-6 right-6 z-[70] h-13 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-[0_14px_34px_-6px_rgba(37,99,235,0.65)] border border-blue-400/40 flex items-center gap-2 cursor-pointer transition-transform hover:scale-105"
+        className="fixed bottom-6 right-6 z-[70] h-12 px-4 rounded-xl bg-gradient-to-r from-[#0078d4] to-[#2899f5] hover:from-[#106ebe] hover:to-[#3b9eff] text-white font-semibold text-xs shadow-[0_12px_30px_-6px_rgba(0,120,212,0.55)] border border-white/20 flex items-center gap-2 cursor-pointer transition-transform hover:scale-[1.03]"
       >
         <Sparkles size={17} />
         <span>Assistant Studio IA</span>
@@ -137,16 +137,16 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
 
   return (
     <div
-      className={`fixed bottom-5 right-5 z-[70] flex flex-col rounded-3xl border shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] overflow-hidden transition-all duration-200 ${
+      className={`fixed bottom-5 right-5 z-[70] flex flex-col rounded-2xl border shadow-[0_24px_60px_-10px_rgba(0,0,0,0.48)] overflow-hidden transition-all duration-200 ${
         isWide ? 'w-[calc(100vw-2rem)] sm:w-[540px]' : 'w-[calc(100vw-2rem)] sm:w-[400px]'
       } h-[560px] max-h-[82vh] ${
         isDark
-          ? 'bg-[#0f1626]/98 border-white/15 text-slate-100 backdrop-blur-xl'
+          ? 'bg-[#242426]/98 border-white/[0.1] text-zinc-100 backdrop-blur-xl'
           : 'bg-white/98 border-slate-200 text-slate-900 backdrop-blur-xl'
       }`}
     >
       {/* Header */}
-      <div className="px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+      <div className="px-4 py-3 bg-gradient-to-r from-[#0067d5] to-[#0078d4] text-white flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
             <Sparkles size={16} />
@@ -214,11 +214,11 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
           messages.map((m) => (
             <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed border ${
+                className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed border ${
                   m.role === 'user'
-                    ? 'bg-blue-600 text-white border-blue-500'
+                    ? 'bg-[#0078d4] text-white border-[#3b9eff]/40'
                     : isDark
-                    ? 'bg-[#162033] border-white/10 text-slate-200'
+                    ? 'bg-[#2b2b2e] border-white/[0.08] text-zinc-100'
                     : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}
               >
@@ -343,7 +343,7 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
           submit();
         }}
         className={`p-3 border-t space-y-2 shrink-0 ${
-          isDark ? 'bg-[#0b111e] border-white/10' : 'bg-slate-50 border-slate-200'
+          isDark ? 'bg-[#1f1f21] border-white/[0.07]' : 'bg-slate-50 border-slate-200'
         }`}
       >
         {targetWidget && (
@@ -373,10 +373,10 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                 ? `Modifier "${targetWidget.title}" (ex: passe en donut, 100%)...`
                 : 'Question live, rapport PDF/Excel, ou créer un widget...'
             }
-            className={`flex-1 h-10 px-3 rounded-xl text-xs font-semibold border outline-none ${
+            className={`flex-1 h-10 px-3 rounded-lg text-xs font-medium border outline-none ${
               isDark
-                ? 'bg-[#131d30] border-white/15 text-white placeholder:text-slate-500 focus:border-blue-400'
-                : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-blue-500'
+                ? 'bg-[#2c2c2f] border-white/[0.09] text-white placeholder:text-zinc-400 focus:border-[#60cdff]'
+                : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-[#0078d4]'
             }`}
           />
           <button

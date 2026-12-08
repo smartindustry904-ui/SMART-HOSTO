@@ -37,36 +37,36 @@ const StatCard: React.FC<StatCardProps> = ({
           onClick();
         }
       }}
-      className={`px-3.5 py-2.5 rounded-2xl border transition-all duration-200 relative overflow-hidden group select-none flex items-center justify-between gap-3 ${
+      className={`px-4 py-3 rounded-xl border transition-all duration-200 relative overflow-hidden group select-none flex items-center justify-between gap-3 ${
         onClick ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.99]' : ''
       } ${
         active
           ? isDark
-            ? 'bg-[#121622] border-blue-500/80 ring-1 ring-blue-400/40 shadow-[0_0_14px_rgba(59,130,246,0.22)]'
-            : 'bg-blue-50/70 border-blue-500 ring-1 ring-blue-500/30 shadow-xs'
+            ? 'bg-[#323236] border-[#60cdff]/70 ring-1 ring-[#60cdff]/35 shadow-[0_4px_18px_rgba(0,0,0,0.3)]'
+            : 'bg-blue-50/75 border-[#0078d4] ring-1 ring-[#0078d4]/25 shadow-xs'
           : isDark
-            ? 'bg-[#10131d] border-white/10 hover:border-blue-500/40 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]'
-            : 'bg-white border-slate-200/85 hover:border-blue-300 shadow-2xs'
+            ? 'bg-[#2b2b2e] border-white/[0.07] hover:bg-[#323236] hover:border-white/[0.14]'
+            : 'bg-white border-slate-200/85 hover:border-[#0078d4]/45 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
       }`}
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <h3 className={`${isDark ? 'text-zinc-400' : 'text-slate-500'} text-[10px] font-black uppercase tracking-wider truncate`}>
+          <h3 className={`${isDark ? 'text-zinc-400' : 'text-slate-500'} text-[10.5px] font-semibold uppercase tracking-wider truncate`}>
             {title}
           </h3>
           {active && (
-            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white inline-flex items-center gap-0.5 shrink-0">
+            <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-bold uppercase bg-[#0078d4] text-white inline-flex items-center gap-0.5 shrink-0">
               <Check size={9} /> Actif
             </span>
           )}
         </div>
-        <div className="flex items-baseline gap-2 mt-0.5">
-          <p className={`text-xl sm:text-2xl font-black tabular-nums leading-none tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+        <div className="flex items-baseline gap-2 mt-1">
+          <p className={`text-xl sm:text-2xl font-bold tabular-nums leading-none tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
             {value}
           </p>
           {change && (
             <span
-              className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black inline-flex items-center gap-0.5 shrink-0 ${
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold inline-flex items-center gap-0.5 shrink-0 ${
                 parseFloat(change) >= 0
                   ? isDark
                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25'
@@ -81,15 +81,15 @@ const StatCard: React.FC<StatCardProps> = ({
             </span>
           )}
           {!change && subtext && (
-            <span className={`${isDark ? 'text-zinc-500' : 'text-slate-400'} text-[10px] font-semibold truncate hidden xl:inline`}>
+            <span className={`${isDark ? 'text-zinc-500' : 'text-slate-400'} text-[11px] font-medium truncate hidden xl:inline`}>
               {subtext}
             </span>
           )}
         </div>
       </div>
 
-      <div className={`w-9 h-9 rounded-xl ${color} text-white flex items-center justify-center shrink-0 shadow-xs ring-1 ring-white/15`}>
-        <Icon size={17} />
+      <div className={`w-10 h-10 rounded-xl ${color} text-white flex items-center justify-center shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] group-hover:scale-[1.04] transition-transform`}>
+        <Icon size={18} />
       </div>
     </div>
   );

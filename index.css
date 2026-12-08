@@ -32,20 +32,20 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   letter-spacing: -0.02em;
 }
 
-/* Enforce bold, readable minimum font sizes across main content views (excluding compact MicroHeader & WhatsApp UI) */
-:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[8px\],
-:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[9px\],
-:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[10px\] {
+/* Enforce bold, readable minimum font sizes across main content views (excluding compact MicroHeader, Fluent Rail & WhatsApp UI) */
+:not(.micro-header-compact):not(.micro-header-compact *):not(.fluent-rail):not(.fluent-rail *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[8px\],
+:not(.micro-header-compact):not(.micro-header-compact *):not(.fluent-rail):not(.fluent-rail *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[9px\],
+:not(.micro-header-compact):not(.micro-header-compact *):not(.fluent-rail):not(.fluent-rail *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[10px\] {
   font-size: 12px !important;
   line-height: 1.4 !important;
 }
 
-:not(.micro-header-compact):not(.micro-header-compact *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[11px\] {
+:not(.micro-header-compact):not(.micro-header-compact *):not(.fluent-rail):not(.fluent-rail *):not(.wa-elegant-ui):not(.wa-elegant-ui *).text-\[11px\] {
   font-size: 13px !important;
   line-height: 1.45 !important;
 }
 
-/* Guaranteed floating-sidebar clearance so the fixed sidebar never masks main content */
+/* Guaranteed docked Fluent left-rail clearance so the fixed rail never masks main content */
 html, body, #root {
   max-width: 100%;
   overflow-x: hidden;
@@ -57,15 +57,15 @@ html, body, #root {
   max-width: 100%;
   min-width: 0;
   overflow-x: hidden;
-  transition: padding-left 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (min-width: 768px) {
   .app-main-with-sidebar-collapsed {
-    padding-left: 120px !important; /* 16px left + 88px sidebar + 16px gap */
+    padding-left: 74px !important; /* Exact docked Windows 11 Fluent rail width */
   }
   .app-main-with-sidebar-expanded {
-    padding-left: 316px !important; /* 16px left + 284px sidebar + 16px gap */
+    padding-left: 248px !important; /* Exact expanded Windows 11 Fluent rail width */
   }
 }
 
@@ -134,127 +134,153 @@ td,
 }
 
 /* ==========================================================================
-   TRUE DARK MODE SYSTEM: ZERO WHITE SURFACES + ELEVATIONS + SHINY BORDERS
+   WINDOWS 11 FLUENT MICA DARK MODE SYSTEM (HARMONIZED WITH MAIN HOME DASHBOARD)
    ========================================================================== */
 html.dark {
   color-scheme: dark;
 }
 
 html.dark body {
-  background-color: #050508 !important;
+  background-color: #1f1f21 !important;
   color: #f4f4f5 !important;
 }
 
-/* Automatically convert any hardcoded white/slate light backgrounds inside Dark Mode
-   into rich elevated dark surfaces with shiny specular borders (excluding print receipts & native-dark WhatsApp UI) */
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white {
-  background-color: #11131a !important;
+/* Automatically convert any hardcoded white/slate light surfaces inside Dark Mode
+   into calm Windows 11 Fluent Mica panels (#2b2b2e / #242426) matching the home launcher
+   (excluding print receipts, native-dark WhatsApp UI & explicit white spotlight tiles) */
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *):not(.fluent-spotlight-tile).bg-white {
+  background-color: #2b2b2e !important;
   color: #f4f4f5 !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
-  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.28) !important;
 }
 
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/95,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/90,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-white\/80 {
-  background-color: rgba(17, 19, 26, 0.92) !important;
+  background-color: rgba(43, 43, 46, 0.94) !important;
   color: #f4f4f5 !important;
-  border-color: rgba(255, 255, 255, 0.14) !important;
-  box-shadow: 0 12px 35px -5px rgba(0, 0, 0, 0.8), inset 0 1px 0 0 rgba(255, 255, 255, 0.15) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.34) !important;
 }
 
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/50,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/70,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-50\/80 {
-  background-color: #0b0d13 !important;
+  background-color: #242426 !important;
   color: #e4e4e7 !important;
-  border-color: rgba(255, 255, 255, 0.09) !important;
+  border-color: rgba(255, 255, 255, 0.06) !important;
 }
 
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/80,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-100\/90 {
-  background-color: #161923 !important;
+  background-color: #323236 !important;
   color: #f4f4f5 !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Harmonize legacy dark blue-black module cards inside Dark Mode into Windows 11 Fluent Mica charcoal */
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900\/90,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900\/80,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900\/70,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900\/60,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-900\/50 {
+  background-color: #2b2b2e !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+}
+
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-800,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-800\/80,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-800\/60,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-800\/50 {
+  background-color: #323236 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-950,
+html.dark .fluent-module-canvas :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.wa-elegant-ui):not(.wa-elegant-ui *).bg-slate-950\/80 {
+  background-color: #1f1f21 !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
 }
 
 /* Fix hardcoded dark text colors when in Dark Mode */
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).text-slate-900,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).text-slate-800 {
-  color: #f8fafc !important;
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.fluent-spotlight-tile):not(.fluent-spotlight-tile *).text-slate-900,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.fluent-spotlight-tile):not(.fluent-spotlight-tile *).text-slate-800 {
+  color: #f4f4f5 !important;
 }
 
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).text-slate-700,
-html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).text-slate-600 {
-  color: #cbd5e1 !important;
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.fluent-spotlight-tile):not(.fluent-spotlight-tile *).text-slate-700,
+html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *):not(.fluent-spotlight-tile):not(.fluent-spotlight-tile *).text-slate-600 {
+  color: #d4d4d8 !important;
 }
 
-/* Fix hardcoded light borders in Dark Mode to crisp shiny borders */
+/* Fix hardcoded light borders in Dark Mode to clean Windows 11 Mica hairlines */
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).border-slate-100,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).border-slate-200,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).border-slate-200\/80,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).border-slate-200\/90,
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).border-slate-300 {
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).divide-slate-100 > :not([hidden]) ~ :not([hidden]),
 html.dark :not(.ticket-print-wrapper):not(.ticket-print-wrapper *).divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.06) !important;
 }
 
-/* Reusable Shiny & Elevated Utility Classes */
+/* Reusable Windows 11 Fluent Mica Utility Classes */
 .surface-elevated-light {
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-  border: 1px solid rgba(203, 213, 225, 0.85);
-  box-shadow: 0 10px 30px -5px rgba(15, 23, 42, 0.06), 0 4px 12px -2px rgba(15, 23, 42, 0.04), inset 0 1px 0 0 #ffffff;
+  background: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
 }
 
 .surface-elevated-dark {
-  background: linear-gradient(180deg, #151822 0%, #0d0f17 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.85), 0 0 20px -5px rgba(59, 130, 246, 0.12), inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+  background: #2b2b2e;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.34);
 }
 
-/* Form Ergonomic Focus Rings & Inputs */
+/* Fluent Form Focus Rings & Inputs */
 input:focus, select:focus, textarea:focus {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
-  border-color: #2563eb !important;
+  box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
+  border-color: #0078d4 !important;
 }
 
 html.dark input:focus, 
 html.dark select:focus, 
 html.dark textarea:focus {
   outline: none;
-  box-shadow: 0 0 18px rgba(59, 130, 246, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.2) !important;
-  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 2px rgba(96, 205, 255, 0.24) !important;
+  border-color: #60cdff !important;
 }
 
-/* Clinical Cards & Surfaces */
+/* Clinical Cards & Surfaces (Windows 11 Fluent Mica) */
 .medical-card {
   background-color: #ffffff;
-  border-radius: 1.25rem;
-  border: 1px solid rgba(203, 213, 225, 0.85);
-  box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.05), inset 0 1px 0 0 #ffffff;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
 }
 
 html.dark .medical-card,
 html.dark .card-true-black {
-  background: linear-gradient(180deg, #141720 0%, #0d0f15 100%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: 0 14px 35px -5px rgba(0, 0, 0, 0.8), inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+  background: #2b2b2e;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.3);
 }
 
 html.dark .medical-card:hover,
 html.dark .card-true-black:hover {
-  border-color: rgba(96, 165, 250, 0.5);
-  box-shadow: 0 18px 40px -5px rgba(0, 0, 0, 0.9), 0 0 20px rgba(59, 130, 246, 0.2), inset 0 1px 0 0 rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.38);
 }
 
-/* Medical Data Tables: Sticky Headers & Clean Striping */
+/* Medical Data Tables: Sticky Headers & Clean Fluent Striping */
 .table-medical {
   width: 100%;
   border-collapse: separate;
@@ -265,39 +291,39 @@ html.dark .card-true-black:hover {
   position: sticky;
   top: 0;
   z-index: 10;
-  background-color: #f1f5f9;
-  font-weight: 800;
+  background-color: #f3f4f8;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 0.8rem;
-  color: #334155;
-  border-bottom: 1px solid #cbd5e1;
+  letter-spacing: 0.04em;
+  font-size: 0.78rem;
+  color: #475569;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 html.dark .table-medical th {
-  background-color: #161923 !important;
-  color: #cbd5e1 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background-color: #242426 !important;
+  color: #a1a1aa !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07) !important;
 }
 
 .table-medical tbody tr {
-  transition: background-color 0.12s ease-in-out;
+  transition: background-color 0.14s ease-in-out;
 }
 
 .table-medical tbody tr:nth-child(even) {
-  background-color: #f8fafc;
+  background-color: #f8f9fc;
 }
 
 html.dark .table-medical tbody tr:nth-child(even) {
-  background-color: rgba(22, 25, 35, 0.55) !important;
+  background-color: rgba(255, 255, 255, 0.025) !important;
 }
 
 .table-medical tbody tr:hover {
-  background-color: #eff6ff;
+  background-color: rgba(0, 120, 212, 0.06);
 }
 
 html.dark .table-medical tbody tr:hover {
-  background-color: rgba(37, 99, 235, 0.15) !important;
+  background-color: rgba(96, 205, 255, 0.08) !important;
 }
 
 /* Custom Scrollbar */

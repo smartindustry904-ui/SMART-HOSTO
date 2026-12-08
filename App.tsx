@@ -1021,7 +1021,7 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`min-h-screen w-full max-w-[100vw] overflow-x-hidden flex transition-colors duration-300 relative ${isFestive ? 'bg-[#060A17] text-slate-100' : theme === 'dark' ? 'bg-[#050508] text-zinc-100' : 'bg-[#F1F5F9] text-slate-900'}`}>
+    <div className={`min-h-screen w-full max-w-[100vw] overflow-x-hidden flex transition-colors duration-300 relative ${isFestive ? 'bg-[#060a17] text-slate-100' : theme === 'dark' ? 'bg-[#1f1f21] text-zinc-100' : 'bg-[#f3f4f8] text-slate-900'}`}>
       {/* Global Festive Winter Night Backdrop (behind clinical modules) & Adaptive Snowfall Overlay */}
       {isFestive && currentModule !== 'DASHBOARD' && <WinterNightBackdrop variant="app" />}
       {isFestive && <SnowfallOverlay />}
@@ -1132,22 +1132,36 @@ const App: React.FC = () => {
         />
       )}
       
-      <main className={`app-main-shell flex-1 min-h-screen relative ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'app-main-with-sidebar-expanded md:pl-[316px]' : 'app-main-with-sidebar-collapsed md:pl-[120px]') : 'pl-0'}`}>
+      <main className={`app-main-shell flex-1 min-h-screen relative flex flex-col ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'app-main-with-sidebar-expanded md:pl-[248px]' : 'app-main-with-sidebar-collapsed md:pl-[74px]') : 'pl-0'}`}>
         {!isSidebarOpen && currentModule !== 'DASHBOARD' && (
           <button 
             onClick={() => setIsSidebarOpen(true)}
-            className="fixed top-6 left-6 z-50 p-3 bg-blue-600 text-white rounded-2xl shadow-xl hover:bg-blue-700 transition-all flex items-center justify-center cursor-pointer animate-in fade-in md:hidden"
+            className="fixed top-4 left-4 z-50 p-2.5 bg-[#0078d4] text-white rounded-xl shadow-lg hover:bg-[#106ebe] transition-all flex items-center justify-center cursor-pointer animate-in fade-in md:hidden"
           >
-            <LayoutDashboard size={20} />
+            <LayoutDashboard size={18} />
           </button>
         )}
-        <div className="w-full max-w-[1600px] mx-auto min-w-0 box-border">
-          {/* renderModule handles its own header for Dashboard */}
-          <ChunkErrorBoundary theme={theme}>
-            <Suspense fallback={<ModuleLoadingFallback theme={theme} />}>
-              {renderModule()}
-            </Suspense>
-          </ChunkErrorBoundary>
+        <div
+          className={`flex-1 w-full min-w-0 box-border ${
+            currentModule !== 'DASHBOARD'
+              ? `fluent-module-canvas md:mt-2 md:min-h-[calc(100vh-8px)] md:rounded-tl-xl md:border-t md:border-l transition-colors ${
+                  isFestive
+                    ? 'bg-[#091124]/65 backdrop-blur-md border-sky-300/15'
+                    : theme === 'dark'
+                    ? 'bg-[#242426] border-white/[0.06]'
+                    : 'bg-[#f8f9fc] border-slate-200/80'
+                }`
+              : ''
+          }`}
+        >
+          <div className="w-full max-w-[1600px] mx-auto min-w-0 box-border">
+            {/* renderModule handles its own header for Dashboard */}
+            <ChunkErrorBoundary theme={theme}>
+              <Suspense fallback={<ModuleLoadingFallback theme={theme} />}>
+                {renderModule()}
+              </Suspense>
+            </ChunkErrorBoundary>
+          </div>
         </div>
         
         {/* Notifications persistantes contextuelles */}

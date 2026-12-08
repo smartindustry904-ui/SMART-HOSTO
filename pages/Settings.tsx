@@ -1056,7 +1056,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   };
 
   return (
-    <div className="h-screen w-full min-w-0 max-w-full box-border flex flex-col overflow-hidden p-2.5 sm:p-4 font-sans bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100">
+    <div className="h-screen md:h-[calc(100vh-8px)] w-full min-w-0 max-w-full box-border flex flex-col overflow-hidden p-2.5 sm:p-4 font-sans bg-transparent text-slate-900 dark:text-zinc-100">
       <MicroHeader
         icon={Database}
         title={tabLabels[activeTab] || 'Paramètres'}

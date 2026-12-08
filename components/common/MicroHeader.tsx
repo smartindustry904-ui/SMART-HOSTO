@@ -62,32 +62,25 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
 
   return (
     <header 
-      className={`micro-header-compact relative h-[44px] min-h-[44px] sm:h-[48px] sm:min-h-[48px] flex items-center justify-between px-3 sm:px-4 rounded-xl border mb-2 shrink-0 transition-all duration-300 z-20 gap-2.5 overflow-hidden ${
+      className={`micro-header-compact relative h-[48px] min-h-[48px] sm:h-[52px] sm:min-h-[52px] flex items-center justify-between px-3 sm:px-4 rounded-xl border mb-3 shrink-0 transition-colors duration-200 z-20 gap-2.5 overflow-hidden ${
         isFestive
-          ? 'bg-gradient-to-b from-[#111c36]/95 to-[#0b1326]/95 border-amber-200/25 text-slate-100 shadow-[0_8px_22px_-6px_rgba(2,6,23,0.85),0_0_16px_-4px_rgba(125,211,252,0.18),inset_0_1px_0_0_rgba(253,230,138,0.2)]'
+          ? 'bg-[#0e1933]/85 border-sky-300/18 text-slate-100 backdrop-blur-md'
           : isDark 
-          ? 'bg-gradient-to-b from-[#171a26] to-[#0f111a] border-white/15 text-zinc-100 shadow-[0_8px_20px_-6px_rgba(0,0,0,0.8),0_0_14px_-4px_rgba(59,130,246,0.12),inset_0_1px_0_0_rgba(255,255,255,0.2)]' 
-          : 'bg-gradient-to-b from-white to-slate-50/90 border-slate-200/90 text-slate-900 backdrop-blur-xl shadow-[0_4px_14px_-4px_rgba(15,23,42,0.06),inset_0_1px_0_0_#ffffff]'
+          ? 'bg-[#2b2b2e]/95 border-white/[0.07] text-zinc-100' 
+          : 'bg-white border-slate-200/85 text-slate-900 shadow-[0_1px_4px_rgba(15,23,42,0.04)]'
       } ${className}`}
     >
-      {/* Top Specular Shiny Rim Highlight */}
-      <div className={`absolute top-0 left-6 right-6 h-px pointer-events-none ${
-        isDark 
-          ? 'bg-gradient-to-r from-transparent via-blue-400/50 to-transparent' 
-          : 'bg-gradient-to-r from-transparent via-blue-500/25 to-transparent'
-      }`} />
-
       {/* Left side: Navigation & Clean Context */}
-      <div className="flex items-center gap-2 min-w-0 shrink-0 max-w-[42%] relative z-10">
+      <div className="flex items-center gap-2 min-w-0 shrink-0 max-w-[44%] relative z-10">
         {onHomeClick && (
           <button
             onClick={onHomeClick}
-            className={`w-8 h-8 rounded-xl transition-all flex items-center justify-center shrink-0 cursor-pointer ${
+            className={`w-8 h-8 rounded-lg transition-all flex items-center justify-center shrink-0 cursor-pointer border ${
               isDark 
-                ? 'bg-gradient-to-b from-zinc-800 to-zinc-900 text-zinc-100 hover:from-blue-600 hover:to-blue-700 hover:text-white border border-white/15 hover:border-blue-400/60 shadow-[0_2px_8px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.15)]' 
-                : 'bg-slate-900 text-white hover:bg-blue-600 shadow-xs'
+                ? 'bg-white/[0.06] text-zinc-200 hover:bg-[#3b9eff] hover:text-white border-white/[0.08] hover:border-[#3b9eff]' 
+                : 'bg-slate-100 text-slate-700 hover:bg-[#0078d4] hover:text-white border-slate-200/80'
             }`}
-            title="Tableau de Bord Principal"
+            title="Accueil SmartHosto"
           >
             <Home size={15} />
           </button>
@@ -96,10 +89,10 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
         {onBackClick && (
           <button
             onClick={onBackClick}
-            className={`w-8 h-8 rounded-xl transition-all flex items-center justify-center shrink-0 cursor-pointer ${
+            className={`w-8 h-8 rounded-lg transition-all flex items-center justify-center shrink-0 cursor-pointer border ${
               isDark 
-                ? 'bg-gradient-to-b from-zinc-800 to-zinc-900 text-zinc-200 hover:text-white hover:from-zinc-700 hover:to-zinc-800 border border-white/15 shadow-[0_2px_8px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.12)]' 
-                : 'bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200/80 shadow-2xs'
+                ? 'bg-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.12] border-white/[0.08]' 
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80 border-slate-200/80'
             }`}
             title="Retour"
           >
@@ -108,11 +101,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
         )}
 
         {Icon && (
-          <span className={`w-8 h-8 rounded-xl shrink-0 hidden sm:flex items-center justify-center ${
-            isDark 
-              ? 'bg-gradient-to-br from-blue-500/20 to-indigo-600/10 text-blue-400 border border-blue-400/30 shadow-[0_0_12px_rgba(59,130,246,0.2),inset_0_1px_0_rgba(255,255,255,0.15)]' 
-              : 'bg-blue-50 text-blue-600 border border-blue-200/70 shadow-2xs'
-          }`}>
+          <span className="w-8 h-8 rounded-lg shrink-0 hidden sm:flex items-center justify-center bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white shadow-[0_3px_10px_rgba(0,120,212,0.35),inset_0_1px_0_rgba(255,255,255,0.28)]">
             <Icon size={16} />
           </span>
         )}
@@ -120,9 +109,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
         {/* Compact Context Title or Breadcrumb */}
         <div className="min-w-0 flex items-center gap-2">
           {breadcrumbs && breadcrumbs.length > 1 ? (
-            <Breadcrumbs items={breadcrumbs} className="!py-0 !px-0 text-xs font-bold" />
+            <Breadcrumbs items={breadcrumbs} className="!py-0 !px-0 text-xs font-semibold" />
           ) : (
-            <h1 className="text-sm font-extrabold tracking-tight truncate text-slate-900 dark:text-white leading-none">
+            <h1 className={`text-[14px] font-bold tracking-tight truncate leading-none ${isDark ? 'text-white' : 'text-slate-900'}`}>
               {title || (breadcrumbs && breadcrumbs[0]?.label) || ''}
             </h1>
           )}
@@ -140,9 +129,9 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
 
         {/* Quick Filter Badges (if provided and actions not overflowing) */}
         {quickStats.length > 0 && !actions && (
-          <div className={`hidden lg:flex items-center gap-1 p-1 rounded-xl border text-[11px] ${
+          <div className={`hidden lg:flex items-center gap-1 p-1 rounded-lg border text-[11px] ${
             isDark 
-              ? 'bg-[#0b0d14] border-white/12 text-zinc-200 shadow-inner' 
+              ? 'bg-[#1f1f21] border-white/[0.07] text-zinc-200' 
               : 'bg-slate-100/90 border-slate-200/80 text-slate-700'
           }`}>
             {quickStats.map((stat, idx) => (
@@ -150,23 +139,23 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
                 key={idx}
                 onClick={stat.onClick}
                 disabled={!stat.onClick}
-                className={`px-2 py-0.5 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                className={`px-2 py-0.5 rounded-md font-semibold text-[11px] transition-all flex items-center gap-1.5 ${
                   stat.onClick ? 'cursor-pointer' : 'cursor-default'
                 } ${
                   stat.active 
                     ? isDark 
-                      ? 'bg-gradient-to-b from-blue-500 to-blue-600 text-white border border-blue-400/50 shadow-[0_0_10px_rgba(59,130,246,0.35)]' 
-                      : 'bg-white text-blue-600 shadow-2xs ring-1 ring-slate-200' 
+                      ? 'bg-[#3b9eff] text-white' 
+                      : 'bg-white text-[#0067c0] shadow-2xs ring-1 ring-slate-200' 
                     : stat.onClick 
                     ? isDark 
-                      ? 'text-zinc-300 hover:text-white hover:bg-white/5' 
+                      ? 'text-zinc-300 hover:text-white hover:bg-white/[0.06]' 
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/80' 
                     : isDark ? 'text-zinc-300' : 'text-slate-600'
                 }`}
               >
                 <span>{stat.label}</span>
-                <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-extrabold tabular-nums ${
-                  stat.color || (isDark ? 'bg-zinc-800 text-zinc-200 border border-white/10' : 'bg-slate-200/80 text-slate-800')
+                <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                  stat.color || (isDark ? 'bg-white/[0.08] text-zinc-200' : 'bg-slate-200/80 text-slate-800')
                 }`}>
                   {stat.value}
                 </span>
@@ -182,13 +171,13 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
               ? 'Synchronisation temps réel active (Cache local + Cloud Firestore)'
               : 'Mode Hors-Ligne actif : vos actions sont enregistrées en 0ms dans le cache local et synchronisées dès le retour du réseau'
           }
-          className={`hidden xl:inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-bold select-none ${
+          className={`hidden xl:inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium select-none ${
             isOnline
               ? isDark
-                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.12),inset_0_1px_0_rgba(255,255,255,0.1)]'
+                ? 'bg-emerald-500/12 border-emerald-400/25 text-emerald-300'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-700'
               : isDark
-              ? 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+              ? 'bg-amber-500/12 border-amber-400/25 text-amber-300'
               : 'bg-amber-50 border-amber-200 text-amber-700'
           }`}
         >
@@ -225,14 +214,14 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('open-user-profile'))}
             title="Ouvrir Mon Profil & Mes Activités"
-            className={`inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-xl border transition-all cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-2 !px-2 !py-1 !rounded-full border transition-all cursor-pointer ${
               isDark 
-                ? 'bg-gradient-to-b from-zinc-800/90 to-zinc-900/90 border-white/15 text-zinc-100 hover:border-blue-400/50 shadow-[0_2px_8px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.15)]' 
-                : 'bg-white border-slate-200/90 text-slate-800 hover:border-blue-300 hover:bg-blue-50/40 shadow-2xs'
+                ? 'bg-white/[0.06] border-white/[0.1] text-zinc-100 hover:border-[#60cdff]/60 hover:bg-white/[0.1]' 
+                : 'bg-slate-50 border-slate-200/90 text-slate-800 hover:border-[#0078d4] hover:bg-blue-50/40'
             }`}
           >
-            <Avatar user={user} size={22} iconSize={12} roundedClassName="rounded-lg" />
-            <span className="text-xs font-bold hidden md:inline truncate max-w-[115px]">{user.name}</span>
+            <Avatar user={user} size={22} iconSize={12} roundedClassName="rounded-full" />
+            <span className="text-xs font-semibold hidden md:inline truncate max-w-[115px] pr-1">{user.name}</span>
           </button>
         )}
       </div>

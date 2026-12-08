@@ -1119,7 +1119,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                               </div>
 
                               {/* Iconic High-Contrast Crisp White Squircle Tile (ChatGPT card homage) */}
-                              <div className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] bg-white shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center shrink-0 group-hover:scale-[1.04] transition-transform duration-300">
+                              <div className="fluent-spotlight-tile relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] bg-white shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center shrink-0 group-hover:scale-[1.04] transition-transform duration-300">
                                 <SpotIcon
                                   size={48}
                                   strokeWidth={1.8}

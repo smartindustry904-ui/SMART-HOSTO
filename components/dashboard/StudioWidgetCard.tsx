@@ -363,11 +363,11 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   const renderInteractiveFilterBar = () => {
     if (filterControls.length === 0) return null;
     return (
-      <div
-        className={`mb-2.5 p-2 rounded-xl border flex flex-wrap items-center gap-2 ${
-          isDark ? 'bg-[#0b1120]/90 border-white/10' : 'bg-slate-50/90 border-slate-200/80'
-        }`}
-      >
+        <div
+          className={`mb-2.5 p-2 rounded-lg border flex flex-wrap items-center gap-2 ${
+            isDark ? 'bg-[#242426] border-white/[0.07]' : 'bg-slate-50/90 border-slate-200/80'
+          }`}
+        >
         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-sky-300 px-1">
           <Filter size={11} />
           Filtres
@@ -491,7 +491,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-xs">
-              <thead className={isDark ? 'bg-[#0d1424] text-slate-400' : 'bg-slate-50 text-slate-500'}>
+              <thead className={isDark ? 'bg-[#242426] text-zinc-400' : 'bg-slate-50 text-slate-500'}>
                 <tr>
                   {cols.map((c) => (
                     <th key={c.key} className="px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
@@ -540,14 +540,14 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         setIsDragOver(false);
         onDropOn(widget.id);
       }}
-      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-2xl border p-4 flex flex-col transition-all duration-200 ${
+      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-xl border p-4 flex flex-col transition-all duration-200 ${
         isTargeted
-          ? 'ring-2 ring-blue-500 border-blue-400/70 shadow-[0_0_26px_-4px_rgba(37,99,235,0.45)]'
+          ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/70 shadow-[0_0_24px_-4px_rgba(59,158,255,0.35)]'
           : isDragOver
-          ? 'border-blue-500 ring-2 ring-blue-500/40 scale-[1.01]'
+          ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/40 scale-[1.01]'
           : isDark
-          ? 'bg-gradient-to-b from-[#151a28] to-[#0d111b] border-white/12 hover:border-blue-400/40 shadow-[0_12px_28px_-8px_rgba(0,0,0,0.8)]'
-          : 'bg-white border-slate-200/90 hover:border-blue-300 shadow-xs'
+          ? 'bg-[#2b2b2e] border-white/[0.07] hover:border-white/[0.15]'
+          : 'bg-white border-slate-200/85 hover:border-[#0078d4]/40 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
       }`}
     >
       {/* Visual Drop Insertion Indicator when dragging a widget over this card */}

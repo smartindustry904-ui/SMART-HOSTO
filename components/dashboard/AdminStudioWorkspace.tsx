@@ -504,9 +504,9 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     return (
       <div className="flex-1 flex items-center justify-center p-6">
         <div
-          className={`max-w-xl w-full rounded-3xl border p-8 text-center space-y-6 ${
+          className={`max-w-xl w-full rounded-xl border p-8 text-center space-y-6 ${
             isDark
-              ? 'bg-gradient-to-b from-[#151a28] to-[#0d111b] border-white/15 text-slate-100'
+              ? 'bg-[#2b2b2e] border-white/[0.08] text-zinc-100'
               : 'bg-white border-slate-200 text-slate-900 shadow-lg'
           }`}
         >
@@ -566,8 +566,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     <div className="flex-1 flex flex-col gap-3 pb-24">
       {/* Compact Studio Status & Quick Actions Bar */}
       <div
-        className={`px-3.5 py-2 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
-          isDark ? 'bg-[#121726] border-white/10' : 'bg-white border-slate-200/90'
+        className={`px-3.5 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+          isDark ? 'bg-[#2b2b2e] border-white/[0.07]' : 'bg-white border-slate-200/85'
         }`}
       >
         <div className="flex items-center gap-2 text-xs">
@@ -630,10 +630,10 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               ? { left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }
               : { left: '50%', top: '84px', transform: 'translateX(-50%)' }
           }
-          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[460px] rounded-3xl border-2 border-blue-500/90 p-3 shadow-[0_24px_60px_-10px_rgba(37,99,235,0.45)] backdrop-blur-xl ${
-            isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(37,99,235,0.65)] scale-[1.01] select-none' : 'transition-shadow duration-200'
+          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[460px] rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
+            isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(0,0,0,0.6)] scale-[1.01] select-none' : 'transition-shadow duration-200'
           } ${
-            isDark ? 'bg-[#0f172a]/96 text-white' : 'bg-white/96 text-slate-900'
+            isDark ? 'bg-[#2b2b2e]/96 text-white' : 'bg-white/96 text-slate-900'
           }`}
         >
           <div
@@ -705,8 +705,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               setDraggedId(null);
             }
           }}
-          className={`flex-1 min-h-[360px] rounded-2xl border border-dashed flex flex-col items-center justify-center text-center p-8 ${
-            isDark ? 'border-white/15 bg-[#0f1422]' : 'border-slate-300 bg-white'
+          className={`flex-1 min-h-[360px] rounded-xl border border-dashed flex flex-col items-center justify-center text-center p-8 ${
+            isDark ? 'border-white/15 bg-[#2b2b2e]' : 'border-slate-300 bg-white'
           }`}
         >
           <Sparkles size={28} className="text-blue-500 mb-2" />
