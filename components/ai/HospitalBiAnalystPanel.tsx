@@ -25,6 +25,7 @@ import {
   exportBiReportToWord,
   fmtFCFA,
 } from '../../src/utils/hospitalBiAnalyst';
+import { RichAiMessageRenderer } from './RichAiMessageRenderer';
 
 interface HospitalBiAnalystPanelProps {
   tenantId: string;
@@ -71,79 +72,6 @@ const QUICK_PROMPTS = [
       "Rédige un rapport de gestion hospitalière officiel complet prêt pour la direction générale et le conseil d'administration (avec chiffres clés, risques et plan d'action).",
   },
 ];
-
-function renderMarkdownBlocks(content: string): React.ReactNode {
-  const lines = content.split('\n');
-  return lines.map((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={idx} className="h-2" />;
-
-    const renderInline = (text: string) => {
-      const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
-      return parts.map((part, i) => {
-        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-          return (
-            <strong key={i} className="font-extrabold text-slate-900 dark:text-white">
-              {part.slice(2, -2)}
-            </strong>
-          );
-        }
-        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-          return (
-            <code key={i} className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-white/10 font-mono text-[11px]">
-              {part.slice(1, -1)}
-            </code>
-          );
-        }
-        if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-          return (
-            <em key={i} className="italic opacity-80">
-              {part.slice(1, -1)}
-            </em>
-          );
-        }
-        return <React.Fragment key={i}>{part}</React.Fragment>;
-      });
-    };
-
-    if (trimmed.startsWith('## ')) {
-      return (
-        <h3 key={idx} className="text-sm sm:text-base font-black text-blue-700 dark:text-sky-300 mt-2 mb-1 pb-1 border-b border-slate-200/70 dark:border-white/10">
-          {trimmed.replace(/^##\s+/, '')}
-        </h3>
-      );
-    }
-    if (trimmed.startsWith('### ')) {
-      return (
-        <h4 key={idx} className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100 mt-2.5 mb-0.5">
-          {trimmed.replace(/^###\s+/, '')}
-        </h4>
-      );
-    }
-    if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-      return (
-        <div key={idx} className="flex items-start gap-2 pl-1 text-xs sm:text-[13px] leading-relaxed">
-          <span className="text-blue-500 font-black mt-0.5">•</span>
-          <span>{renderInline(trimmed.replace(/^[-•]\s+/, ''))}</span>
-        </div>
-      );
-    }
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const m = trimmed.match(/^(\d+\.)\s+(.*)$/);
-      return (
-        <div key={idx} className="flex items-start gap-2 pl-1 text-xs sm:text-[13px] leading-relaxed">
-          <span className="text-emerald-600 dark:text-emerald-400 font-black shrink-0">{m?.[1]}</span>
-          <span>{renderInline(m?.[2] || trimmed)}</span>
-        </div>
-      );
-    }
-    return (
-      <p key={idx} className="text-xs sm:text-[13px] leading-relaxed">
-        {renderInline(trimmed)}
-      </p>
-    );
-  });
-}
 
 export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
   tenantId,
@@ -335,7 +263,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
               Analyste BI IA — {hospitalName}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Posez n'importe quelle question sur vos recettes, impayés, ruptures de stock, activité des médecins, occupation des lits ou demandez la génération d'un **rapport officiel PDF / Word** basé sur vos données temps réel.
+              Posez n'importe quelle question sur vos recettes, impayés, ruptures de stock, activité des médecins, occupation des lits ou demandez la génération d'un <strong>rapport officiel PDF / Word</strong> basé sur vos données temps réel.
             </p>
           </div>
         ) : (
@@ -357,7 +285,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
                   <p className="text-xs sm:text-sm font-semibold whitespace-pre-wrap">{msg.content}</p>
                 ) : (
                   <div className="space-y-1">
-                    {renderMarkdownBlocks(msg.content)}
+                    <RichAiMessageRenderer content={msg.content} isDark={isDark} />
 
                     {/* Export & Share Bar on every BI Analyst response */}
                     <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
@@ -371,7 +299,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            exportBiReportToPdf(msg.reportTitle || 'Rapport BI', msg.content, hospitalName)
+                            exportBiReportToPdf(msg.reportTitle || 'Rapport BI', msg.content, hospitalName, snapshot)
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-500/12 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 border border-rose-500/25 cursor-pointer"
                         >
@@ -381,7 +309,7 @@ export const HospitalBiAnalystPanel: React.FC<HospitalBiAnalystPanelProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            exportBiReportToWord(msg.reportTitle || 'Rapport BI', msg.content, hospitalName)
+                            exportBiReportToWord(msg.reportTitle || 'Rapport BI', msg.content, hospitalName, snapshot)
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-500/12 text-blue-600 dark:text-blue-300 hover:bg-blue-500/20 border border-blue-500/25 cursor-pointer"
                         >

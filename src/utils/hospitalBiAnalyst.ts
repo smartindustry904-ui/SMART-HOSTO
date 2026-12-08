@@ -1,8 +1,14 @@
 import { collection, getDocs } from 'firebase/firestore';
-import jsPDF from 'jspdf';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
 import { getApiUrl } from './apiConfig';
+import {
+  dedupeReportTitle,
+  formatFcfaAscii,
+  generateExecutivePdf,
+  generateExecutiveWord,
+} from './executiveDocumentEngine';
+import { StudioDocumentAttachment } from '../types/studioWorkspace';
 
 export interface LiveHospitalBiSnapshot {
   generatedAt: string;
@@ -99,7 +105,7 @@ function parseDate(rec: any): Date | null {
 }
 
 export function fmtFCFA(amount: number): string {
-  return `${Math.round(amount || 0).toLocaleString('fr-FR')} FCFA`;
+  return formatFcfaAscii(amount);
 }
 
 async function fetchTenantCol(colName: string, tenantId: string): Promise<any[]> {
@@ -596,102 +602,87 @@ ${prompt}`;
   }
 }
 
+function buildBiDocAttachment(
+  format: 'pdf' | 'docx',
+  title: string,
+  markdownText: string,
+  hospitalName: string,
+  snapshot?: LiveHospitalBiSnapshot | null
+): StudioDocumentAttachment {
+  const cleanTitle = dedupeReportTitle(title || 'Rapport Analytique BI', hospitalName);
+  const safeFile = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'rapport-bi';
+  const dateTag = new Date().toISOString().split('T')[0];
+
+  const kpis = snapshot
+    ? [
+        {
+          label: 'Recettes 30 jours',
+          value: fmtFCFA(snapshot.finance.revenue30d),
+          sublabel: `${snapshot.finance.txCount30d} encaissement(s)`,
+          accent: 'blue' as const,
+        },
+        {
+          label: 'En attente Caisse',
+          value: fmtFCFA(snapshot.finance.pendingCaisseAmount),
+          sublabel: `${snapshot.finance.pendingCaisseCount} dossier(s)`,
+          accent: 'amber' as const,
+        },
+        {
+          label: 'Occupation Lits',
+          value: `${snapshot.clinical.bedsOccupied} / ${snapshot.clinical.bedsTotal}`,
+          sublabel: `${snapshot.clinical.occupancyRatePct}% occupes`,
+          accent: 'indigo' as const,
+        },
+        {
+          label: 'Solde Net (30j)',
+          value: fmtFCFA(snapshot.finance.netBalance30d),
+          sublabel: `${snapshot.clinical.activeVisitCycles} cycles actifs`,
+          accent: 'emerald' as const,
+        },
+      ]
+    : undefined;
+
+  const breakdown =
+    snapshot && snapshot.finance.revenueByService30d.length > 0
+      ? {
+          title: 'Repartition des Recettes par Service (30 derniers jours)',
+          items: snapshot.finance.revenueByService30d.map((s) => ({
+            name: s.service,
+            value: s.amount,
+            formattedValue: fmtFCFA(s.amount),
+          })),
+        }
+      : undefined;
+
+  return {
+    id: `bi-doc-${Date.now()}`,
+    filename: `SmartHosto-${safeFile}-${dateTag}.${format}`,
+    format,
+    title: cleanTitle,
+    subtitle: 'Rapport Analytique BI IA • Donnees Hospitalieres Temps Reel',
+    periodLabel: 'Synthese Temps Reel',
+    markdownContent: markdownText,
+    rows: [],
+    kpis,
+    breakdown,
+    hospitalName: hospitalName || 'SmartHosto SIH',
+  };
+}
+
 export function exportBiReportToPdf(
   title: string,
   markdownText: string,
-  hospitalName: string
+  hospitalName: string,
+  snapshot?: LiveHospitalBiSnapshot | null
 ): void {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 16;
-  const maxWidth = pageWidth - margin * 2;
-
-  // Institutional header bar
-  doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, pageWidth, 26, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(hospitalName || 'SmartHosto SIH', margin, 11);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(`Rapport Analytique BI IA • Généré le ${new Date().toLocaleString('fr-FR')}`, margin, 18);
-
-  let y = 34;
-  doc.setTextColor(15, 23, 42);
-
-  const lines = markdownText.replace(/\*\*/g, '').replace(/`/g, '').split('\n');
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) {
-      y += 3;
-      continue;
-    }
-
-    if (line.startsWith('## ')) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(12);
-      doc.setTextColor(30, 64, 175);
-      const wrapped = doc.splitTextToSize(line.replace(/^##\s+/, ''), maxWidth);
-      if (y + wrapped.length * 6 > pageHeight - 16) { doc.addPage(); y = 20; }
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 6 + 2;
-    } else if (line.startsWith('### ')) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.5);
-      doc.setTextColor(15, 23, 42);
-      const wrapped = doc.splitTextToSize(line.replace(/^###\s+/, ''), maxWidth);
-      if (y + wrapped.length * 5.5 > pageHeight - 16) { doc.addPage(); y = 20; }
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 5.5 + 1.5;
-    } else {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.5);
-      doc.setTextColor(51, 65, 85);
-      const clean = line.startsWith('- ') ? `• ${line.slice(2)}` : line;
-      const wrapped = doc.splitTextToSize(clean, maxWidth);
-      if (y + wrapped.length * 4.8 > pageHeight - 16) { doc.addPage(); y = 20; }
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 4.8 + 1;
-    }
-  }
-
-  const safeFile = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'rapport-bi';
-  doc.save(`SmartHosto-${safeFile}-${new Date().toISOString().split('T')[0]}.pdf`);
+  generateExecutivePdf(buildBiDocAttachment('pdf', title, markdownText, hospitalName, snapshot));
 }
 
 export function exportBiReportToWord(
   title: string,
   markdownText: string,
-  hospitalName: string
+  hospitalName: string,
+  snapshot?: LiveHospitalBiSnapshot | null
 ): void {
-  const htmlBody = markdownText
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/^### (.*)$/gm, '<h3 style="color:#0f172a;margin-top:14px;">$1</h3>')
-    .replace(/^## (.*)$/gm, '<h2 style="color:#1d4ed8;border-bottom:1px solid #cbd5e1;padding-bottom:4px;">$1</h2>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/^- (.*)$/gm, '<li>$1</li>')
-    .replace(/\n/g, '<br/>');
-
-  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${title}</title></head><body style="font-family:Calibri,Arial,sans-serif;color:#1e293b;line-height:1.5;padding:24px;">
-    <div style="border-bottom:2px solid #1d4ed8;padding-bottom:10px;margin-bottom:18px;">
-      <h1 style="margin:0;color:#0f172a;font-size:20px;">${hospitalName || 'SmartHosto SIH'}</h1>
-      <p style="margin:4px 0 0;color:#64748b;font-size:12px;">Rapport Analytique BI IA • Généré le ${new Date().toLocaleString('fr-FR')}</p>
-    </div>
-    <div>${htmlBody}</div>
-  </body></html>`;
-
-  const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  const safeFile = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'rapport-bi';
-  a.download = `SmartHosto-${safeFile}-${new Date().toISOString().split('T')[0]}.doc`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  generateExecutiveWord(buildBiDocAttachment('docx', title, markdownText, hospitalName, snapshot));
 }

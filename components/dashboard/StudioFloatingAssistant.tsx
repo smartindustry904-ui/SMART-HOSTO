@@ -18,6 +18,7 @@ import {
   StudioWidget,
 } from '../../src/types/studioWorkspace';
 import { downloadStudioDocument } from '../../src/utils/liveQueryEngine';
+import { RichAiMessageRenderer } from '../ai/RichAiMessageRenderer';
 
 interface StudioFloatingAssistantProps {
   hospitalName: string;
@@ -190,7 +191,7 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
         {messages.length === 0 ? (
           <div className="space-y-3 py-2">
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 leading-relaxed">
-              Discutez librement, posez une question sur vos chiffres en direct, exportez un fichier (**PDF, Excel, Word, CSV**) ou demandez-moi de créer/modifier un widget sur votre canevas.
+              Discutez librement, posez une question sur vos chiffres en direct, exportez un document (<strong>PDF, Excel, Word, CSV</strong>) ou demandez-moi de créer/modifier un widget sur votre canevas.
             </p>
             <div className="space-y-1.5">
               {SUGGESTIONS.map((s, i) => (
@@ -227,17 +228,11 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                   </div>
                 )}
 
-                <div className="whitespace-pre-wrap font-medium">
-                  {m.content.split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
-                    part.startsWith('**') && part.endsWith('**') ? (
-                      <strong key={idx} className="font-extrabold">
-                        {part.slice(2, -2)}
-                      </strong>
-                    ) : (
-                      <React.Fragment key={idx}>{part}</React.Fragment>
-                    )
-                  )}
-                </div>
+                {m.role === 'user' ? (
+                  <div className="whitespace-pre-wrap font-medium">{m.content}</div>
+                ) : (
+                  <RichAiMessageRenderer content={m.content} isDark={isDark} compact />
+                )}
 
                 {/* Human-friendly action badges (Diagramme créé, Document généré, etc.) */}
                 {m.toolBadges && m.toolBadges.length > 0 && (
@@ -260,24 +255,40 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                 {/* Interactive Download Card */}
                 {m.document && (
                   <div
-                    className={`mt-2.5 p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
-                      isDark ? 'bg-[#0c1322] border-blue-400/30' : 'bg-white border-blue-200'
+                    className={`mt-3 p-3 rounded-2xl border flex items-center justify-between gap-3 shadow-xs ${
+                      isDark
+                        ? 'bg-[#0b1222] border-blue-400/30'
+                        : 'bg-white border-blue-200/90'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-black truncate text-blue-600 dark:text-sky-300">
-                        📄 {m.document.filename}
-                      </p>
-                      <p className="text-[10px] text-slate-400 uppercase font-bold">
-                        Format {m.document.format} • Données live
-                      </p>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl text-[10px] font-black uppercase flex items-center justify-center shrink-0 ${
+                          m.document.format === 'pdf'
+                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/25'
+                            : m.document.format === 'xlsx' || m.document.format === 'csv'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25'
+                            : 'bg-blue-500/15 text-blue-600 dark:text-sky-300 border border-blue-500/25'
+                        }`}
+                      >
+                        {m.document.format}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[11.5px] font-black truncate text-slate-900 dark:text-white">
+                          {m.document.title}
+                        </p>
+                        <p className="text-[10px] text-slate-400 font-semibold truncate">
+                          {m.document.periodLabel || 'Données live'}
+                          {m.document.rows?.length ? ` • ${m.document.rows.length} lignes` : ''}
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => downloadStudioDocument(m.document!)}
-                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm"
                     >
-                      <FileDown size={12} />
+                      <FileDown size={13} />
                       <span>Télécharger</span>
                     </button>
                   </div>

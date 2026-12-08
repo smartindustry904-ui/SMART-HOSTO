@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import jsPDF from 'jspdf';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
 import {
@@ -8,6 +7,12 @@ import {
   LiveQuerySpec,
   StudioDocumentAttachment,
 } from '../types/studioWorkspace';
+import {
+  generateExecutiveCsv,
+  generateExecutiveExcel,
+  generateExecutivePdf,
+  generateExecutiveWord,
+} from './executiveDocumentEngine';
 
 // Strict allowlist mapping declarative entities -> Firestore collections
 export const ENTITY_COLLECTIONS: Record<LiveQueryEntity, string[]> = {
@@ -440,102 +445,20 @@ export function useStudioLiveCollections(activeTenantId: string | null | undefin
 }
 
 /**
- * Real downloadable document generator (.pdf, .xlsx, .docx, .csv)
+ * Real downloadable executive document generator (.pdf, .xlsx, .docx, .csv)
  */
 export function downloadStudioDocument(docAtt: StudioDocumentAttachment): void {
-  const { format, filename, title, markdownContent, rows, hospitalName } = docAtt;
-
-  if (format === 'pdf') {
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pw = pdf.internal.pageSize.getWidth();
-    const ph = pdf.internal.pageSize.getHeight();
-    const m = 15;
-    pdf.setFillColor(15, 23, 42);
-    pdf.rect(0, 0, pw, 25, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(13);
-    pdf.text(hospitalName || 'SmartHosto SIH', m, 11);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(9);
-    pdf.text(`${title} • ${new Date().toLocaleString('fr-FR')}`, m, 18);
-
-    let y = 33;
-    pdf.setTextColor(30, 41, 59);
-    const lines = markdownContent.replace(/\*\*/g, '').replace(/`/g, '').split('\n');
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (!line) { y += 3; continue; }
-      const isH2 = line.startsWith('## ');
-      const isH3 = line.startsWith('### ');
-      pdf.setFont('helvetica', isH2 || isH3 ? 'bold' : 'normal');
-      pdf.setFontSize(isH2 ? 11.5 : isH3 ? 10 : 9.2);
-      const clean = line.replace(/^#{2,3}\s+/, '').replace(/^- /, '• ');
-      const wrapped = pdf.splitTextToSize(clean, pw - m * 2);
-      if (y + wrapped.length * 5 > ph - 15) { pdf.addPage(); y = 18; }
-      pdf.text(wrapped, m, y);
-      y += wrapped.length * 4.8 + 1.2;
-    }
-    pdf.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+  if (docAtt.format === 'pdf') {
+    generateExecutivePdf(docAtt);
     return;
   }
-
-  if (format === 'csv') {
-    const keys = rows.length > 0 ? Object.keys(rows[0]).filter((k) => k !== 'id') : ['resume'];
-    const header = keys.join(';');
-    const body =
-      rows.length > 0
-        ? rows
-            .map((r) =>
-              keys.map((k) => `"${String(r[k] ?? '').replace(/"/g, '""')}"`).join(';')
-            )
-            .join('\n')
-        : `"${markdownContent.replace(/"/g, '""')}"`;
-    const blob = new Blob(['\ufeff', `${header}\n${body}`], { type: 'text/csv;charset=utf-8;' });
-    triggerBlobDownload(blob, filename.endsWith('.csv') ? filename : `${filename}.csv`);
+  if (docAtt.format === 'csv') {
+    generateExecutiveCsv(docAtt);
     return;
   }
-
-  if (format === 'xlsx') {
-    // Clean Excel SpreadsheetML table (opens natively in Microsoft Excel)
-    const keys = rows.length > 0 ? Object.keys(rows[0]).filter((k) => k !== 'id') : ['Rapport'];
-    const ths = keys.map((k) => `<th style="background:#0f172a;color:#fff;padding:6px 10px;border:1px solid #cbd5e1;">${k}</th>`).join('');
-    const trs = (rows.length > 0 ? rows : [{ Rapport: markdownContent }])
-      .map(
-        (r) =>
-          `<tr>${keys
-            .map((k) => `<td style="padding:5px 10px;border:1px solid #e2e8f0;">${String(r[k] ?? '')}</td>`)
-            .join('')}</tr>`
-      )
-      .join('');
-    const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><h3>${hospitalName} — ${title}</h3><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></body></html>`;
-    const blob = new Blob(['\ufeff', html], { type: 'application/vnd.ms-excel' });
-    triggerBlobDownload(blob, filename.endsWith('.xlsx') || filename.endsWith('.xls') ? filename : `${filename}.xlsx`);
+  if (docAtt.format === 'xlsx') {
+    generateExecutiveExcel(docAtt);
     return;
   }
-
-  // DOCX / Word
-  const htmlBody = markdownContent
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/^### (.*)$/gm, '<h3>$1</h3>')
-    .replace(/^## (.*)$/gm, '<h2 style="color:#1d4ed8;">$1</h2>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/^- (.*)$/gm, '<li>$1</li>')
-    .replace(/\n/g, '<br/>');
-  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${title}</title></head><body style="font-family:Calibri,Arial,sans-serif;padding:24px;color:#0f172a;"><h1>${hospitalName}</h1><p style="color:#64748b;">${title} • ${new Date().toLocaleString('fr-FR')}</p><hr/>${htmlBody}</body></html>`;
-  const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-  triggerBlobDownload(blob, filename.endsWith('.docx') || filename.endsWith('.doc') ? filename : `${filename}.docx`);
-}
-
-function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  generateExecutiveWord(docAtt);
 }

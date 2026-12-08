@@ -81,13 +81,35 @@ export interface StudioWidget {
 
 export type StudioExportFormat = 'pdf' | 'xlsx' | 'docx' | 'csv';
 
+export interface StudioDocumentKpi {
+  label: string;
+  value: string;
+  sublabel?: string;
+  accent?: 'blue' | 'emerald' | 'amber' | 'rose' | 'indigo';
+}
+
+export interface StudioDocumentBreakdown {
+  title: string;
+  items: { name: string; value: number; formattedValue: string }[];
+}
+
 export interface StudioDocumentAttachment {
   id: string;
   filename: string;
   format: StudioExportFormat;
   title: string;
+  subtitle?: string;
+  periodLabel?: string;
   markdownContent: string;
   rows: Record<string, any>[];
+  columns?: { key: string; label: string }[];
+  kpis?: StudioDocumentKpi[];
+  breakdown?: StudioDocumentBreakdown;
+  secondaryTable?: {
+    title: string;
+    columns: { key: string; label: string }[];
+    rows: Record<string, any>[];
+  };
   hospitalName: string;
 }
 

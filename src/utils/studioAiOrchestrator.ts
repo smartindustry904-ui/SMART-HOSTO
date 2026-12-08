@@ -6,13 +6,16 @@ import {
   StudioChatMessage,
   StudioColSpan,
   StudioDocumentAttachment,
+  StudioDocumentBreakdown,
+  StudioDocumentKpi,
   StudioExportFormat,
   StudioWidget,
   StudioWidgetType,
 } from '../types/studioWorkspace';
 import { executeLiveQuerySpec } from './liveQueryEngine';
-import { fetchLiveHospitalBiSnapshot, fmtFCFA } from './hospitalBiAnalyst';
+import { fetchLiveHospitalBiSnapshot, fmtFCFA, LiveHospitalBiSnapshot } from './hospitalBiAnalyst';
 import { getApiUrl } from './apiConfig';
+import { dedupeReportTitle, formatFcfaAscii, formatNumberAscii } from './executiveDocumentEngine';
 
 export interface StudioMutationActions {
   createWidget: (widget: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>) => StudioWidget;
@@ -335,7 +338,8 @@ export async function runStudioAiTurn(params: {
 
   const executeToolCall = async (
     name: string,
-    args: Record<string, any>
+    args: Record<string, any>,
+    aiNarrative?: string
   ): Promise<{ confirmation?: string; doc?: StudioDocumentAttachment }> => {
     if (name === 'create_widget') {
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
@@ -503,7 +507,9 @@ export async function runStudioAiTurn(params: {
     if (name === 'generate_document') {
       const format = (args.format as StudioExportFormat) || 'pdf';
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
-      const dateRange = (args.dateRange as LiveQueryDateRange) || 'LAST_30_DAYS';
+      const dateRange =
+        (args.dateRange as LiveQueryDateRange) ||
+        (entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : detectDateRange(trimmed));
       const docResult = await buildLiveDocumentAttachment({
         format,
         title: args.title || `Rapport ${entity}`,
@@ -512,6 +518,9 @@ export async function runStudioAiTurn(params: {
         tenantId,
         hospitalName,
         collectionsData,
+        userPrompt: trimmed,
+        aiNarrative,
+        snapshot: latestSnapshotRef || undefined,
       });
       toolBadges.push(`Document généré (.${format})`);
       return {
@@ -567,8 +576,10 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
 2. INTELLIGENCE D'INTENTION & TOLÉRANCE ORTHOGRAPHIQUE : Comprends toujours l'intention même avec des fautes de frappe, des abréviations ou du franglais (ex: "cetegroy", "categ", "categorie" = colonne Catégorie / clé "service" ; "statu", "etat" = clé "statut" ; "donnut" = "donut"). Ne bloque JAMAIS et ne fais JAMAIS de remarque sur l'orthographe.
 3. VÉRITÉ DES COLONNES DU TABLEAU : Regarde TOUJOURS \`columns\` et \`filterableFields\` du widget ciblé ci-dessus ! Par exemple, pour \`pharmacie_stock\`, la colonne Catégorie existe bel et bien sous la clé \`"service"\` (label \`"Catégorie"\`) et l'état sous \`"statut"\` (label \`"État"\`). Ne prétends JAMAIS qu'un champ n'existe pas s'il figure dans \`columns\` ou \`filterableFields\` !
 4. ACTION DIRECTE SANS HÉSITATION : Dès que l'utilisateur demande d'ajouter un filtre interactif (ex: filtre par catégorie, par état, par service, par agent), de modifier un widget, de créer un graphique/tableau, de déplacer/redimensionner ou d'exporter un document, AGIS IMMÉDIATEMENT en incluant le bloc \`\`\`studio_tool\`\`\` (ne demande pas "Souhaitez-vous que je procède quand même ?").
-5. FORMAT D'EXÉCUTION :
-   - Pour une simple salutation ou question analytique sans modification du canevas, réponds naturellement en texte clair avec les vrais chiffres SANS bloc JSON.
+5. FORMAT DE RÉPONSE & DOCUMENTS EXÉCUTIFS :
+   - PRÉSENTATION DANS LA DISCUSSION : L'interface convertit automatiquement tes titres (\`##\`, \`###\`), tes tableaux Markdown bien formés (\`| Colonne 1 | Colonne 2 |\`), tes blocs d'indicateurs (\`- **Libellé :** Valeur\`) en cartes KPI visuelles, tes encadrés (\`> ...\`) en alertes/conseils stylisés et tes listes numérotées en étapes. Structure donc toujours tes analyses proprement avec des titres clairs, des cartes clés et des tableaux propres (jamais de texte compact illisible).
+   - DOCUMENTS TÉLÉCHARGEABLES (\`generate_document\`) : Lorsque l'utilisateur demande un rapport ou document (PDF, Word, Excel, CSV), rédige AVANT le bloc \`\`\`studio_tool\`\`\` une **analyse exécutive riche, détaillée et parfaitement adaptée à sa demande précise** (avec \`## Synthèse Exécutive\`, \`## Analyse Détaillée\` incluant un tableau récapitulatif propre basé sur les vraies données du snapshot, \`> Point de vigilance\`, et \`## Recommandations & Plan d'Action\` numéroté). Ce texte complet sera mis en page automatiquement dans le PDF/Word avec les cartes KPI, graphiques et tableaux détaillés !
+   - Pour une simple salutation ou question analytique sans modification du canevas, réponds naturellement avec les vrais chiffres SANS bloc JSON.
    - Pour toute action sur le canevas ou export, inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` :
 \`\`\`studio_tool
 {
@@ -626,7 +637,7 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
             const confirmations: string[] = [];
             for (const act of actionsList) {
               if (act?.tool) {
-                const r = await executeToolCall(act.tool, act.args || {});
+                const r = await executeToolCall(act.tool, act.args || {}, visibleText);
                 if (r.doc) generatedDoc = r.doc;
                 if (r.confirmation) confirmations.push(r.confirmation);
               }
@@ -731,7 +742,7 @@ Rules:
               try {
                 parsedArgs = typeof c?.function?.arguments === 'string' ? JSON.parse(c.function.arguments) : (c?.function?.arguments || {});
               } catch {}
-              const r = await executeToolCall(fnName, parsedArgs);
+              const r = await executeToolCall(fnName, parsedArgs, cleanText);
               if (r.doc) generatedDoc = r.doc;
               if (r.confirmation) confirmations.push(r.confirmation);
             }
@@ -805,7 +816,7 @@ Règles :
 
         for (const p of fnCalls) {
           const { name, args = {} } = p.functionCall;
-          const r = await executeToolCall(name, args);
+          const r = await executeToolCall(name, args, textParts);
           if (r.doc) generatedDoc = r.doc;
           if (r.confirmation) confirmations.push(r.confirmation);
         }
@@ -1151,42 +1162,339 @@ async function buildLiveDocumentAttachment(params: {
   tenantId: string;
   hospitalName: string;
   collectionsData: Record<string, any[]>;
+  userPrompt?: string;
+  aiNarrative?: string;
+  snapshot?: LiveHospitalBiSnapshot;
 }): Promise<StudioDocumentAttachment> {
-  const { format, title, entity, dateRange, tenantId, hospitalName, collectionsData } = params;
-  const spec: LiveQuerySpec = {
+  const {
+    format,
+    title,
     entity,
-    metrics: [{ field: 'montant', agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT', alias: 'total' }],
-    groupBy: ['service'],
-    filters: { dateRange },
-    orderBy: { field: 'total', dir: 'DESC' },
-    limit: 50,
+    dateRange,
+    tenantId,
+    hospitalName,
+    collectionsData,
+    userPrompt,
+    aiNarrative,
+    snapshot,
+  } = params;
+
+  const snap = snapshot || (await fetchLiveHospitalBiSnapshot(tenantId, hospitalName));
+  const cleanTitle = dedupeReportTitle(title, hospitalName);
+
+  const periodLabels: Record<LiveQueryDateRange, string> = {
+    TODAY: "Aujourd'hui",
+    LAST_7_DAYS: '7 derniers jours',
+    LAST_30_DAYS: '30 derniers jours',
+    ALL: 'Historique complet',
   };
-  const live = executeLiveQuerySpec(spec, collectionsData);
-  const snap = await fetchLiveHospitalBiSnapshot(tenantId, hospitalName);
+  const effectiveRange: LiveQueryDateRange =
+    entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : dateRange;
+  const periodLabel = periodLabels[effectiveRange] || '30 derniers jours';
 
-  const md = `## ${title} — ${hospitalName}
-Généré automatiquement le ${new Date().toLocaleString('fr-FR')} (Données Temps Réel)
+  // For revenue reports ('factures'), reconcile strictly: PAID cashier transactions in primary table, PENDING in secondary table!
+  const isUnpaidFocus = Boolean(userPrompt && /(impay|attente|dette|creance|créance|pending)/i.test(userPrompt));
+  const primarySpec: LiveQuerySpec = {
+    entity,
+    metrics: [
+      {
+        field: 'montant',
+        agg: entity === 'factures' || entity === 'comptabilite' ? 'SUM' : 'COUNT',
+        alias: 'total',
+      },
+    ],
+    groupBy: [entity === 'hospitalisations' ? 'statut' : 'service'],
+    filters: {
+      dateRange: effectiveRange,
+      ...(entity === 'factures' ? { statut: isUnpaidFocus ? 'EN_ATTENTE' : 'PAYE' } : {}),
+    },
+    orderBy: { field: 'total', dir: 'DESC' },
+    limit: 150,
+  };
+  const live = executeLiveQuerySpec(primarySpec, collectionsData);
 
-### Indicateurs Globaux
-- **Recettes Aujourd'hui :** ${fmtFCFA(snap.finance.revenueToday)}
-- **Recettes 30 jours :** ${fmtFCFA(snap.finance.revenue30d)} (${snap.finance.txCount30d} factures)
-- **En attente Caisse :** ${fmtFCFA(snap.finance.pendingCaisseAmount)} (${snap.finance.pendingCaisseCount} dossiers)
-- **Cycles Patients Actifs :** ${snap.clinical.activeVisitCycles} | **Occupation Lits :** ${snap.clinical.bedsOccupied}/${snap.clinical.bedsTotal} (${snap.clinical.occupancyRatePct}%)
-- **Ruptures Pharmacie :** ${snap.diagnosticsAndStock.outOfStockItems.length} | **Examens Labo en attente :** ${snap.diagnosticsAndStock.labPending}
+  // Optional secondary table for unpaid invoices on revenue reports
+  let secondaryTable: StudioDocumentAttachment['secondaryTable'];
+  if (entity === 'factures' && !isUnpaidFocus) {
+    const pendingRes = executeLiveQuerySpec(
+      {
+        entity: 'factures',
+        metrics: [{ field: 'montant', agg: 'SUM', alias: 'attente' }],
+        filters: { dateRange: 'ALL', statut: 'EN_ATTENTE' },
+        limit: 100,
+      },
+      collectionsData
+    );
+    if (pendingRes.tableRows.length > 0) {
+      secondaryTable = {
+        title: 'Factures & Créances en Attente Caisse',
+        columns: pendingRes.columns,
+        rows: pendingRes.tableRows,
+      };
+    }
+  }
 
-### Détail Analytique (${entity} — ${live.totalCount} lignes)
-${live.chartRows.map((r) => `- **${r.name}** : ${entity === 'factures' || entity === 'comptabilite' ? fmtFCFA(r.value) : r.value}`).join('\n') || '- Aucune donnée sur la période.'}`;
+  // Entity-specific 4-up Executive KPI Cards
+  let kpis: StudioDocumentKpi[];
+  let breakdown: StudioDocumentBreakdown | undefined;
 
-  const safeSlug = title.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || 'Rapport_SmartHosto';
+  if (entity === 'factures' || entity === 'comptabilite') {
+    const revValue =
+      effectiveRange === 'TODAY'
+        ? snap.finance.revenueToday
+        : effectiveRange === 'LAST_7_DAYS'
+        ? snap.finance.revenue7d
+        : snap.finance.revenue30d;
+    kpis = [
+      {
+        label: `Recettes (${periodLabel})`,
+        value: formatFcfaAscii(revValue),
+        sublabel: `${snap.finance.txCount30d} encaissement(s) (30j)`,
+        accent: 'blue',
+      },
+      {
+        label: 'En attente Caisse',
+        value: formatFcfaAscii(snap.finance.pendingCaisseAmount),
+        sublabel: `${snap.finance.pendingCaisseCount} dossier(s) à recouvrer`,
+        accent: 'amber',
+      },
+      {
+        label: 'Dépenses (30j)',
+        value: formatFcfaAscii(snap.finance.expenses30d),
+        sublabel: `Dettes : ${formatFcfaAscii(snap.finance.totalDebts)}`,
+        accent: 'rose',
+      },
+      {
+        label: 'Solde Net (30j)',
+        value: formatFcfaAscii(snap.finance.netBalance30d),
+        sublabel: `Aujourd'hui : ${formatFcfaAscii(snap.finance.revenueToday)}`,
+        accent: 'emerald',
+      },
+    ];
+    const breakdownItems =
+      snap.finance.revenueByService30d.length > 0
+        ? snap.finance.revenueByService30d.map((s) => ({
+            name: s.service,
+            value: s.amount,
+            formattedValue: formatFcfaAscii(s.amount),
+          }))
+        : live.chartRows.map((r) => ({
+            name: r.name,
+            value: r.value,
+            formattedValue: formatFcfaAscii(r.value),
+          }));
+    if (breakdownItems.length > 0) {
+      breakdown = {
+        title: `Répartition des Recettes par Service (${periodLabel})`,
+        items: breakdownItems,
+      };
+    }
+  } else if (entity === 'pharmacie_stock') {
+    kpis = [
+      {
+        label: 'Références en stock',
+        value: formatNumberAscii(snap.diagnosticsAndStock.inventoryCount),
+        sublabel: `${snap.diagnosticsAndStock.pharmacyCategories.length} catégorie(s)`,
+        accent: 'blue',
+      },
+      {
+        label: 'Ruptures totales',
+        value: formatNumberAscii(snap.diagnosticsAndStock.outOfStockItems.length),
+        sublabel: 'Articles à stock 0',
+        accent: 'rose',
+      },
+      {
+        label: 'Seuil critique',
+        value: formatNumberAscii(snap.diagnosticsAndStock.lowStockItems.length),
+        sublabel: 'Réapprovisionnement conseillé',
+        accent: 'amber',
+      },
+      {
+        label: 'Ordonnances (30j)',
+        value: formatNumberAscii(snap.diagnosticsAndStock.rxDelivered30d),
+        sublabel: `${snap.diagnosticsAndStock.rxPending} en attente`,
+        accent: 'emerald',
+      },
+    ];
+    if (snap.diagnosticsAndStock.pharmacyCategories.length > 0) {
+      breakdown = {
+        title: 'Répartition de l’Inventaire par Catégorie',
+        items: snap.diagnosticsAndStock.pharmacyCategories.map((c) => ({
+          name: c.category,
+          value: c.count,
+          formattedValue: `${c.count} art.`,
+        })),
+      };
+    }
+  } else if (entity === 'hospitalisations') {
+    const freeBeds = Math.max(0, snap.clinical.bedsTotal - snap.clinical.bedsOccupied);
+    kpis = [
+      {
+        label: 'Capacité Totale',
+        value: `${snap.clinical.bedsTotal} lits`,
+        sublabel: 'Capacité hospitalière active',
+        accent: 'blue',
+      },
+      {
+        label: 'Lits Occupés',
+        value: `${snap.clinical.bedsOccupied} lits`,
+        sublabel: `${snap.clinical.activeInpatients} séjour(s) actifs`,
+        accent: 'amber',
+      },
+      {
+        label: 'Lits Disponibles',
+        value: `${freeBeds} lits`,
+        sublabel: 'Prêts pour admission',
+        accent: 'emerald',
+      },
+      {
+        label: 'Taux d’Occupation',
+        value: `${snap.clinical.occupancyRatePct} %`,
+        sublabel: `${snap.clinical.emergencyActive} urgence(s) actives`,
+        accent: 'indigo',
+      },
+    ];
+    breakdown = {
+      title: 'Répartition Capacitaire des Lits',
+      items: [
+        { name: 'Lits occupés', value: snap.clinical.bedsOccupied, formattedValue: `${snap.clinical.bedsOccupied} lits` },
+        { name: 'Lits libres', value: freeBeds, formattedValue: `${freeBeds} lits` },
+      ],
+    };
+  } else if (entity === 'labo_examens') {
+    kpis = [
+      {
+        label: 'Examens Validés (30j)',
+        value: formatNumberAscii(snap.diagnosticsAndStock.labValidated30d),
+        sublabel: 'Résultats clôturés',
+        accent: 'emerald',
+      },
+      {
+        label: 'Examens en Attente',
+        value: formatNumberAscii(snap.diagnosticsAndStock.labPending),
+        sublabel: 'Paillasse en cours',
+        accent: 'amber',
+      },
+      {
+        label: 'Cycles Patients Actifs',
+        value: formatNumberAscii(snap.clinical.activeVisitCycles),
+        sublabel: `${snap.clinical.visits30d} passages (30j)`,
+        accent: 'blue',
+      },
+      {
+        label: 'Recettes 30j',
+        value: formatFcfaAscii(snap.finance.revenue30d),
+        sublabel: `${snap.finance.txCount30d} factures`,
+        accent: 'indigo',
+      },
+    ];
+    if (snap.diagnosticsAndStock.topLabExams.length > 0) {
+      breakdown = {
+        title: 'Examens Biomédicaux les Plus Prescrits (30j)',
+        items: snap.diagnosticsAndStock.topLabExams.map((e) => ({
+          name: e.name,
+          value: e.count,
+          formattedValue: `${e.count} ex.`,
+        })),
+      };
+    }
+  } else {
+    kpis = [
+      {
+        label: 'Cycles Actifs',
+        value: formatNumberAscii(snap.clinical.activeVisitCycles),
+        sublabel: `${snap.clinical.visitsToday} aujourd'hui • ${snap.clinical.visits30d} (30j)`,
+        accent: 'blue',
+      },
+      {
+        label: 'Recettes (30j)',
+        value: formatFcfaAscii(snap.finance.revenue30d),
+        sublabel: `${snap.finance.txCount30d} encaissement(s)`,
+        accent: 'emerald',
+      },
+      {
+        label: 'Occupation Lits',
+        value: `${snap.clinical.bedsOccupied} / ${snap.clinical.bedsTotal}`,
+        sublabel: `${snap.clinical.occupancyRatePct} % • SLA Soins ${snap.clinical.nursingSlaPct}%`,
+        accent: 'indigo',
+      },
+      {
+        label: 'En attente Caisse',
+        value: formatFcfaAscii(snap.finance.pendingCaisseAmount),
+        sublabel: `${snap.finance.pendingCaisseCount} dossier(s)`,
+        accent: 'amber',
+      },
+    ];
+    if (live.chartRows.length > 0) {
+      breakdown = {
+        title: `Répartition Analytique (${periodLabel})`,
+        items: live.chartRows.slice(0, 7).map((r) => ({
+          name: r.name,
+          value: r.value,
+          formattedValue: formatNumberAscii(r.value),
+        })),
+      };
+    }
+  }
+
+  // Build rich executive narrative: prefer the AI's tailored analysis if substantive, enriched with cashier/service summary tables
+  const cashierTableMd =
+    (entity === 'factures' || entity === 'comptabilite') && snap.finance.revenueByCashier30d.length > 0
+      ? `\n\n### Performance par Caissier (30 derniers jours)\n| Agent / Caissier | Factures encaissées | Montant total |\n| --- | --- | --- |\n${snap.finance.revenueByCashier30d
+          .map((c) => `| ${c.agent} | ${c.count} | ${formatFcfaAscii(c.amount)} |`)
+          .join('\n')}`
+      : '';
+
+  const cleanedAiNarrative = (aiNarrative || '')
+    .replace(/```studio_tool[\s\S]*?```/gi, '')
+    .trim();
+
+  const defaultExecutiveMd = `## Synthèse Exécutive
+Ce rapport présente l'état opérationnel et financier temps réel de **${hospitalName}** pour la période **${periodLabel}**, consolidé directement à partir de la base de données hospitalière.
+
+## Analyse Financière & Activité Clé
+| Indicateur | Valeur Temps Réel | Observation |
+| --- | --- | --- |
+| Recettes Aujourd'hui | ${formatFcfaAscii(snap.finance.revenueToday)} | Encaissements du jour |
+| Recettes 7 jours | ${formatFcfaAscii(snap.finance.revenue7d)} | Tendance hebdomadaire |
+| Recettes 30 jours | ${formatFcfaAscii(snap.finance.revenue30d)} | ${snap.finance.txCount30d} factures validées |
+| Factures en attente Caisse | ${formatFcfaAscii(snap.finance.pendingCaisseAmount)} | ${snap.finance.pendingCaisseCount} dossiers ouverts |
+| Solde Net (30 jours) | ${formatFcfaAscii(snap.finance.netBalance30d)} | Dépenses : ${formatFcfaAscii(snap.finance.expenses30d)} |
+| Occupation des Lits | ${snap.clinical.bedsOccupied} / ${snap.clinical.bedsTotal} (${snap.clinical.occupancyRatePct}%) | ${snap.clinical.activeVisitCycles} cycles patients actifs |${cashierTableMd}
+
+> Point de vigilance : ${
+    snap.finance.pendingCaisseAmount > 0
+      ? `${snap.finance.pendingCaisseCount} dossier(s) restent en attente d'encaissement à la Caisse pour un cumul de ${formatFcfaAscii(snap.finance.pendingCaisseAmount)}.`
+      : 'Aucun retard de recouvrement critique détecté à la Caisse.'
+  }${snap.diagnosticsAndStock.outOfStockItems.length > 0 ? ` ${snap.diagnosticsAndStock.outOfStockItems.length} article(s) pharmaceutique(s) sont en rupture de stock.` : ''}
+
+## Recommandations Prioritaires
+1. Sécuriser le recouvrement des **${snap.finance.pendingCaisseCount} factures en attente (${formatFcfaAscii(snap.finance.pendingCaisseAmount)})** avant la sortie administrative des patients.
+2. Maintenir le suivi quotidien de la ventilation des recettes par service et par caissier afin d'optimiser la trésorerie.
+3. Contrôler le délai de traitement des **${snap.diagnosticsAndStock.labPending} examens laboratoire** et **${snap.clinical.nursingPending} soins infirmiers** en attente.`;
+
+  const finalMarkdown =
+    cleanedAiNarrative.length >= 160
+      ? `${cleanedAiNarrative}${cashierTableMd && !cleanedAiNarrative.toLowerCase().includes('caissier') ? cashierTableMd : ''}`
+      : defaultExecutiveMd;
+
+  const safeSlug =
+    cleanTitle.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || 'Rapport_SmartHosto';
   const dateTag = new Date().toISOString().split('T')[0];
 
   return {
     id: `doc-${Date.now()}`,
     filename: `${safeSlug}_${dateTag}.${format}`,
     format,
-    title,
-    markdownContent: md,
+    title: cleanTitle,
+    subtitle: `Établissement ${hospitalName} • Rapport exécutif consolidé en temps réel`,
+    periodLabel,
+    markdownContent: finalMarkdown,
     rows: live.tableRows,
+    columns: live.columns,
+    kpis,
+    breakdown,
+    secondaryTable,
     hospitalName,
   };
 }
