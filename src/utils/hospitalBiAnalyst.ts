@@ -69,6 +69,7 @@ export interface LiveHospitalBiSnapshot {
     totalStaff: number;
     rolesBreakdown: { role: string; count: number }[];
     staffList: {
+      id?: string;
       name: string;
       username?: string;
       role: string;
@@ -459,15 +460,17 @@ export async function fetchLiveHospitalBiSnapshot(
         u.isActive === false || String(u.status || '').toUpperCase() === 'INACTIVE'
           ? 'INACTIF'
           : 'ACTIF';
+      const rawPhone = String(
+        u.whatsappPhone || u.whatsapp || u.phone || u.telephone || u.mobile || u.tel || ''
+      ).trim();
       return {
+        ...(u.id ? { id: String(u.id) } : {}),
         name: fullName,
         ...(canViewHrDirectory && u.username ? { username: String(u.username) } : {}),
         role: String(u.role || 'STAFF'),
         ...(profession ? { profession } : {}),
         ...(serviceName ? { service: serviceName } : {}),
-        ...(canViewHrDirectory && (u.phone || u.telephone)
-          ? { phone: String(u.phone || u.telephone) }
-          : {}),
+        ...(canViewHrDirectory && rawPhone ? { phone: rawPhone } : {}),
         status,
       };
     })

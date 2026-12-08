@@ -196,7 +196,7 @@ function getStatusRgb(val: string): [number, number, number] | null {
  * - Styled live data tables with zebra striping, status colors, and totals
  * - Clean repeating headers & page numbers on every page
  */
-export function generateExecutivePdf(docAtt: StudioDocumentAttachment): void {
+function buildExecutivePdfInstance(docAtt: StudioDocumentAttachment): { pdf: jsPDF; filename: string } {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pw = pdf.internal.pageSize.getWidth(); // 210mm
   const ph = pdf.internal.pageSize.getHeight(); // 297mm
@@ -703,7 +703,12 @@ export function generateExecutivePdf(docAtt: StudioDocumentAttachment): void {
   }
 
   const outName = docAtt.filename.endsWith('.pdf') ? docAtt.filename : `${docAtt.filename}.pdf`;
-  pdf.save(outName);
+  return { pdf, filename: outName };
+}
+
+export function generateExecutivePdf(docAtt: StudioDocumentAttachment): void {
+  const { pdf, filename } = buildExecutivePdfInstance(docAtt);
+  pdf.save(filename);
 }
 
 function escapeHtml(s: string): string {
@@ -717,7 +722,7 @@ function escapeHtml(s: string): string {
 /**
  * Generates a print-ready styled Word (.docx / HTML-Word) executive document
  */
-export function generateExecutiveWord(docAtt: StudioDocumentAttachment): void {
+function buildExecutiveWordHtml(docAtt: StudioDocumentAttachment): { html: string; filename: string } {
   const hosp = escapeHtml(docAtt.hospitalName || 'SmartHosto SIH');
   const cleanTitle = escapeHtml(dedupeReportTitle(docAtt.title, docAtt.hospitalName));
   const period = escapeHtml(docAtt.periodLabel || 'Données Temps Réel');
@@ -855,14 +860,23 @@ export function generateExecutiveWord(docAtt: StudioDocumentAttachment): void {
 </body>
 </html>`;
 
+  const outName =
+    docAtt.filename.endsWith('.docx') || docAtt.filename.endsWith('.doc')
+      ? docAtt.filename
+      : `${docAtt.filename}.docx`;
+  return { html, filename: outName };
+}
+
+export function generateExecutiveWord(docAtt: StudioDocumentAttachment): void {
+  const { html, filename } = buildExecutiveWordHtml(docAtt);
   const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-  triggerDownload(blob, docAtt.filename.endsWith('.docx') || docAtt.filename.endsWith('.doc') ? docAtt.filename : `${docAtt.filename}.docx`);
+  triggerDownload(blob, filename);
 }
 
 /**
  * Generates an executive Excel (.xlsx) workbook table with KPI header + French column labels + totals
  */
-export function generateExecutiveExcel(docAtt: StudioDocumentAttachment): void {
+function buildExecutiveExcelHtml(docAtt: StudioDocumentAttachment): { html: string; filename: string } {
   const hosp = escapeHtml(docAtt.hospitalName || 'SmartHosto SIH');
   const cleanTitle = escapeHtml(dedupeReportTitle(docAtt.title, docAtt.hospitalName));
   const cols =
@@ -914,16 +928,20 @@ export function generateExecutiveExcel(docAtt: StudioDocumentAttachment): void {
     <table style="border-collapse:collapse;"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>
   </body></html>`;
 
-  const blob = new Blob(['\ufeff', html], { type: 'application/vnd.ms-excel' });
-  triggerDownload(
-    blob,
+  const outName =
     docAtt.filename.endsWith('.xlsx') || docAtt.filename.endsWith('.xls')
       ? docAtt.filename
-      : `${docAtt.filename}.xlsx`
-  );
+      : `${docAtt.filename}.xlsx`;
+  return { html, filename: outName };
 }
 
-export function generateExecutiveCsv(docAtt: StudioDocumentAttachment): void {
+export function generateExecutiveExcel(docAtt: StudioDocumentAttachment): void {
+  const { html, filename } = buildExecutiveExcelHtml(docAtt);
+  const blob = new Blob(['\ufeff', html], { type: 'application/vnd.ms-excel' });
+  triggerDownload(blob, filename);
+}
+
+function buildExecutiveCsvText(docAtt: StudioDocumentAttachment): { text: string; filename: string } {
   const cols =
     docAtt.columns && docAtt.columns.length > 0
       ? docAtt.columns
@@ -945,8 +963,81 @@ export function generateExecutiveCsv(docAtt: StudioDocumentAttachment): void {
           .join('\n')
       : `"${docAtt.markdownContent.replace(/"/g, '""')}"`;
 
-  const blob = new Blob(['\ufeff', `${header}\n${body}`], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, docAtt.filename.endsWith('.csv') ? docAtt.filename : `${docAtt.filename}.csv`);
+  const outName = docAtt.filename.endsWith('.csv') ? docAtt.filename : `${docAtt.filename}.csv`;
+  return { text: `${header}\n${body}`, filename: outName };
+}
+
+export function generateExecutiveCsv(docAtt: StudioDocumentAttachment): void {
+  const { text, filename } = buildExecutiveCsvText(docAtt);
+  const blob = new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, filename);
+}
+
+export interface ExecutiveDocumentPayload {
+  base64: string;
+  mimeType: string;
+  filename: string;
+  sizeBytes: number;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Builds a Meta WhatsApp Cloud API compatible base64 payload for any Studio executive document
+ * (PDF, Word .doc, Excel .xls, or CSV as text/plain) without triggering a browser download.
+ */
+export function buildExecutiveDocumentPayload(docAtt: StudioDocumentAttachment): ExecutiveDocumentPayload {
+  if (docAtt.format === 'pdf') {
+    const { pdf, filename } = buildExecutivePdfInstance(docAtt);
+    const ab = pdf.output('arraybuffer');
+    const bytes = new Uint8Array(ab);
+    return {
+      base64: uint8ToBase64(bytes),
+      mimeType: 'application/pdf',
+      filename,
+      sizeBytes: bytes.byteLength,
+    };
+  }
+  if (docAtt.format === 'xlsx') {
+    const { html, filename } = buildExecutiveExcelHtml(docAtt);
+    const bytes = new TextEncoder().encode(`\ufeff${html}`);
+    // Use .xls extension with application/vnd.ms-excel so WhatsApp & mobile Office open HTML-Excel cleanly
+    const waFilename = filename.replace(/\.xlsx$/i, '.xls');
+    return {
+      base64: uint8ToBase64(bytes),
+      mimeType: 'application/vnd.ms-excel',
+      filename: waFilename.endsWith('.xls') ? waFilename : `${waFilename}.xls`,
+      sizeBytes: bytes.byteLength,
+    };
+  }
+  if (docAtt.format === 'csv') {
+    const { text, filename } = buildExecutiveCsvText(docAtt);
+    const bytes = new TextEncoder().encode(`\ufeff${text}`);
+    // Meta Cloud API allowlists text/plain for CSV/text attachments
+    return {
+      base64: uint8ToBase64(bytes),
+      mimeType: 'text/plain',
+      filename,
+      sizeBytes: bytes.byteLength,
+    };
+  }
+  const { html, filename } = buildExecutiveWordHtml(docAtt);
+  const bytes = new TextEncoder().encode(`\ufeff${html}`);
+  // Use .doc extension with application/msword so WhatsApp & mobile Word/Docs open HTML-Word cleanly
+  const waFilename = filename.replace(/\.docx$/i, '.doc');
+  return {
+    base64: uint8ToBase64(bytes),
+    mimeType: 'application/msword',
+    filename: waFilename.endsWith('.doc') ? waFilename : `${waFilename}.doc`,
+    sizeBytes: bytes.byteLength,
+  };
 }
 
 function triggerDownload(blob: Blob, filename: string) {

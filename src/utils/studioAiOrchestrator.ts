@@ -11,6 +11,7 @@ import {
   StudioDocumentBreakdown,
   StudioDocumentKpi,
   StudioExportFormat,
+  StudioWhatsAppDelivery,
   StudioWidget,
   StudioWidgetStyleConfig,
   StudioWidgetType,
@@ -18,7 +19,12 @@ import {
 import { executeLiveQuerySpec } from './liveQueryEngine';
 import { fetchLiveHospitalBiSnapshot, fmtFCFA, LiveHospitalBiSnapshot } from './hospitalBiAnalyst';
 import { getApiUrl } from './apiConfig';
-import { dedupeReportTitle, formatFcfaAscii, formatNumberAscii } from './executiveDocumentEngine';
+import {
+  buildExecutiveDocumentPayload,
+  dedupeReportTitle,
+  formatFcfaAscii,
+  formatNumberAscii,
+} from './executiveDocumentEngine';
 
 export interface StudioMutationActions {
   createWidget: (widget: Omit<StudioWidget, 'id' | 'order' | 'createdAt' | 'updatedAt'>) => StudioWidget;
@@ -31,6 +37,427 @@ export interface StudioOrchestratorResult {
   reply: string;
   toolBadges: string[];
   document?: StudioDocumentAttachment;
+  whatsappDeliveries?: StudioWhatsAppDelivery[];
+}
+
+interface ResolvedWhatsAppRecipient {
+  recipientName: string;
+  recipientRole?: string;
+  staffId?: string;
+  phone: string;
+}
+
+/**
+ * Normalizes a phone number into E.164 digits (without leading '+') for Meta WhatsApp Cloud API.
+ * Automatically prefixes Cameroon country code (237) for 9-digit local numbers starting with 6 or 2.
+ */
+function normalizeWhatsAppPhone(raw: string): string {
+  let digits = String(raw || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00') && digits.length >= 11) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 9 && (digits.startsWith('6') || digits.startsWith('2'))) {
+    digits = `237${digits}`;
+  }
+  if (digits.length < 8 || digits.length > 15) return '';
+  return digits;
+}
+
+function formatDisplayPhone(digits: string): string {
+  const clean = String(digits || '').replace(/[^0-9]/g, '');
+  if (!clean) return '';
+  if (clean.startsWith('237') && clean.length === 12) {
+    return `+237 ${clean.slice(3, 4)} ${clean.slice(4, 6)} ${clean.slice(6, 8)} ${clean.slice(8, 10)} ${clean.slice(10, 12)}`;
+  }
+  return `+${clean}`;
+}
+
+function extractRawPhoneNumbers(text: string): string[] {
+  // Strip ISO/FR dates and explicit FCFA amounts so they are never confused with phone numbers
+  const cleaned = String(text || '')
+    .replace(/\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d[\d\s.,]*\s*(?:fcfa|cfa|xaf|eur|usd|f\b)/gi, ' ');
+  const matches = cleaned.match(/(?:\+|00)?\d[\d\s().-]{7,18}\d/g) || [];
+  const results: string[] = [];
+  for (const m of matches) {
+    const trimmedMatch = m.trim();
+    const rawDigits = trimmedMatch.replace(/[^0-9]/g, '');
+    // Require 9+ digits unless explicitly prefixed with + or 00
+    if (rawDigits.length < 9 && !trimmedMatch.startsWith('+') && !trimmedMatch.startsWith('00')) {
+      continue;
+    }
+    const norm = normalizeWhatsAppPhone(trimmedMatch);
+    if (norm && !results.includes(norm)) {
+      results.push(norm);
+    }
+  }
+  return results;
+}
+
+const ROLE_MATCH_RULES: Array<{ promptRx: RegExp; staffRx: RegExp; label: string }> = [
+  { promptRx: /\b(caissier|caissiere|caissi[eè]re?s?|cashier|caisse)\b/i, staffRx: /(caiss|cash|factur)/i, label: 'Caisse' },
+  { promptRx: /\b(pharmacien|pharmacienne|pharmacien[ne]*s?|pharmacist|pharmacie|pharma)\b/i, staffRx: /(pharm)/i, label: 'Pharmacie' },
+  { promptRx: /\b(medecin|m[eé]decins?|docteur|doctor|doctors)\b/i, staffRx: /(medec|doct|physic)/i, label: 'Médecin' },
+  { promptRx: /\b(infirmier|infirmiere|infirmi[eè]re?s?|nurse|nurses|soins)\b/i, staffRx: /(infirm|nurs|soin)/i, label: 'Infirmier' },
+  { promptRx: /\b(laborantin|laborantine|labo|laboratoire|biologiste|lab tech)\b/i, staffRx: /(lab|biolog)/i, label: 'Laboratoire' },
+  { promptRx: /\b(comptable|comptables|accountant|compta|finance)\b/i, staffRx: /(compt|account|financ)/i, label: 'Comptabilité' },
+  { promptRx: /\b(directeur|directrice|director|direction|admin|administrateur|manager)\b/i, staffRx: /(admin|direct|manager|owner)/i, label: 'Direction' },
+  { promptRx: /\b(receptionniste|r[eé]ception|accueil|receptionist)\b/i, staffRx: /(recep|accueil)/i, label: 'Accueil' },
+  { promptRx: /\b(sage[- ]?femme|maternit[eé]|midwife)\b/i, staffRx: /(matern|sage|midwif)/i, label: 'Maternité' },
+  { promptRx: /\b(urgentiste|urgences?|emergency)\b/i, staffRx: /(urgenc|emergenc)/i, label: 'Urgences' },
+];
+
+function stripAccentsLower(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function resolveWhatsAppRecipients(
+  args: Record<string, any>,
+  staffList: LiveHospitalBiSnapshot['hr']['staffList'],
+  fallbackPrompt?: string
+): {
+  resolved: ResolvedWhatsAppRecipient[];
+  missingPhone: { name: string; role: string }[];
+  unmatched: string[];
+} {
+  const resolvedMap = new Map<string, ResolvedWhatsAppRecipient>();
+  const missingMap = new Map<string, { name: string; role: string }>();
+  const unmatched: string[] = [];
+
+  const addStaffMatch = (u: LiveHospitalBiSnapshot['hr']['staffList'][number]) => {
+    const norm = normalizeWhatsAppPhone(u.phone || '');
+    if (norm) {
+      if (!resolvedMap.has(norm)) {
+        resolvedMap.set(norm, {
+          recipientName: u.name,
+          recipientRole: u.role,
+          staffId: u.id,
+          phone: norm,
+        });
+      }
+    } else {
+      missingMap.set(`${u.name}|${u.role}`, { name: u.name, role: u.role });
+    }
+  };
+
+  const addRawPhone = (rawPhone: string, label?: string) => {
+    const norm = normalizeWhatsAppPhone(rawPhone);
+    if (!norm) return false;
+    // Try to enrich with matching staff member by last 9 digits
+    const tail = norm.slice(-9);
+    const matchingStaff = staffList.find((u) => {
+      const up = normalizeWhatsAppPhone(u.phone || '');
+      return up && up.slice(-9) === tail;
+    });
+    if (!resolvedMap.has(norm)) {
+      resolvedMap.set(norm, {
+        recipientName:
+          (label && !/^\+?\d[\d\s().-]+$/.test(label.trim()) ? label.trim() : '') ||
+          matchingStaff?.name ||
+          formatDisplayPhone(norm),
+        recipientRole: matchingStaff?.role,
+        staffId: matchingStaff?.id,
+        phone: norm,
+      });
+    }
+    return true;
+  };
+
+  const matchTargetToken = (token: string, explicitLabel?: string) => {
+    const clean = String(token || '').trim();
+    if (!clean) return;
+
+    // 1. Direct phone number inside token (e.g. "+237 681 05 11 23" or "Dr. X (+237 681...)")
+    const phonesInToken = extractRawPhoneNumbers(clean);
+    if (phonesInToken.length > 0) {
+      const strippedLabel =
+        explicitLabel ||
+        clean
+          .replace(/(?:\+|00)?\d[\d\s().-]{7,18}\d/g, '')
+          .replace(/[()\-:,]/g, ' ')
+          .trim();
+      phonesInToken.forEach((p) => addRawPhone(p, strippedLabel || undefined));
+      return;
+    }
+
+    const qNorm = stripAccentsLower(clean);
+
+    // 2. Broadcast to all active staff
+    if (/\b(tous|tout le personnel|toute l'?equipe|all staff|everyone|every staff|entire team)\b/i.test(qNorm)) {
+      const active = staffList.filter((u) => u.status !== 'INACTIF');
+      if (active.length > 0) {
+        active.forEach(addStaffMatch);
+        return;
+      }
+    }
+
+    // 3. Exact or substring match against staff name / username
+    const qTokens = qNorm
+      .replace(/\b(dr|docteur|doctor|mr|mme|mlle|ms|mrs|monsieur|madame|le|la|les|du|de|des|au|aux|a|to|for|sur|on|whatsapp)\b/g, ' ')
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+
+    const nameMatches = staffList.filter((u) => {
+      const uName = stripAccentsLower(u.name);
+      const uUser = stripAccentsLower(u.username || '');
+      if (uName === qNorm || (uUser && uUser === qNorm)) return true;
+      if (qNorm.length >= 3 && (uName.includes(qNorm) || (uUser && uUser.includes(qNorm)))) return true;
+      if (qTokens.length > 0) {
+        const nameWords = uName.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+        return qTokens.every(
+          (qt) => nameWords.some((nw) => nw.startsWith(qt) || nw.includes(qt)) || (uUser && uUser.includes(qt))
+        );
+      }
+      return false;
+    });
+
+    if (nameMatches.length > 0) {
+      nameMatches.forEach(addStaffMatch);
+      return;
+    }
+
+    // 4. Role / profession / service alias match
+    let matchedByRole = false;
+    for (const rule of ROLE_MATCH_RULES) {
+      if (rule.promptRx.test(qNorm)) {
+        const roleHits = staffList.filter((u) => {
+          const hay = stripAccentsLower(`${u.role} ${u.profession || ''} ${u.service || ''} ${u.name}`);
+          return rule.staffRx.test(hay);
+        });
+        if (roleHits.length > 0) {
+          roleHits.forEach(addStaffMatch);
+          matchedByRole = true;
+        }
+      }
+    }
+    if (matchedByRole) return;
+
+    // 5. Generic substring match on role/service/profession
+    const genericHits = staffList.filter((u) => {
+      const hay = stripAccentsLower(`${u.role} ${u.profession || ''} ${u.service || ''}`);
+      return qNorm.length >= 3 && hay.includes(qNorm);
+    });
+    if (genericHits.length > 0) {
+      genericHits.forEach(addStaffMatch);
+      return;
+    }
+
+    unmatched.push(clean);
+  };
+
+  // Collect all structured recipient fields passed by the LLM
+  const rawList: any[] = [];
+  if (Array.isArray(args.recipients)) rawList.push(...args.recipients);
+  else if (typeof args.recipients === 'string') rawList.push(...args.recipients.split(/[,;]+|\bet\b|\band\b/i));
+
+  if (args.phone) {
+    if (Array.isArray(args.phone)) rawList.push(...args.phone);
+    else rawList.push({ phone: String(args.phone), name: args.recipientName || args.staffName || args.name });
+  }
+  if (args.phones && Array.isArray(args.phones)) rawList.push(...args.phones);
+  if (args.recipient) rawList.push(args.recipient);
+  if (args.to) rawList.push(args.to);
+  if (args.recipientName && !args.phone) rawList.push(args.recipientName);
+  if (args.staffName && !args.phone) rawList.push(args.staffName);
+  if (args.role && !args.phone) rawList.push(args.role);
+
+  for (const item of rawList) {
+    if (!item) continue;
+    if (typeof item === 'object') {
+      if (item.phone) {
+        addRawPhone(String(item.phone), item.name || item.recipientName || item.label);
+      } else if (item.name || item.recipientName || item.role || item.username) {
+        matchTargetToken(String(item.name || item.recipientName || item.username || item.role));
+      }
+    } else {
+      matchTargetToken(String(item));
+    }
+  }
+
+  // Fallback scan on user prompt if LLM passed empty/incomplete recipients
+  if (resolvedMap.size === 0 && missingMap.size === 0 && fallbackPrompt) {
+    const promptPhones = extractRawPhoneNumbers(fallbackPrompt);
+    promptPhones.forEach((p) => addRawPhone(p));
+
+    if (resolvedMap.size === 0) {
+      const pNorm = stripAccentsLower(fallbackPrompt);
+      // Check broadcast intent
+      if (/\b(tous le personnel|tout le personnel|toute l'?equipe|all staff|every staff|everyone)\b/i.test(pNorm)) {
+        staffList.filter((u) => u.status !== 'INACTIF').forEach(addStaffMatch);
+      } else {
+        // Match individual staff names/usernames explicitly mentioned in prompt
+        staffList.forEach((u) => {
+          const uName = stripAccentsLower(u.name);
+          const uUser = stripAccentsLower(u.username || '');
+          const nameParts = uName.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+          const hitFull = uName.length >= 3 && pNorm.includes(uName);
+          const hitUser = uUser.length >= 3 && new RegExp(`\\b${uUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(pNorm);
+          const hitPart = nameParts.some(
+            (part) =>
+              !['admin', 'user', 'staff', 'agent', 'docteur', 'medecin'].includes(part) &&
+              new RegExp(`\\b${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(pNorm)
+          );
+          if (hitFull || hitUser || hitPart) {
+            addStaffMatch(u);
+          }
+        });
+        // Match role mentions if no specific person matched
+        if (resolvedMap.size === 0 && missingMap.size === 0) {
+          for (const rule of ROLE_MATCH_RULES) {
+            if (rule.promptRx.test(pNorm)) {
+              staffList
+                .filter((u) => rule.staffRx.test(stripAccentsLower(`${u.role} ${u.profession || ''} ${u.service || ''}`)))
+                .forEach(addStaffMatch);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    resolved: Array.from(resolvedMap.values()),
+    missingPhone: Array.from(missingMap.values()),
+    unmatched,
+  };
+}
+
+async function dispatchWhatsAppText(
+  recipient: ResolvedWhatsAppRecipient,
+  message: string
+): Promise<StudioWhatsAppDelivery> {
+  const sentAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const deliveryId = `wa-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    const resp = await fetch(getApiUrl(`/api/whatsapp/threads/${encodeURIComponent(recipient.phone)}/reply`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: message.trim(),
+        staffName: 'Direction Studio IA',
+        staffRole: 'ADMIN',
+        staffId: recipient.staffId,
+        contactName: recipient.recipientName,
+      }),
+    });
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok || data?.success === false) {
+      return {
+        id: deliveryId,
+        recipientName: recipient.recipientName,
+        recipientRole: recipient.recipientRole,
+        phone: formatDisplayPhone(recipient.phone),
+        type: 'message',
+        previewText: message.trim().slice(0, 140),
+        success: false,
+        error: data?.message || data?.error || `Erreur serveur WhatsApp (${resp.status})`,
+        sentAt,
+      };
+    }
+    return {
+      id: deliveryId,
+      recipientName: recipient.recipientName,
+      recipientRole: recipient.recipientRole,
+      phone: formatDisplayPhone(recipient.phone),
+      type: 'message',
+      previewText: message.trim().slice(0, 140),
+      success: true,
+      metaMessageId: data?.metaMessageId,
+      sentAt,
+    };
+  } catch (err: any) {
+    return {
+      id: deliveryId,
+      recipientName: recipient.recipientName,
+      recipientRole: recipient.recipientRole,
+      phone: formatDisplayPhone(recipient.phone),
+      type: 'message',
+      previewText: message.trim().slice(0, 140),
+      success: false,
+      error: err?.message || 'Impossible de joindre le service WhatsApp Business.',
+      sentAt,
+    };
+  }
+}
+
+async function dispatchWhatsAppDocument(
+  recipient: ResolvedWhatsAppRecipient,
+  docAtt: StudioDocumentAttachment,
+  caption?: string
+): Promise<StudioWhatsAppDelivery> {
+  const sentAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const deliveryId = `wa-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    const payload = buildExecutiveDocumentPayload(docAtt);
+    const defaultCaption = `📄 *${docAtt.title}*\n🏥 ${docAtt.hospitalName}${docAtt.periodLabel ? ` • ${docAtt.periodLabel}` : ''}\n_Transmis depuis SmartHosto Studio IA_`;
+    const finalCaption = String(caption || '').trim() || defaultCaption;
+
+    const resp = await fetch(getApiUrl(`/api/whatsapp/threads/${encodeURIComponent(recipient.phone)}/media`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mediaBase64: payload.base64,
+        mimeType: payload.mimeType,
+        filename: payload.filename,
+        mediaType: 'document',
+        caption: finalCaption,
+        staffName: 'Direction Studio IA',
+        staffRole: 'ADMIN',
+        staffId: recipient.staffId,
+        contactName: recipient.recipientName,
+        sendDocumentTemplateCopy: true,
+      }),
+    });
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok || data?.success === false) {
+      return {
+        id: deliveryId,
+        recipientName: recipient.recipientName,
+        recipientRole: recipient.recipientRole,
+        phone: formatDisplayPhone(recipient.phone),
+        type: 'document',
+        filename: payload.filename,
+        format: docAtt.format,
+        previewText: finalCaption.slice(0, 140),
+        success: false,
+        error: data?.message || data?.error || `Erreur envoi document WhatsApp (${resp.status})`,
+        sentAt,
+      };
+    }
+    return {
+      id: deliveryId,
+      recipientName: recipient.recipientName,
+      recipientRole: recipient.recipientRole,
+      phone: formatDisplayPhone(recipient.phone),
+      type: 'document',
+      filename: payload.filename,
+      format: docAtt.format,
+      previewText: finalCaption.slice(0, 140),
+      success: true,
+      templateSent: Boolean(data?.templateSent),
+      metaMessageId: data?.metaMessageId,
+      sentAt,
+    };
+  } catch (err: any) {
+    return {
+      id: deliveryId,
+      recipientName: recipient.recipientName,
+      recipientRole: recipient.recipientRole,
+      phone: formatDisplayPhone(recipient.phone),
+      type: 'document',
+      filename: docAtt.filename,
+      format: docAtt.format,
+      success: false,
+      error: err?.message || 'Erreur réseau lors de l’envoi du document WhatsApp.',
+      sentAt,
+    };
+  }
 }
 
 function detectEntity(text: string): LiveQueryEntity {
@@ -312,6 +739,50 @@ const GEMINI_TOOLS = [
           required: ['widgetId'],
         },
       },
+      {
+        name: 'send_whatsapp_message',
+        description: 'Envoie un message texte sur WhatsApp Business à un ou plusieurs membres du personnel (par nom, identifiant ou rôle) ou à un numéro de téléphone précisé par l’utilisateur.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            recipients: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+              description: 'Liste des destinataires : numéros WhatsApp (ex: "+237681051123"), noms de staff (ex: "Dr. Mballa"), ou rôles (ex: "caissier", "pharmacien", "tous").',
+            },
+            phone: { type: 'STRING', description: 'Numéro WhatsApp direct si un seul destinataire.' },
+            recipientName: { type: 'STRING', description: 'Nom ou rôle du membre du personnel destinataire.' },
+            message: { type: 'STRING', description: 'Contenu complet du message WhatsApp à envoyer (peut inclure *gras* et des puces).' },
+          },
+          required: ['message'],
+        },
+      },
+      {
+        name: 'send_whatsapp_document',
+        description: 'Génère un document/rapport officiel (PDF, Excel, Word ou CSV) à partir des données temps réel (ou réutilise le dernier document généré dans la discussion) et l’envoie directement sur WhatsApp Business à un membre du personnel ou à un numéro spécifié.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            recipients: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+              description: 'Liste des destinataires : numéros WhatsApp, noms de membres du personnel ou rôles.',
+            },
+            phone: { type: 'STRING', description: 'Numéro WhatsApp direct si un seul destinataire.' },
+            recipientName: { type: 'STRING', description: 'Nom ou rôle du destinataire.' },
+            format: { type: 'STRING', enum: ['pdf', 'xlsx', 'docx', 'csv'], description: 'Format du document (pdf par défaut).' },
+            title: { type: 'STRING', description: 'Titre du rapport à générer.' },
+            entity: {
+              type: 'STRING',
+              enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite'],
+            },
+            dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
+            caption: { type: 'STRING', description: 'Message court accompagnant la pièce jointe sur WhatsApp.' },
+            useLastDocument: { type: 'BOOLEAN', description: 'True si l’utilisateur demande d’envoyer le document déjà généré au tour précédent.' },
+          },
+          required: [],
+        },
+      },
     ],
   },
 ];
@@ -514,6 +985,15 @@ export async function runStudioAiTurn(params: {
   const trimmed = prompt.trim();
   const q = trimmed.toLowerCase();
   const toolBadges: string[] = [];
+  const whatsappDeliveries: StudioWhatsAppDelivery[] = [];
+
+  // Most recently generated document in the conversation (enables multi-turn "envoie-le sur WhatsApp à...")
+  const lastGeneratedDoc: StudioDocumentAttachment | null = (() => {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i]?.document) return history[i].document!;
+    }
+    return null;
+  })();
 
   // Infer active target widget either from explicit @Widget, natural-language reference in prompt, or recent history
   const resolvedTargetWidget: StudioWidget | null = (() => {
@@ -530,7 +1010,7 @@ export async function runStudioAiTurn(params: {
     return null;
   })();
 
-  // Clean multi-turn conversation history (last 14 messages) so the AI remembers offers & follow-ups ("yes", "oui", etc.)
+  // Clean multi-turn conversation history (last 14 messages) so the AI remembers offers, docs, WhatsApp requests & follow-ups
   const formattedHistory: { role: 'user' | 'assistant'; content: string }[] = history
     .filter((m) => m && String(m.content || '').trim().length > 0)
     .slice(-14)
@@ -539,7 +1019,16 @@ export async function runStudioAiTurn(params: {
         const prefix = m.targetWidgetTitle ? `[@Widget: ${m.targetWidgetTitle}] ` : '';
         return { role: 'user' as const, content: `${prefix}${m.content.trim()}` };
       }
-      return { role: 'assistant' as const, content: m.content.trim() };
+      const docNote = m.document
+        ? `\n[Document généré disponible: "${m.document.title}" (${m.document.filename}, format=${m.document.format})]`
+        : '';
+      const waNote =
+        m.whatsappDeliveries && m.whatsappDeliveries.length > 0
+          ? `\n[WhatsApp traités: ${m.whatsappDeliveries
+              .map((d) => `${d.recipientName} (${d.phone}): ${d.success ? 'ENVOYÉ' : `ÉCHEC: ${d.error}`}`)
+              .join(' ; ')}]`
+          : '';
+      return { role: 'assistant' as const, content: `${m.content.trim()}${docNote}${waNote}` };
     });
 
   const buildFriendlyCreatedBadge = (wType: StudioWidgetType, title: string) => {
@@ -555,7 +1044,7 @@ export async function runStudioAiTurn(params: {
     name: string,
     args: Record<string, any>,
     aiNarrative?: string
-  ): Promise<{ confirmation?: string; doc?: StudioDocumentAttachment }> => {
+  ): Promise<{ confirmation?: string; doc?: StudioDocumentAttachment; forceReply?: string }> => {
     if (name === 'create_widget') {
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
       const titleStr = String(args.title || 'Nouveau Diagramme Live');
@@ -904,6 +1393,193 @@ export async function runStudioAiTurn(params: {
         }\n${topLines || '- Aucune donnée sur cette période.'}`,
       };
     }
+    if (name === 'send_whatsapp_message' || name === 'send_whatsapp' || name === 'whatsapp_send_message') {
+      const snap = latestSnapshotRef || (await fetchLiveHospitalBiSnapshot(tenantId, hospitalName));
+      latestSnapshotRef = snap;
+      const { resolved, missingPhone, unmatched } = resolveWhatsAppRecipients(args, snap.hr.staffList, trimmed);
+      const rawMessage = String(args.message || args.text || args.body || '').trim();
+      const messageBody =
+        rawMessage ||
+        `🏥 *${hospitalName} — Message Direction*\n\n${trimmed}`;
+
+      if (resolved.length === 0) {
+        const lines: string[] = [];
+        if (missingPhone.length > 0) {
+          lines.push(
+            `⚠️ **Numéro WhatsApp manquant** pour :\n${missingPhone
+              .map((m) => `- **${m.name}** (${m.role}) — aucun numéro enregistré dans *Paramètres → Utilisateurs*`)
+              .join('\n')}`
+          );
+          lines.push(
+            `Indiquez simplement le numéro WhatsApp (ex: \`+237 6XX XX XX XX\`) dans votre prochain message et j'enverrai immédiatement ce message !`
+          );
+        } else if (unmatched.length > 0) {
+          lines.push(
+            `⚠️ Je n'ai trouvé aucun destinataire correspondant à **${unmatched.join(', ')}** dans le personnel de **${hospitalName}**.`
+          );
+          lines.push(
+            `Précisez un numéro WhatsApp complet (ex: \`+237 6XX XX XX XX\`) ou un nom/rôle présent dans le répertoire du personnel.`
+          );
+        } else {
+          lines.push(
+            `⚠️ Veuillez préciser le **destinataire WhatsApp** (nom ou rôle d'un membre du personnel, ou un numéro ex: \`+237 6XX XX XX XX\`).`
+          );
+        }
+        return { forceReply: lines.join('\n\n') };
+      }
+
+      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppText(r, messageBody)));
+      whatsappDeliveries.push(...results);
+
+      const okList = results.filter((r) => r.success);
+      const failList = results.filter((r) => !r.success);
+
+      okList.forEach((d) => toolBadges.push(`WhatsApp envoyé → ${d.recipientName}`));
+      failList.forEach((d) => toolBadges.push(`Échec WhatsApp → ${d.recipientName}`));
+
+      const summaryParts: string[] = [];
+      if (okList.length > 0) {
+        summaryParts.push(
+          `Message WhatsApp transmis à **${okList.map((d) => `${d.recipientName} (${d.phone})`).join(', ')}**.`
+        );
+      }
+      if (failList.length > 0) {
+        summaryParts.push(
+          `⚠️ **Échec d'envoi WhatsApp** :\n${failList
+            .map((d) => `- **${d.recipientName}** (${d.phone}) : ${d.error || 'Erreur Meta Cloud API'}`)
+            .join('\n')}`
+        );
+      }
+      if (missingPhone.length > 0) {
+        summaryParts.push(
+          `ℹ️ **Non envoyé (numéro manquant)** : ${missingPhone
+            .map((m) => `**${m.name}** (${m.role})`)
+            .join(', ')}. Donnez-moi leur numéro pour compléter l'envoi.`
+        );
+      }
+
+      return {
+        confirmation: summaryParts.join('\n\n'),
+        forceReply: failList.length > 0 || missingPhone.length > 0 ? summaryParts.join('\n\n') : undefined,
+      };
+    }
+    if (name === 'send_whatsapp_document' || name === 'send_whatsapp_report' || name === 'whatsapp_send_document') {
+      const snap = latestSnapshotRef || (await fetchLiveHospitalBiSnapshot(tenantId, hospitalName));
+      latestSnapshotRef = snap;
+
+      const matchedHistoryDoc: StudioDocumentAttachment | null = (() => {
+        const quotedTitle = trimmed.match(/["«“]([^"»”]+)["»”]/);
+        if (quotedTitle?.[1]) {
+          const needle = quotedTitle[1].toLowerCase().trim();
+          for (let i = history.length - 1; i >= 0; i--) {
+            const d = history[i]?.document;
+            if (d && (d.title.toLowerCase() === needle || d.filename.toLowerCase() === needle)) {
+              return d;
+            }
+          }
+        }
+        return lastGeneratedDoc;
+      })();
+
+      const wantsReuseExisting =
+        Boolean(args.useLastDocument) ||
+        (Boolean(matchedHistoryDoc) &&
+          !args.entity &&
+          /(envoie[- ]?le|envoie[- ]?la|ce rapport|ce document|ce fichier|ce pdf|cet excel|le document\s*["«“]|send it|send this|that report|this document)/i.test(
+            trimmed
+          ));
+
+      let docResult: StudioDocumentAttachment;
+      if (wantsReuseExisting && matchedHistoryDoc) {
+        docResult = matchedHistoryDoc;
+      } else {
+        const format = (args.format as StudioExportFormat) ||
+          (/(excel|xlsx|xls)/i.test(trimmed)
+            ? 'xlsx'
+            : /(word|docx|doc\b)/i.test(trimmed)
+            ? 'docx'
+            : /(csv)/i.test(trimmed)
+            ? 'csv'
+            : 'pdf');
+        const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
+        const dateRange =
+          (args.dateRange as LiveQueryDateRange) ||
+          (entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : detectDateRange(trimmed));
+        docResult = await buildLiveDocumentAttachment({
+          format,
+          title: args.title || `Rapport ${entity.replace('_', ' ')}`,
+          entity,
+          dateRange,
+          tenantId,
+          hospitalName,
+          collectionsData,
+          userPrompt: trimmed,
+          aiNarrative,
+          snapshot: snap,
+        });
+        toolBadges.push(`Document généré (.${format})`);
+      }
+
+      const { resolved, missingPhone, unmatched } = resolveWhatsAppRecipients(args, snap.hr.staffList, trimmed);
+
+      if (resolved.length === 0) {
+        const lines: string[] = [
+          `Votre document **${docResult.filename}** est prêt (téléchargeable ci-dessous), mais je n'ai pas encore de numéro WhatsApp valide pour l'envoyer.`,
+        ];
+        if (missingPhone.length > 0) {
+          lines.push(
+            `⚠️ **Numéro WhatsApp non renseigné** pour :\n${missingPhone
+              .map((m) => `- **${m.name}** (${m.role})`)
+              .join('\n')}`
+          );
+        } else if (unmatched.length > 0) {
+          lines.push(`⚠️ Destinataire introuvable dans le personnel : **${unmatched.join(', ')}**.`);
+        }
+        lines.push(
+          `Répondez simplement avec le numéro WhatsApp du destinataire (ex: \`+237 6XX XX XX XX\`) et je lui enverrai immédiatement **${docResult.filename}** !`
+        );
+        return { doc: docResult, forceReply: lines.join('\n\n') };
+      }
+
+      const caption = String(args.caption || args.message || '').trim() || undefined;
+      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppDocument(r, docResult, caption)));
+      whatsappDeliveries.push(...results);
+
+      const okList = results.filter((r) => r.success);
+      const failList = results.filter((r) => !r.success);
+
+      okList.forEach((d) => toolBadges.push(`WhatsApp (${docResult.format.toUpperCase()}) → ${d.recipientName}`));
+      failList.forEach((d) => toolBadges.push(`Échec WhatsApp → ${d.recipientName}`));
+
+      const summaryParts: string[] = [];
+      if (okList.length > 0) {
+        summaryParts.push(
+          `Document **${docResult.filename}** envoyé sur WhatsApp à **${okList
+            .map((d) => `${d.recipientName} (${d.phone})`)
+            .join(', ')}**.`
+        );
+      }
+      if (failList.length > 0) {
+        summaryParts.push(
+          `⚠️ **Échec d'envoi du document sur WhatsApp** :\n${failList
+            .map((d) => `- **${d.recipientName}** (${d.phone}) : ${d.error || 'Erreur Meta Cloud API'}`)
+            .join('\n')}`
+        );
+      }
+      if (missingPhone.length > 0) {
+        summaryParts.push(
+          `ℹ️ **Non envoyé (numéro WhatsApp manquant)** : ${missingPhone
+            .map((m) => `**${m.name}** (${m.role})`)
+            .join(', ')}. Fournissez leur numéro pour leur transmettre le fichier.`
+        );
+      }
+
+      return {
+        doc: docResult,
+        confirmation: summaryParts.join('\n\n'),
+        forceReply: failList.length > 0 || missingPhone.length > 0 ? summaryParts.join('\n\n') : undefined,
+      };
+    }
     return {};
   };
 
@@ -927,6 +1603,7 @@ PRÉCISION DES TYPES DE WIDGETS (TRÈS IMPORTANT) :
 CONTEXTE RÉEL DU CANEVAS STUDIO (avec les VRAIES colonnes et valeurs live de chaque tableau/widget) :
 - Widgets actuels : ${JSON.stringify(canvasSummary)}
 - Widget ciblé actuellement (@Widget) : ${targetSchema ? JSON.stringify(targetSchema) : 'AUCUN'}
+- Dernier document généré dans cette discussion : ${lastGeneratedDoc ? JSON.stringify({ title: lastGeneratedDoc.title, filename: lastGeneratedDoc.filename, format: lastGeneratedDoc.format }) : 'AUCUN'}
 - Accès Base de Données Temps Réel (scopé au rôle connecté : ${liveSnap.accessScope.userRole}) :
   Tu as un accès complet en LECTURE aux données temps réel fournies dans le snapshot de l'établissement (${liveSnap.hr.totalStaff} membres du personnel dans \`hr.staffList\` avec leurs noms, rôles, professions, services et contacts autorisés ; ${liveSnap.directory.totalRegisteredPatients} patients enregistrés + \`directory.recentPatients\` ; \`directory.activeServices\` ; \`directory.bedsDirectory\` ; \`directory.pendingInvoicesList\` ; \`directory.activeEmergenciesList\` ; finance, clinique, laboratoire et pharmacie).
   Lorsque l'utilisateur demande la liste du personnel (noms, rôles, services), la liste des lits, des services, des factures en attente ou des patients récents, réponds directement avec les VRAIES données du snapshot sous forme d'un tableau Markdown propre ! Respecte toujours \`accessScope\` (ne révèle jamais de données financières si \`canViewFinance === false\` et n'invente jamais un nom absent du snapshot).
@@ -949,7 +1626,7 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
    - Pour toute action sur le canevas ou export, inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` :
 \`\`\`studio_tool
 {
-  "tool": "create_widget | update_widget | move_resize_widget | delete_widget | generate_document",
+  "tool": "create_widget | update_widget | move_resize_widget | delete_widget | generate_document | send_whatsapp_message | send_whatsapp_document",
   "args": {
     "widgetId": "id exact du widget ciblé si modification/déplacement/suppression",
     "type": "kpi_single | kpi_group | chart | table | text_board | summary_board | composite_board",
@@ -974,7 +1651,11 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
     "agg": "COUNT | SUM | AVG",
     "dateRange": "TODAY | LAST_7_DAYS | LAST_30_DAYS | ALL",
     "position": "top | bottom | up | down",
-    "format": "pdf | xlsx | docx | csv"
+    "format": "pdf | xlsx | docx | csv",
+    "recipients": ["+237681051123", "Nom du staff ou rôle (ex: caissier, pharmacien, tous)"],
+    "message": "Contenu formaté du message WhatsApp (si send_whatsapp_message)",
+    "caption": "Légende courte accompagnant le fichier sur WhatsApp (si send_whatsapp_document)",
+    "useLastDocument": false
   }
 }
 \`\`\`
@@ -982,7 +1663,13 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
    - CONTENEUR GLOBAL COMPOSITE (\`composite_board\`) : Quand l'utilisateur demande une carte globale ou un résumé combinant plusieurs blocs (ex: texte, KPIs, calendrier, filtres, tableau et graphique — ou *"summary with table and graph"*), utilise OBLIGATOIREMENT \`"type": "composite_board"\` (JAMAIS \`summary_board\` seul !), \`"colSpan": 12\`, et spécifie \`"compositeBlocks"\` (ex: \`["kpis", "calendar", "filters", "text", "chart", "table"]\`). Quand tu crées un widget, reste concis dans le chat (résume en 3 puces sans recopier un long tableau brut dans le chat, car le tableau interactif live s'affiche directement dans le widget).
    - PERSONNALISATION VISUELLE & SURBRILLANCE COULEUR (\`styleConfig\`) : Quand l'utilisateur demande d'ajouter une couleur de surbrillance pour un statut (ex: *"add a color highlight for critical in green/red"*, *"surligne les ruptures en rouge"*, *"bordure verte"*), utilise \`update_widget\` (ou \`create_widget\`) avec \`"styleConfig"\` (\`statusColors\`, \`rowHighlights\`, \`borderColor\`, \`accentColor\`, \`cardBgTint\`).
    - CONVERSION TOTALE D'UN WIDGET EXISTANT : Via \`update_widget\`, tu peux transformer complètement n'importe quel widget existant en changeant son \`"type"\` (ex: \`table\` → \`chart\` ou \`composite_board\`), son \`"entity"\` (source de données live), son \`"markdownContent"\`, ses \`"compositeBlocks"\` et son \`"styleConfig"\`.
-6. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".`;
+6. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".
+7. INTERACTION WHATSAPP BUSINESS À LA DEMANDE (\`send_whatsapp_message\` / \`send_whatsapp_document\`) :
+   - Tu es directement connecté à l'API **WhatsApp Business** de **${hospitalName}** ! Tu peux envoyer sur demande :
+     * Un **message texte WhatsApp** (\`send_whatsapp_message\`) à un ou plusieurs membres du personnel de \`hr.staffList\` (par nom, identifiant, rôle ex: \`"caissier"\`, \`"pharmacien"\`, \`"tous"\`) OU à un numéro de téléphone donné par l'utilisateur (ex: \`"+237681051123"\` ou \`"681051123"\`).
+     * Un **document / rapport officiel en pièce jointe WhatsApp** (\`send_whatsapp_document\` en PDF, Excel, Word ou CSV) : tu peux soit générer un nouveau rapport temps réel ET l'envoyer en une seule action (rédige alors l'analyse exécutive structurée avant le bloc \`\`\`studio_tool\`\`\`), soit réutiliser le dernier document déjà généré dans la conversation (\`"useLastDocument": true\`) si l'utilisateur dit *"envoie-le sur WhatsApp à..."* / *"send it to..."* !
+   - Vérifie les numéros réels dans \`hr.staffList\` : si le membre ciblé a un numéro \`phone\`, passe son nom ou son numéro dans \`"recipients"\` et déclenche l'outil immédiatement. Si l'utilisateur fournit directement un numéro de téléphone, utilise \`send_whatsapp_message\` ou \`send_whatsapp_document\` immédiatement.
+   - Ne prétends JAMAIS avoir envoyé un message ou document WhatsApp sans inclure le bloc \`\`\`studio_tool\`\`\` correspondant !`;
 
     const currentUserMessage = targetWidget
       ? `[@Widget: ${targetWidget.title} (id=${targetWidget.id})] ${trimmed}`
@@ -1022,6 +1709,7 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
             const actionsList = Array.isArray(parsed) ? parsed : [parsed];
             let generatedDoc: StudioDocumentAttachment | undefined;
             const confirmations: string[] = [];
+            const forcedReplies: string[] = [];
             for (const act of actionsList) {
               if (!act || typeof act !== 'object') continue;
               const toolName = String(act.tool || act.action || act.name || act.function || '').trim();
@@ -1038,12 +1726,19 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
               const r = await executeToolCall(toolName, mergedArgs, visibleText);
               if (r.doc) generatedDoc = r.doc;
               if (r.confirmation) confirmations.push(r.confirmation);
+              if (r.forceReply) forcedReplies.push(r.forceReply);
             }
-            if (toolBadges.length > 0 || generatedDoc) {
+            if (toolBadges.length > 0 || generatedDoc || whatsappDeliveries.length > 0 || forcedReplies.length > 0) {
+              // If WhatsApp delivery failed or needed a missing phone number, NEVER show an optimistic hallucinated "sent" message
+              const finalReply =
+                forcedReplies.length > 0
+                  ? forcedReplies.join('\n\n')
+                  : visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.';
               return {
-                reply: visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
+                reply: finalReply,
                 toolBadges,
                 document: generatedDoc,
+                ...(whatsappDeliveries.length > 0 ? { whatsappDeliveries } : {}),
               };
             }
           } catch (parseErr) {
@@ -1051,15 +1746,18 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
           }
         }
 
-        // Anti-hallucination guard: if the user asked for a canvas mutation (or the LLM falsely claimed it added/updated/deleted a widget)
-        // WITHOUT emitting a real studio_tool block, do NOT return the hollow reply — fall through to execute the real mutation!
+        // Anti-hallucination guard: if the user asked for a canvas mutation or WhatsApp dispatch (or the LLM falsely claimed it performed one)
+        // WITHOUT emitting a real studio_tool block, do NOT return the hollow reply — fall through to execute the real action!
         const userAskedForMutation =
           /(ajoute|crée|cree|add|create|insert|build|make|mets|place|supprime|delete|remove|modifie|change|update|filtre|filter|convert|transform|highlight|surlign|color|couleur)/i.test(trimmed) &&
           /(widget|carte|card|kpi|graph|diagramme|chart|tableau|table|résumé|resume|summary|board|bloc|courbe|barre|donut|camembert|filtre|filter|label|highlight|surlign|color|couleur|critiq|critical|green|vert|red|rouge|bordure|border|calendar|calendrier)/i.test(trimmed);
+        const userAskedForWhatsAppSend =
+          /(whatsapp|whtsapp|whtaspp|whats app)/i.test(trimmed) &&
+          /(envoie|envoi|envoyer|transmet|partage|diffuse|notif|alerte|send|deliver|share|forward|message|rapport|report|doc|pdf|excel|xlsx|word|docx|csv)/i.test(trimmed);
         const llmHallucinatedAction =
-          /(j'ai ajouté|j'ai créé|j'ai mis à jour|j'ai modifié|j'ai supprimé|actions déjà appliquées|i've added|i have added|i created|has been added|added a summary|added a card|carte récapitulative.*ajout)/i.test(rawReply);
+          /(j'ai ajouté|j'ai créé|j'ai mis à jour|j'ai modifié|j'ai supprimé|j'ai envoyé.*whatsapp|envoyé sur whatsapp|actions déjà appliquées|i've added|i have added|i created|i have sent.*whatsapp|sent via whatsapp|has been added|added a summary|added a card|carte récapitulative.*ajout)/i.test(rawReply);
 
-        if (visibleText && !userAskedForMutation && !llmHallucinatedAction) {
+        if (visibleText && !userAskedForMutation && !userAskedForWhatsAppSend && !llmHallucinatedAction) {
           return {
             reply: visibleText,
             toolBadges: [],
@@ -1143,6 +1841,7 @@ Rules:
           if (calls.length > 0) {
             let generatedDoc: StudioDocumentAttachment | undefined;
             const confirmations: string[] = [];
+            const forcedReplies: string[] = [];
             for (const c of calls) {
               const fnName = c?.function?.name;
               let parsedArgs: Record<string, any> = {};
@@ -1152,11 +1851,16 @@ Rules:
               const r = await executeToolCall(fnName, parsedArgs, cleanText);
               if (r.doc) generatedDoc = r.doc;
               if (r.confirmation) confirmations.push(r.confirmation);
+              if (r.forceReply) forcedReplies.push(r.forceReply);
             }
             return {
-              reply: cleanText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
+              reply:
+                forcedReplies.length > 0
+                  ? forcedReplies.join('\n\n')
+                  : cleanText || confirmations.join('\n\n') || 'Action exécutée avec succès.',
               toolBadges,
               document: generatedDoc,
+              ...(whatsappDeliveries.length > 0 ? { whatsappDeliveries } : {}),
             };
           }
         }
@@ -1220,18 +1924,24 @@ Règles :
 
         let generatedDoc: StudioDocumentAttachment | undefined;
         const confirmations: string[] = [];
+        const forcedReplies: string[] = [];
 
         for (const p of fnCalls) {
           const { name, args = {} } = p.functionCall;
           const r = await executeToolCall(name, args, textParts);
           if (r.doc) generatedDoc = r.doc;
           if (r.confirmation) confirmations.push(r.confirmation);
+          if (r.forceReply) forcedReplies.push(r.forceReply);
         }
 
         return {
-          reply: textParts || confirmations.join('\n\n') || 'Opération effectuée sur votre Studio IA.',
+          reply:
+            forcedReplies.length > 0
+              ? forcedReplies.join('\n\n')
+              : textParts || confirmations.join('\n\n') || 'Opération effectuée sur votre Studio IA.',
           toolBadges,
           document: generatedDoc,
+          ...(whatsappDeliveries.length > 0 ? { whatsappDeliveries } : {}),
         };
       }
     } catch (e) {
@@ -1288,6 +1998,65 @@ Règles :
         ? `Hey! I'm your **SmartHosto Studio AI Assistant** connected live to **${hospitalName}**.\n\nYou can:\n- Ask live questions (*"Which service generated the most revenue?"*, *"How many beds are free?"*)\n- Target any widget (🎯) to add interactive filters, edit its label, chart type, size, or position\n- Create new live widgets or export **PDF / Excel / Word / CSV** reports.`
         : `Bonjour ! Je suis votre **Assistant Studio IA** connecté en temps réel à **${hospitalName}**.\n\nJe peux :\n- Répondre à vos questions sur les chiffres en direct (recettes, lits, stocks, labo, soins)\n- Modifier un widget ciblé (🎯) : filtres interactifs, légende, titre, type de graphique, taille ou position\n- Créer des widgets live ou générer un rapport téléchargeable (**PDF, Excel, Word, CSV**).`,
       toolBadges: [],
+    };
+  }
+
+  // 2a-1. On-Demand WhatsApp Business Dispatch Fallback (Messages & Reports/Documents to Staff or Explicit Numbers)
+  const promptPhones = extractRawPhoneNumbers(trimmed);
+  const lastAskedForWhatsAppPhone =
+    Boolean(lastAssistantMsg) &&
+    /(numéro whatsapp|numero whatsapp|whatsapp number|numéro du destinataire)/i.test(lastAssistantMsg!.content);
+  const isDirectWhatsAppRequest =
+    /(whatsapp|whtsapp|whtaspp|whats app)/i.test(q) ||
+    (promptPhones.length > 0 && (/(envoie|envoi|envoyer|send|transmet|partage|message|rapport|report|pdf|excel|word|csv)/i.test(q) || lastAskedForWhatsAppPhone));
+
+  if (isDirectWhatsAppRequest) {
+    const wantsDoc =
+      /(pdf|excel|xlsx|xls|word|docx|doc\b|csv|rapport|report|document|fichier|bilan|export|inventaire|synthèse|synthese|envoie[- ]?le|send it|ce rapport|this report)/i.test(
+        q
+      ) ||
+      (lastAskedForWhatsAppPhone && Boolean(lastGeneratedDoc));
+
+    if (wantsDoc) {
+      const r = await executeToolCall(
+        'send_whatsapp_document',
+        {
+          ...(promptPhones.length > 0 ? { recipients: promptPhones } : {}),
+          useLastDocument:
+            Boolean(lastGeneratedDoc) &&
+            (lastAskedForWhatsAppPhone ||
+              /(envoie[- ]?le|envoie[- ]?la|ce rapport|ce document|ce fichier|send it|send this|that report)/i.test(q)),
+        },
+        undefined
+      );
+      return {
+        reply: r.forceReply || r.confirmation || 'Opération WhatsApp terminée.',
+        toolBadges,
+        document: r.doc,
+        ...(whatsappDeliveries.length > 0 ? { whatsappDeliveries } : {}),
+      };
+    }
+
+    // Extract custom message body after ":", "disant", "saying", "pour lui dire", or quoted text
+    const quotedMsg = trimmed.match(/["«“]([^"»”]+)["»”]/);
+    const colonMsg = trimmed.match(/(?::|disant|saying|pour\s+(?:lui|leur)\s+dire(?:\s+que)?|message\s*:?)\s*(.+)$/i);
+    const extractedBody = (quotedMsg?.[1] || colonMsg?.[1] || '').trim();
+    const fallbackMessage =
+      extractedBody ||
+      `🏥 *${hospitalName} — Information Direction*\n\n${trimmed.replace(/(?:envoie|envoyer|send).*?(?:whatsapp|whtsapp|whtaspp)/gi, '').trim() || 'Notification transmise depuis SmartHosto.'}`;
+
+    const r = await executeToolCall(
+      'send_whatsapp_message',
+      {
+        ...(promptPhones.length > 0 ? { recipients: promptPhones } : {}),
+        message: fallbackMessage,
+      },
+      undefined
+    );
+    return {
+      reply: r.forceReply || r.confirmation || 'Opération WhatsApp terminée.',
+      toolBadges,
+      ...(whatsappDeliveries.length > 0 ? { whatsappDeliveries } : {}),
     };
   }
 

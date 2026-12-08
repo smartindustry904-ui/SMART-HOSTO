@@ -741,6 +741,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         toolBadges: res.toolBadges,
         document: res.document,
+        whatsappDeliveries: res.whatsappDeliveries,
       };
       setMessages((prev) => [...prev, aiMsg]);
     } finally {

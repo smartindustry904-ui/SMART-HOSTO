@@ -142,6 +142,22 @@ export interface StudioDocumentAttachment {
   hospitalName: string;
 }
 
+export interface StudioWhatsAppDelivery {
+  id: string;
+  recipientName: string;
+  recipientRole?: string;
+  phone: string;
+  type: 'message' | 'document';
+  filename?: string;
+  format?: StudioExportFormat;
+  previewText?: string;
+  success: boolean;
+  templateSent?: boolean;
+  metaMessageId?: string;
+  error?: string;
+  sentAt: string;
+}
+
 export interface StudioChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -150,4 +166,5 @@ export interface StudioChatMessage {
   targetWidgetTitle?: string;
   toolBadges?: string[];
   document?: StudioDocumentAttachment;
+  whatsappDeliveries?: StudioWhatsAppDelivery[];
 }

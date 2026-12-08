@@ -14,6 +14,9 @@ import {
   CheckCircle2,
   Database,
   Move,
+  MessageCircle,
+  AlertTriangle,
+  FileText,
 } from 'lucide-react';
 import {
   StudioChatMessage,
@@ -38,6 +41,7 @@ const SUGGESTIONS = [
   'Quel service a généré le plus de recettes ?',
   'Ajoute un graphique donut des examens labo',
   'Génère un rapport PDF des recettes du mois',
+  'Envoie le rapport PDF des recettes du mois sur WhatsApp au directeur',
   'Exporte le stock pharmacie en Excel',
 ];
 
@@ -76,6 +80,8 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
   const [input, setInput] = useState('');
   const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [waShareDocId, setWaShareDocId] = useState<string | null>(null);
+  const [waShareRecipient, setWaShareRecipient] = useState<string>('');
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 24 };
     try {
@@ -174,6 +180,13 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
 
   const loadingSteps = React.useMemo(() => {
     const q = String(activePrompt || '').toLowerCase();
+    if (/(whatsapp|whtsapp|whtaspp|whats app)/i.test(q)) {
+      return [
+        { title: 'Résolution du destinataire WhatsApp...', desc: 'Vérification du répertoire du personnel et du numéro cible' },
+        { title: 'Préparation du contenu / document...', desc: 'Assemblage du rapport ou message formaté depuis les données live' },
+        { title: 'Transmission via WhatsApp Business...', desc: 'Envoi sécurisé et journalisation dans le fil WhatsApp' },
+      ];
+    }
     if (/(pdf|excel|xlsx|word|docx|csv|rapport|export|télécharge)/i.test(q)) {
       return [
         { title: 'Lecture de la base temps réel...', desc: 'Collecte des données certifiées de l’établissement' },
@@ -329,7 +342,7 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
         {messages.length === 0 ? (
           <div className="space-y-3 py-2">
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 leading-relaxed">
-              Discutez librement, posez une question sur vos chiffres en direct, exportez un document (<strong>PDF, Excel, Word, CSV</strong>) ou demandez-moi de créer/modifier un widget sur votre canevas.
+              Discutez librement, interrogez vos chiffres en direct, exportez un document (<strong>PDF, Excel, Word, CSV</strong>), <strong>envoyez messages ou rapports sur WhatsApp</strong> (staff ou numéro), ou créez/modifiez vos widgets.
             </p>
             <div className="space-y-1.5">
               {SUGGESTIONS.map((s, i) => (
@@ -372,17 +385,33 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                   <RichAiMessageRenderer content={m.content} isDark={isDark} compact />
                 )}
 
-                {/* Human-friendly action badges (Diagramme créé, Document généré, etc.) */}
+                {/* Human-friendly action badges (Diagramme créé, Document généré, WhatsApp envoyé, etc.) */}
                 {m.toolBadges && m.toolBadges.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {m.toolBadges.map((b, i) => {
                       const isDiagram = /diagramme|indicateur|tableau|bloc/i.test(b);
+                      const isWhatsApp = /whatsapp/i.test(b);
+                      const isFail = /échec|echec|erreur/i.test(b);
                       return (
                         <span
                           key={i}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/14 border border-emerald-500/25 text-emerald-600 dark:text-emerald-300 text-[10.5px] font-bold"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-bold ${
+                            isFail
+                              ? 'bg-rose-500/14 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                              : isWhatsApp
+                              ? 'bg-emerald-500/18 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-emerald-500/14 border-emerald-500/25 text-emerald-600 dark:text-emerald-300'
+                          }`}
                         >
-                          {isDiagram ? <BarChart3 size={11} className="shrink-0" /> : <CheckCircle2 size={11} className="shrink-0" />}
+                          {isFail ? (
+                            <AlertTriangle size={11} className="shrink-0" />
+                          ) : isWhatsApp ? (
+                            <MessageCircle size={11} className="shrink-0" />
+                          ) : isDiagram ? (
+                            <BarChart3 size={11} className="shrink-0" />
+                          ) : (
+                            <CheckCircle2 size={11} className="shrink-0" />
+                          )}
                           <span>{b}</span>
                         </span>
                       );
@@ -390,45 +419,194 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
                   </div>
                 )}
 
-                {/* Interactive Download Card */}
+                {/* WhatsApp Business Delivery Status Cards */}
+                {m.whatsappDeliveries && m.whatsappDeliveries.length > 0 && (
+                  <div className="mt-2.5 space-y-2">
+                    {m.whatsappDeliveries.map((del) => (
+                      <div
+                        key={del.id}
+                        className={`p-2.5 rounded-2xl border flex items-start justify-between gap-2.5 shadow-xs ${
+                          del.success
+                            ? isDark
+                              ? 'bg-emerald-950/35 border-emerald-500/30'
+                              : 'bg-emerald-50/85 border-emerald-200'
+                            : isDark
+                            ? 'bg-rose-950/35 border-rose-500/30'
+                            : 'bg-rose-50/85 border-rose-200'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                              del.success
+                                ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                            }`}
+                          >
+                            {del.success ? <MessageCircle size={15} /> : <AlertTriangle size={15} />}
+                          </div>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11.5px] font-black text-slate-900 dark:text-white truncate">
+                                {del.recipientName}
+                              </span>
+                              {del.recipientRole && (
+                                <span className="px-1.5 py-0.2 rounded-md bg-slate-500/15 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 uppercase">
+                                  {del.recipientRole}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                              WhatsApp • {del.phone} • {del.sentAt}
+                            </p>
+                            {del.type === 'document' && del.filename && (
+                              <p className="text-[10.5px] font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 truncate max-w-full">
+                                <FileText size={11} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                <span className="truncate">{del.filename}</span>
+                              </p>
+                            )}
+                            {del.type === 'message' && del.previewText && (
+                              <p className="text-[10.5px] text-slate-600 dark:text-slate-300 line-clamp-2 italic">
+                                « {del.previewText} »
+                              </p>
+                            )}
+                            {!del.success && del.error && (
+                              <p className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-300">
+                                {del.error}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[9.5px] font-black uppercase ${
+                              del.success
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-rose-600 text-white'
+                            }`}
+                          >
+                            {del.success ? 'Envoyé ✓' : 'Échec'}
+                          </span>
+                          {del.success && del.templateSent && (
+                            <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                              Modèle 24h ✓
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Interactive Download + Quick WhatsApp Share Card */}
                 {m.document && (
                   <div
-                    className={`mt-3 p-3 rounded-2xl border flex items-center justify-between gap-3 shadow-xs ${
+                    className={`mt-3 p-3 rounded-2xl border space-y-2.5 shadow-xs ${
                       isDark
                         ? 'bg-[#0b1222] border-blue-400/30'
                         : 'bg-white border-blue-200/90'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-9 h-9 rounded-xl text-[10px] font-black uppercase flex items-center justify-center shrink-0 ${
-                          m.document.format === 'pdf'
-                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/25'
-                            : m.document.format === 'xlsx' || m.document.format === 'csv'
-                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25'
-                            : 'bg-blue-500/15 text-blue-600 dark:text-sky-300 border border-blue-500/25'
-                        }`}
-                      >
-                        {m.document.format}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[11.5px] font-black truncate text-slate-900 dark:text-white">
-                          {m.document.title}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-semibold truncate">
-                          {m.document.periodLabel || 'Données live'}
-                          {m.document.rows?.length ? ` • ${m.document.rows.length} lignes` : ''}
-                        </p>
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-xl text-[10px] font-black uppercase flex items-center justify-center shrink-0 ${
+                            m.document.format === 'pdf'
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/25'
+                              : m.document.format === 'xlsx' || m.document.format === 'csv'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25'
+                              : 'bg-blue-500/15 text-blue-600 dark:text-sky-300 border border-blue-500/25'
+                          }`}
+                        >
+                          {m.document.format}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[11.5px] font-black truncate text-slate-900 dark:text-white">
+                            {m.document.title}
+                          </p>
+                          <p className="text-[10px] text-slate-400 font-semibold truncate">
+                            {m.document.periodLabel || 'Données live'}
+                            {m.document.rows?.length ? ` • ${m.document.rows.length} lignes` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (waShareDocId === m.document!.id) {
+                              setWaShareDocId(null);
+                            } else {
+                              setWaShareDocId(m.document!.id);
+                              setWaShareRecipient('');
+                            }
+                          }}
+                          title="Envoyer ce document sur WhatsApp (staff ou numéro)"
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors border ${
+                            waShareDocId === m.document.id
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : isDark
+                              ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          <MessageCircle size={13} />
+                          <span className="hidden sm:inline">WhatsApp</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadStudioDocument(m.document!)}
+                          className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                        >
+                          <FileDown size={13} />
+                          <span>Télécharger</span>
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => downloadStudioDocument(m.document!)}
-                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm"
-                    >
-                      <FileDown size={13} />
-                      <span>Télécharger</span>
-                    </button>
+
+                    {waShareDocId === m.document.id && (
+                      <div
+                        className={`pt-2 border-t flex items-center gap-1.5 ${
+                          isDark ? 'border-white/10' : 'border-slate-200/80'
+                        }`}
+                      >
+                        <input
+                          type="text"
+                          value={waShareRecipient}
+                          onChange={(e) => setWaShareRecipient(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && waShareRecipient.trim() && !isThinking) {
+                              e.preventDefault();
+                              const target = waShareRecipient.trim();
+                              setWaShareDocId(null);
+                              setWaShareRecipient('');
+                              submit(`Envoie le document "${m.document!.title}" sur WhatsApp à ${target}`);
+                            }
+                          }}
+                          placeholder="Nom du staff (ex: caissier) ou numéro (+237...)"
+                          className={`flex-1 h-8 px-2.5 rounded-lg text-[11px] font-medium border outline-none ${
+                            isDark
+                              ? 'bg-[#1b2436] border-white/15 text-white placeholder:text-slate-400 focus:border-emerald-400'
+                              : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          disabled={!waShareRecipient.trim() || isThinking}
+                          onClick={() => {
+                            const target = waShareRecipient.trim();
+                            if (!target || isThinking) return;
+                            setWaShareDocId(null);
+                            setWaShareRecipient('');
+                            submit(`Envoie le document "${m.document!.title}" sur WhatsApp à ${target}`);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Send size={11} />
+                          <span>Envoyer</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -509,7 +687,7 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
             placeholder={
               targetWidget
                 ? `Modifier "${targetWidget.title}" (ex: passe en donut, 100%)...`
-                : 'Question live, rapport PDF/Excel, ou créer un widget...'
+                : 'Question live, rapport PDF/Excel, envoi WhatsApp ou widget...'
             }
             className={`flex-1 h-10 px-3 rounded-lg text-xs font-medium border outline-none ${
               isDark
