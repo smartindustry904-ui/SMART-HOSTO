@@ -71,6 +71,7 @@ interface PartenairesProps {
   user?: any;
   onBackToDashboard: () => void;
   theme: 'light' | 'dark';
+  embedded?: boolean;
 }
 
 interface CatalogActOption {
@@ -92,7 +93,7 @@ const TYPE_BADGE: Record<PartenaireType, string> = {
 
 const fmtCFA = (v: number) => `${Math.round(v || 0).toLocaleString('fr-FR')} FCFA`;
 
-const Partenaires: React.FC<PartenairesProps> = ({ user, onBackToDashboard, theme }) => {
+const Partenaires: React.FC<PartenairesProps> = ({ user, onBackToDashboard, theme, embedded = false }) => {
   const isDark = theme === 'dark';
   const { establishment } = useSettings();
   const { services: hospitalServices } = useHospitalServices();
@@ -760,7 +761,7 @@ Liste consolidée des passages enregistrés sous cette convention (${detailData.
   };
 
   return (
-    <div className={`h-screen md:h-[calc(100vh-8px)] flex flex-col overflow-hidden p-3 sm:p-5 font-sans ${isDark ? 'bg-transparent text-zinc-100' : 'bg-transparent text-slate-900'}`}>
+    <div className={`${embedded ? 'w-full flex flex-col space-y-3' : 'h-screen md:h-[calc(100vh-8px)] flex flex-col overflow-hidden p-3 sm:p-5'} font-sans ${isDark ? 'bg-transparent text-zinc-100' : 'bg-transparent text-slate-900'}`}>
       {toast && (
         <div
           className={`fixed top-5 right-5 z-[200] px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2 ${
@@ -772,7 +773,61 @@ Liste consolidée des passages enregistrés sous cette convention (${detailData.
         </div>
       )}
 
-      {/* Compact 52px Header */}
+      {/* Header: Compact inline bar when embedded in Paramètres, full MicroHeader when standalone */}
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-white/10">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <Handshake size={18} />
+            </div>
+            <div>
+              <h2 className="text-base font-black tracking-tight">
+                {selectedPartner ? `Partenaire : ${selectedPartner.nom}` : 'Partenaires & Conventions'}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                Assurances, entreprises, ONG, règles d&apos;avantages (%) & statistiques
+              </p>
+            </div>
+          </div>
+          {selectedPartner ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedPartnerId(null)}
+                data-guide-title="Retour à la Liste des Partenaires"
+                data-guide-desc="Revient à la vue globale de tous les partenaires et conventions de l'établissement."
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                  isDark ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <ArrowLeft size={13} />
+                <span>Retour aux partenaires</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openEditModal(selectedPartner, 2)}
+                data-guide-title="Modifier les Règles d'Avantages"
+                data-guide-desc="Ouvre directement la matrice des pourcentages par module et par acte pour ce partenaire."
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Percent size={13} />
+                <span>Modifier les règles</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              data-guide-title="Nouveau Partenaire / Convention"
+              data-guide-desc="Crée une nouvelle convention (Assurance, Entreprise, ONG, Mutuelle) avec ses règles de réduction ou prise en charge (%)."
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              <Plus size={14} />
+              <span>Nouveau Partenaire</span>
+            </button>
+          )}
+        </div>
+      ) : (
       <MicroHeader
         icon={Handshake}
         breadcrumbs={
@@ -827,9 +882,10 @@ Liste consolidée des passages enregistrés sous cette convention (${detailData.
           )
         }
       />
+      )}
 
       {/* MAIN BODY */}
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-3 space-y-4">
+      <main className={`${embedded ? 'space-y-4' : 'flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-3 space-y-4'}`}>
         {!selectedPartner ? (
           <>
             {/* Compact Filter Bar */}

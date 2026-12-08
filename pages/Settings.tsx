@@ -63,14 +63,16 @@ import { ImageUpload } from '../components/common/ImageUpload';
 import { StaffPerformanceModal } from '../components/profile/StaffPerformanceModal';
 import { AppearanceSettings } from './settings/AppearanceSettings';
 import { LicenseSettings } from './settings/LicenseSettings';
+import Partenaires from './Partenaires';
+import { isModuleActiveAndAvailable } from '../src/config/modules';
 import { db, sanitizeData, handleFirestoreError, OperationType } from '../src/firebase';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, query, orderBy, where, addDoc, updateDoc, getDocs, limit, getDoc } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { seedCommonReferentials } from '../src/utils/seedReferentials';
 
 interface SettingsProps {
-  activeTab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence';
-  setActiveTab: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence') => void;
+  activeTab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence' | 'partenaires';
+  setActiveTab: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence' | 'partenaires') => void;
   user: User | null;
   onBackToDashboard?: () => void;
   theme?: 'light' | 'dark';
@@ -1052,6 +1054,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     cashier_settings: 'Caisse',
     services: 'Services',
     protocols: 'Protocoles',
+    partenaires: 'Partenaires & Conventions',
     whatsapp_agent: 'WhatsApp'
   };
 
@@ -1084,6 +1087,9 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               { id: 'establishment', label: 'Établissement', guideTitle: 'Identité de l’Établissement', guideDesc: 'Nom, logo, coordonnées, devise et informations affichées sur les reçus et bulletins PDF.' },
               { id: 'cashier_settings', label: 'Caisse', guideTitle: 'Paramètres Caisse & Modes de Paiement', guideDesc: 'Configurez les modes d’encaissement (Espèces, Mobile Money, Assurance, Carte) et règles de remise.' },
               { id: 'protocols', label: 'Protocoles', guideTitle: 'Protocoles Cliniques', guideDesc: 'Modèles de prescriptions, protocoles de soins et consignes médicales standardisées.' },
+              ...(isModuleActiveAndAvailable(Role.PARTENAIRES, services, establishment)
+                ? [{ id: 'partenaires', label: '🤝 Partenaires', guideTitle: 'Partenaires & Conventions', guideDesc: 'Gérez vos assurances, entreprises, ONG, règles d’avantages (%) par module/acte et statistiques.' }]
+                : []),
               { id: 'appearance', label: '🎨 Thèmes', guideTitle: 'Apparence, Polices & Mode Fêtes', guideDesc: 'Personnalisez la typographie, la taille des icônes de navigation et le thème saisonnier.' },
               { id: 'licence', label: '💳 Licence', guideTitle: 'Licence & Abonnement SaaS', guideDesc: 'Consultez la validité de votre licence, le quota d’utilisateurs et l’historique d’abonnement.' },
               { id: 'whatsapp_agent', label: '💬 WhatsApp', guideTitle: 'Agent WhatsApp IA & Analyste BI', guideDesc: 'Configurez l’assistant WhatsApp Business, les rappels RDV et discutez avec l’Analyste BI temps réel.' }
@@ -1124,6 +1130,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
           {activeTab === 'licence' && (
             <LicenseSettings user={user} establishment={establishment} usersCount={users.length} />
+          )}
+
+          {activeTab === 'partenaires' && (
+            <Partenaires user={user} onBackToDashboard={onBackToDashboard || (() => {})} theme={theme} embedded />
           )}
 
           {activeTab === 'users' && (

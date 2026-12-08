@@ -84,8 +84,8 @@ interface SidebarProps {
   onToggleLock: () => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
-  activeSettingsTab?: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'hospitalization' | 'whatsapp_agent';
-  setActiveSettingsTab?: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'hospitalization' | 'whatsapp_agent') => void;
+  activeSettingsTab?: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'hospitalization' | 'whatsapp_agent' | 'partenaires';
+  setActiveSettingsTab?: (tab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'hospitalization' | 'whatsapp_agent' | 'partenaires') => void;
   activeMaternityTab?: MaternitySubMenu;
   setActiveMaternityTab?: (tab: MaternitySubMenu) => void;
   activeConsultationTab?: ConsultationSubMenu;
@@ -158,7 +158,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: Role.PHARMACY, icon: Pill, label: 'Pharmacie', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.PHARMACY] },
     { id: Role.CASHIER, icon: CreditCard, label: 'Caisse & Facturation', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.CASHIER, Role.ACCOUNTANT] },
     { id: Role.ACCOUNTANT, icon: TrendingUp, label: 'Gestion & Compta', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.ACCOUNTANT] },
-    { id: Role.PARTENAIRES, icon: Handshake, label: 'Partenaires', access: [Role.ADMIN, Role.SUPER_ADMIN, Role.RECEPTION, Role.CASHIER, Role.ACCOUNTANT] },
     { id: 'SETTING', icon: Settings, label: 'Paramétrage', access: [Role.ADMIN, Role.SUPER_ADMIN], special: true },
   ];
 
@@ -178,6 +177,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'establishment', label: 'Établissement', icon: Settings },
     { id: 'cashier_settings', label: 'Paramètres de la caisse', icon: CreditCard },
     { id: 'protocols', label: 'Catalogue Protocoles', icon: FileText },
+    { id: 'partenaires', label: 'Partenaires', icon: Handshake },
     { id: 'appearance', label: 'Thèmes & Couleurs', icon: Palette },
     { id: 'whatsapp_agent', label: 'WhatsApp', icon: MessageSquare },
   ];

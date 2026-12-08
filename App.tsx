@@ -85,7 +85,7 @@ const App: React.FC = () => {
       setIsSidebarExpanded(true);
     }
   }, [isSidebarLocked]);
-  const [activeSettingsTab, setActiveSettingsTab] = useState<'users' | 'roles' | 'establishment' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'appearance' | 'licence'>('users');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'users' | 'roles' | 'establishment' | 'referentials' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'appearance' | 'licence' | 'partenaires'>('users');
   const [activeMaternityTab, setActiveMaternityTab] = useState<MaternitySubMenu>('waiting_room');
   const [activeConsultationTab, setActiveConsultationTab] = useState<ConsultationSubMenu>('WAITING_ROOM');
   const [activeEmergencyTab, setActiveEmergencyTab] = useState<EmergencySubMenu>('patients');

@@ -308,6 +308,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
   const authorizedModules = useMemo<CanonicalModule[]>(() => {
     return CANONICAL_MODULES.filter((m) => {
       if (m.role === Role.SUPER_ADMIN || m.id === 'super_admin') return false;
+      if (m.role === Role.PARTENAIRES || m.id === 'partenaires') return false;
       if (m.status !== 'IMPLEMENTED') return false;
       if (!isModuleActiveAndAvailable(m.role, services, establishment)) return false;
       return isUserAuthorizedForModule(user, m.role, customRoles);
