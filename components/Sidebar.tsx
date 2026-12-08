@@ -442,7 +442,11 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
         
         {/* Navigation Items */}
-        <nav className={`flex-1 ${isExpanded ? 'px-2.5 items-stretch' : 'px-1.5 items-center w-full'} space-y-1 overflow-y-auto no-scrollbar py-1 relative z-10 flex flex-col transition-all`}>
+        <nav
+          data-guide-title="Barre de Navigation Latérale"
+          data-guide-desc="Accédez rapidement à tous vos modules hospitaliers autorisés (Accueil, Consultations, Urgences, Labo, Pharmacie, Caisse, Paramètres) ainsi qu'à vos Pages Studio IA."
+          className={`flex-1 ${isExpanded ? 'px-2.5 items-stretch' : 'px-1.5 items-center w-full'} space-y-1 overflow-y-auto no-scrollbar py-1 relative z-10 flex flex-col transition-all`}
+        >
           {currentRole === 'DASHBOARD' ? (
             filteredItems.map((item) => {
               const alertInfo = getModuleAlertInfo(item.id);
@@ -612,7 +616,11 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Dedicated "Pages Studio IA" Section in Sidebar */}
           {canSeeStudioPages && studioPages.length > 0 && (
-            <div className="pt-2 mt-1 w-full flex flex-col gap-1">
+            <div
+              data-guide-title="Pages Studio IA Personnalisées"
+              data-guide-desc="Retrouvez et ouvrez en 1 clic toutes les pages analytiques personnalisées créées dans le Mode Studio IA."
+              className="pt-2 mt-1 w-full flex flex-col gap-1"
+            >
               <div className={`h-[1px] mb-1 transition-all ${isExpanded ? 'w-full' : 'w-8 mx-auto'} ${theme === 'dark' || isFestive ? 'bg-white/12' : 'bg-slate-200'}`} />
               {isExpanded ? (
                 <div className="px-2.5 pb-0.5 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-sky-400">

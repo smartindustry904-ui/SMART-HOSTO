@@ -275,6 +275,8 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
       <div
         onPointerDown={handleDragPointerDown}
         style={{ touchAction: 'none' }}
+        data-guide-title="Assistant Studio IA Flottant & Déplaçable"
+        data-guide-desc="Glissez cette barre pour déplacer l'assistant dans n'importe quel coin de l'écran. Posez vos questions live, générez des rapports PDF/Excel ou créez/modifiez vos widgets."
         title="Glisser cette barre pour déplacer l'assistant vers n'importe quel coin de l'écran"
         className={`px-4 py-3 bg-gradient-to-r from-[#0067d5] to-[#0078d4] text-white flex items-center justify-between gap-2 shrink-0 select-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'

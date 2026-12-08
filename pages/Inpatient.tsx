@@ -255,6 +255,8 @@ const Inpatient: React.FC<InpatientProps> = ({
             {/* 1. Lits d'hospitalisation */}
             <button
               onClick={() => handleTabChange('beds')}
+              data-guide-title="Plan des Lits & Chambres"
+              data-guide-desc="Vue globale de tous les lits par chambre et standing (VIP, Privé, Commune) avec statut libre/occupé en temps réel."
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
                 currentTab === 'beds'
                   ? 'bg-blue-600 text-white shadow-xs'
@@ -271,6 +273,8 @@ const Inpatient: React.FC<InpatientProps> = ({
             {activeBedForWorkspace && (
               <button
                 onClick={() => handleTabChange('patient_bed')}
+                data-guide-title="Dossier Lit de Patient"
+                data-guide-desc="Suivi complet du séjour hospitalier : pancarte infirmière, constantes, prescriptions, examens labo et facturation séjour."
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
                   currentTab === 'patient_bed'
                     ? 'bg-blue-600 text-white shadow-xs'
@@ -287,6 +291,8 @@ const Inpatient: React.FC<InpatientProps> = ({
             {/* 3. Demandes d'admission */}
             <button
               onClick={() => handleTabChange('requests')}
+              data-guide-title="Demandes d'Admission"
+              data-guide-desc="Patients orientés depuis les Consultations, Urgences ou Maternité en attente d'affectation d'un lit."
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all relative cursor-pointer ${
                 currentTab === 'requests'
                   ? 'bg-amber-500 text-white shadow-xs'
@@ -302,6 +308,8 @@ const Inpatient: React.FC<InpatientProps> = ({
             {/* 4. Historique des séjours */}
             <button
               onClick={() => handleTabChange('history')}
+              data-guide-title="Historique des Séjours"
+              data-guide-desc="Archives complètes des patients sortis d'hospitalisation avec durée de séjour, médecin référent et compte-rendu."
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
                 currentTab === 'history'
                   ? 'bg-blue-600 text-white shadow-xs'
@@ -318,6 +326,8 @@ const Inpatient: React.FC<InpatientProps> = ({
             <button
               onClick={() => handleOpenAdmissionModal()}
               disabled={availableBeds.length === 0}
+              data-guide-title="Nouvelle Admission / Occuper un Lit"
+              data-guide-desc="Ouvre le formulaire d'admission pour installer un patient dans un lit libre et déclencher le suivi hospitalier."
               className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3.5 py-1.5 rounded-xl font-semibold text-xs shadow-xs transition-all cursor-pointer ml-1"
             >
               <Plus size={14} />
@@ -328,7 +338,11 @@ const Inpatient: React.FC<InpatientProps> = ({
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-2">
+      <main
+        data-guide-title="Espace Hospitalisation"
+        data-guide-desc="Zone interactive d'occupation des lits, gestion des admissions et suivi clinique quotidien des patients hospitalisés."
+        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-2"
+      >
         
         {/* VIEW 1: BEDS OVERVIEW (Lits disponibles & Lits occupés) */}
         {currentTab === 'beds' && (

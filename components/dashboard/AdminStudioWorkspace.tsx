@@ -830,7 +830,11 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           </span>
 
           {/* Multi-Page Switcher Tabs with Inline Rename */}
-          <div className="flex flex-wrap items-center gap-1 pl-1">
+          <div
+            data-guide-title="Onglets Multi-Pages Studio IA"
+            data-guide-desc="Basculez entre vos différentes pages de tableau de bord, double-cliquez sur un onglet pour le renommer ou cliquez sur + Page pour en créer une nouvelle."
+            className="flex flex-wrap items-center gap-1 pl-1"
+          >
             {pages.map((p) => {
               const isActive = p.id === (activePage?.id || activePageId);
               const isEditing = editingPageId === p.id;
@@ -934,6 +938,8 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => persistWidgets(buildClonedStandardWidgets())}
+            data-guide-title="Réinitialiser la Page Studio"
+            data-guide-desc="Restaure les widgets standards (Recettes, Passages, Lits, Labo, Graphique & Stock) sur la page active."
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
               isDark ? 'bg-white/5 border-white/12 text-slate-300 hover:text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
             }`}
@@ -1104,7 +1110,11 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-12 gap-4 items-stretch">
+        <div
+          data-guide-title="Canevas Live 12 Colonnes (Studio IA)"
+          data-guide-desc="Glissez-déposez vos widgets pour les réorganiser, cliquez sur Cibler (🎯) pour modifier un widget via l'IA (couleurs, filtres, conversion en carte/tableau/graphique)."
+          className="grid grid-cols-12 gap-4 items-stretch"
+        >
           {widgets.map((w) => (
             <StudioWidgetCard
               key={w.id}

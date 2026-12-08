@@ -273,14 +273,16 @@ const Lab: React.FC<LabProps> = ({
         actions={
           <div className="flex items-center gap-1.5 overflow-x-auto">
             {[
-              { id: 'dashboard', label: 'Dashboard' },
-              { id: 'demandes', label: `Prélèvements (${stage1Count})` },
-              { id: 'resultats', label: `Saisie & Analyse (${stage2Count})` },
-              { id: 'rapports', label: `Résultats Publiés (${stage3Count})` }
+              { id: 'dashboard', label: 'Dashboard', guideTitle: 'Tableau de Bord Laboratoire', guideDesc: 'Vue synthétique en temps réel des prélèvements en attente, analyses en cours et résultats publiés.' },
+              { id: 'demandes', label: `Prélèvements (${stage1Count})`, guideTitle: 'Stage 1 — Prélèvements', guideDesc: 'Demandes d’examens prescrits en attente de vérification caisse et de prélèvement biologique.' },
+              { id: 'resultats', label: `Saisie & Analyse (${stage2Count})`, guideTitle: 'Stage 2 — Saisie & Analyse', guideDesc: 'Saisie des résultats d’analyses biologiques, valeurs de référence et validation technique.' },
+              { id: 'rapports', label: `Résultats Publiés (${stage3Count})`, guideTitle: 'Stage 3 — Résultats Publiés', guideDesc: 'Bulletins d’examens validés, imprimables et immédiatement consultables par les médecins.' }
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
+                data-guide-title={tab.guideTitle}
+                data-guide-desc={tab.guideDesc}
                 className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
                   activeTab === tab.id
                     ? 'bg-blue-600 text-white shadow-xs'
@@ -340,7 +342,11 @@ const Lab: React.FC<LabProps> = ({
               ]}
             >
               {/* Recent Lab Requests Table */}
-              <div className="bg-white rounded-[40px] border border-slate-200 shadow-sm overflow-hidden mt-8">
+              <div
+                data-guide-title="Dernières Demandes d'Examens"
+                data-guide-desc="Flux en direct des prescriptions de laboratoire avec statut de priorité (urgent/normal) et accès rapide au traitement."
+                className="bg-white rounded-[40px] border border-slate-200 shadow-sm overflow-hidden mt-8"
+              >
                 <div className="p-8 border-b bg-slate-50/50 flex justify-between items-center">
                   <h3 className="font-black text-[10px] uppercase tracking-widest italic flex items-center gap-2">
                     <ClipboardList size={16} /> Dernières Demandes (Temps Réel)

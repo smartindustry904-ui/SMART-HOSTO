@@ -532,6 +532,8 @@ const Emergency: React.FC<EmergencyProps> = ({
             {/* Tab: Patients aux urgences */}
             <button
               onClick={() => setActiveMenu('patients')}
+              data-guide-title="File Active des Urgences"
+              data-guide-desc="Liste en temps réel de tous les patients en cours de prise en charge aux urgences, triés par gravité (Rouge, Orange, Jaune, Vert)."
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer ${
                 activeMenu === 'patients'
                   ? 'bg-rose-600 text-white shadow-xs'
@@ -553,6 +555,8 @@ const Emergency: React.FC<EmergencyProps> = ({
             {selectedEncounter && (
               <button
                 onClick={() => setActiveMenu('prise_en_charge')}
+                data-guide-title="Espace Prise en Charge Urgences"
+                data-guide-desc="Dossier clinique d'urgence du patient sélectionné : constantes vitales, actes, examens labo, suivi et autorisation de sortie ou transfert."
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer ${
                   activeMenu === 'prise_en_charge'
                     ? 'bg-rose-600 text-white shadow-xs'
@@ -574,6 +578,8 @@ const Emergency: React.FC<EmergencyProps> = ({
             {/* Tab: Historique */}
             <button
               onClick={() => setActiveMenu('historique')}
+              data-guide-title="Historique des Urgences"
+              data-guide-desc="Archives consultables de tous les passages urgences clôturés (sorties, hospitalisations ou transferts)."
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer ${
                 activeMenu === 'historique'
                   ? 'bg-rose-600 text-white shadow-xs'
@@ -595,7 +601,11 @@ const Emergency: React.FC<EmergencyProps> = ({
       />
 
       {/* Main Container */}
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-2">
+      <main
+        data-guide-title="Espace Opérationnel Urgences"
+        data-guide-desc="Zone principale de triage, de surveillance clinique et de coordination avec le laboratoire, la pharmacie et l'hospitalisation."
+        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-2"
+      >
         {activeMenu === 'patients' && (
           <PatientsListTab
             patients={encounters}

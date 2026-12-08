@@ -1076,21 +1076,23 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         actions={
           <div className="flex items-center gap-1.5 overflow-x-auto max-w-full min-w-0 scrollbar-hide">
             {[
-              { id: 'users', label: 'Utilisateurs & RH' },
-              { id: 'roles', label: 'Rôles' },
-              { id: 'hospitalisation', label: '🛏️ Chambres & Lits' },
-              { id: 'referentials', label: 'Référentiels' },
-              { id: 'services', label: 'Services & Tarification' },
-              { id: 'establishment', label: 'Établissement' },
-              { id: 'cashier_settings', label: 'Caisse' },
-              { id: 'protocols', label: 'Protocoles' },
-              { id: 'appearance', label: '🎨 Thèmes' },
-              { id: 'licence', label: '💳 Licence' },
-              { id: 'whatsapp_agent', label: '💬 WhatsApp' }
+              { id: 'users', label: 'Utilisateurs & RH', guideTitle: 'Utilisateurs & Comptes RH', guideDesc: 'Créez, modifiez ou désactivez les comptes du personnel hospitalier avec mots de passe sécurisés PBKDF2.' },
+              { id: 'roles', label: 'Rôles', guideTitle: 'Rôles & Permissions RBAC', guideDesc: 'Définissez les permissions fines d’accès à chaque module clinique, technique ou financier.' },
+              { id: 'hospitalisation', label: '🛏️ Chambres & Lits', guideTitle: 'Configuration Chambres & Lits', guideDesc: 'Paramétrez les pavillons, chambres, standings (VIP, Privé, Commune) et tarifs journaliers.' },
+              { id: 'referentials', label: 'Référentiels', guideTitle: 'Référentiels Médicaux & Examens', guideDesc: 'Catalogue des actes médicaux, examens de laboratoire, constantes et nomenclatures.' },
+              { id: 'services', label: 'Services & Tarification', guideTitle: 'Services & Grille Tarifaire', guideDesc: 'Activez les services de l’hôpital et configurez les prix unitaires de chaque prestation.' },
+              { id: 'establishment', label: 'Établissement', guideTitle: 'Identité de l’Établissement', guideDesc: 'Nom, logo, coordonnées, devise et informations affichées sur les reçus et bulletins PDF.' },
+              { id: 'cashier_settings', label: 'Caisse', guideTitle: 'Paramètres Caisse & Modes de Paiement', guideDesc: 'Configurez les modes d’encaissement (Espèces, Mobile Money, Assurance, Carte) et règles de remise.' },
+              { id: 'protocols', label: 'Protocoles', guideTitle: 'Protocoles Cliniques', guideDesc: 'Modèles de prescriptions, protocoles de soins et consignes médicales standardisées.' },
+              { id: 'appearance', label: '🎨 Thèmes', guideTitle: 'Apparence, Polices & Mode Fêtes', guideDesc: 'Personnalisez la typographie, la taille des icônes de navigation et le thème saisonnier.' },
+              { id: 'licence', label: '💳 Licence', guideTitle: 'Licence & Abonnement SaaS', guideDesc: 'Consultez la validité de votre licence, le quota d’utilisateurs et l’historique d’abonnement.' },
+              { id: 'whatsapp_agent', label: '💬 WhatsApp', guideTitle: 'Agent WhatsApp IA & Analyste BI', guideDesc: 'Configurez l’assistant WhatsApp Business, les rappels RDV et discutez avec l’Analyste BI temps réel.' }
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
+                data-guide-title={tab.guideTitle}
+                data-guide-desc={tab.guideDesc}
                 className={`px-2.5 py-1 rounded-xl font-bold text-xs transition-all shrink-0 cursor-pointer ${
                   activeTab === tab.id
                     ? tab.id === 'whatsapp_agent'
@@ -1127,7 +1129,11 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           {activeTab === 'users' && (
             <div className="space-y-6">
               {/* QUOTA TRACKER (SOFT LOCK & UP-SELL) */}
-              <div className="bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 border border-slate-700/60 rounded-3xl p-5 text-white shadow-xl relative overflow-hidden">
+              <div
+                data-guide-title="Suivi du Quota Utilisateurs"
+                data-guide-desc="Affiche en temps réel le nombre de comptes employés actifs par rapport à la capacité incluse dans votre licence."
+                className="bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 border border-slate-700/60 rounded-3xl p-5 text-white shadow-xl relative overflow-hidden"
+              >
                 <div className={`absolute top-0 right-0 w-80 h-80 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20 ${
                   isQuotaReached ? 'bg-rose-500/15' : quotaPercentage >= 80 ? 'bg-amber-500/15' : 'bg-blue-500/10'
                 }`} />

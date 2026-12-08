@@ -456,6 +456,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
 
           <button
             onClick={onBackToDashboard}
+            data-guide-title="Déconnexion Super Admin"
+            data-guide-desc="Ferme la session du Centre de Contrôle multi-tenant et retourne à l'écran de connexion."
             className="px-3 py-1.5 bg-[#181c2c] hover:bg-rose-600/25 text-slate-200 hover:text-rose-200 border border-white/15 hover:border-rose-500/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.4),inset_0_1px_0_0_rgba(255,255,255,0.14)]"
             title="Quitter la session d'administration"
           >
@@ -493,6 +495,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
                       setTargetClinicForServices(null);
                     }
                   }}
+                  data-guide-title={`Super Admin — ${item.label}`}
+                  data-guide-desc={`Ouvre la section ${item.label} du Centre de Contrôle pour piloter les établissements, licences et services SaaS.`}
                   className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between text-left cursor-pointer group ${
                     isActive 
                       ? 'bg-gradient-to-b from-rose-500 to-rose-700 text-white shadow-[0_6px_16px_rgba(225,29,72,0.4),inset_0_1px_0_0_rgba(255,255,255,0.3)] border border-rose-400/40' 
@@ -518,7 +522,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
 
           {/* Bottom Card in Sidebar */}
           <div className="p-3 border-t border-white/10">
-            <div className="p-3 bg-[#141826] border border-white/12 rounded-xl text-[11px] text-slate-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]">
+            <div
+              data-guide-title="Portefeuille Établissements Multi-Tenant"
+              data-guide-desc="Synthèse du nombre total d'hôpitaux/cliniques hébergés sur la plateforme avec isolation stricte des données par tenant."
+              className="p-3 bg-[#141826] border border-white/12 rounded-xl text-[11px] text-slate-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]"
+            >
               <div className="flex items-center justify-between mb-1">
                 <span className="font-bold text-white">Portefeuille Clients</span>
                 <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/30 font-black text-rose-300 text-[10px]">{clinics.length}</span>

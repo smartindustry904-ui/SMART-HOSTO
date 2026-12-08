@@ -568,6 +568,8 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
 
             <button
               onClick={toggleTheme}
+              data-guide-title="Mode Clair / Mode Sombre"
+              data-guide-desc="Bascule instantanément l'interface entre le thème clair de jour et le thème sombre de nuit."
               className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors border cursor-pointer ${
                 isDarkOrFestive
                   ? 'bg-white/[0.05] text-amber-300 border-white/[0.1] hover:bg-white/[0.1]'
@@ -578,7 +580,10 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
-            <div className={`flex items-center gap-0.5 p-0.5 rounded-lg border ${
+            <div
+              data-guide-title="Sélecteur de Langue (FR / EN)"
+              data-guide-desc="Change la langue d'affichage du portail d'accueil entre Français et Anglais."
+              className={`flex items-center gap-0.5 p-0.5 rounded-lg border ${
               isDarkOrFestive ? 'bg-white/[0.05] border-white/[0.1]' : 'bg-slate-100/80 border-slate-200'
             }`}>
               <button
@@ -709,6 +714,8 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
               {/* Top-Right Executive AI Card */}
               <div
                 onClick={() => setShowLogin(true)}
+                data-guide-title="Copilote Direction IA"
+                data-guide-desc="Aperçu du Studio BI IA intégré : tableaux de bord temps réel, graphiques live et rapports exécutifs PDF/Excel."
                 className={`group rounded-2xl p-6 flex items-center justify-between gap-4 border cursor-pointer transition-colors min-h-[175px] ${
                   isDarkOrFestive
                     ? 'bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.08]'

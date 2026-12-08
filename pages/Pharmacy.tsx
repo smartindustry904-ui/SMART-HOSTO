@@ -791,7 +791,10 @@ const Pharmacy: React.FC<PharmacyProps> = ({
           <div className="flex items-center gap-2">
             {/* Session indicator */}
             {activeSession ? (
-              <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+              <div
+                data-guide-title="Session Caisse Pharmacie"
+                data-guide-desc="Indique que la caisse officine est ouverte. Permet de clôturer la session et d'éditer l'arrêté de caisse."
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
                 theme === 'dark' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'
               }`}>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -804,7 +807,10 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                 </button>
               </div>
             ) : (
-              <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+              <div
+                data-guide-title="Ouverture Caisse Pharmacie"
+                data-guide-desc="Ouvrez une session de caisse pharmacie avec fond de caisse initial avant d'encaisser les ordonnances ou ventes directes."
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
                 theme === 'dark' ? 'bg-amber-500/10 border-amber-500/30' : 'bg-amber-50 border-amber-200'
               }`}>
                 <span className="w-2 h-2 rounded-full bg-amber-500" />
@@ -821,14 +827,16 @@ const Pharmacy: React.FC<PharmacyProps> = ({
             {/* Quick tab switcher */}
             <div className="hidden md:flex items-center gap-1.5">
               {[
-                { id: 'dashboard', label: 'Dashboard' },
-                { id: 'prescriptions', label: `Ordonnances (${pendingPrescriptions.length})` },
-                { id: 'sales', label: 'Vente Directe' },
-                { id: 'history', label: 'Historique' }
+                { id: 'dashboard', label: 'Dashboard', guideTitle: 'Tableau de Bord Pharmacie', guideDesc: 'KPIs temps réel : ordonnances en attente, délivrances du jour, ruptures et alertes stock.' },
+                { id: 'prescriptions', label: `Ordonnances (${pendingPrescriptions.length})`, guideTitle: 'Ordonnances Médicales', guideDesc: 'File des ordonnances numériques transmises par les médecins à encaisser et délivrer au patient.' },
+                { id: 'sales', label: 'Vente Directe', guideTitle: 'Vente Directe & Stock', guideDesc: 'Comptoir de vente directe sans ordonnance, panier rapide et consultation du stock officine.' },
+                { id: 'history', label: 'Historique', guideTitle: 'Historique des Ventes', guideDesc: 'Journal filtrable des délivrances, reçus imprimables et recettes pharmacie.' }
               ].map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
+                  data-guide-title={tab.guideTitle}
+                  data-guide-desc={tab.guideDesc}
                   className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer ${
                     activeTab === tab.id
                       ? 'bg-blue-600 text-white shadow-xs'
@@ -845,7 +853,11 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         }
       />
 
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar mt-3">
+      <main
+        data-guide-title="Espace Officine & Dispensation"
+        data-guide-desc="Zone opérationnelle de traitement des ordonnances, gestion du panier de vente directe et suivi des mouvements de stock."
+        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar mt-3"
+      >
       {activeTab === 'dashboard' && (
         <ModuleDashboard 
           theme={theme}

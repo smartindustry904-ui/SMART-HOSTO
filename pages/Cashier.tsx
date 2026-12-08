@@ -1321,15 +1321,17 @@ const Cashier: React.FC<CashierProps> = ({
           <div className="flex items-center gap-2">
             <div className="hidden md:flex items-center gap-1.5 overflow-x-auto">
               {[
-                { id: 'dashboard', label: 'Dashboard' },
-                { id: 'facturation', label: 'Facturation' },
-                { id: 'pending', label: `Attente (${pendingRequestsSorted.length})` },
-                { id: 'dettes', label: `Dettes (${activeDebtsCount})` },
-                { id: 'daily', label: 'Journal' }
+                { id: 'dashboard', label: 'Dashboard', guideTitle: 'Tableau de Bord Caisse', guideDesc: 'État du shift actif, recettes du jour, factures en attente et dettes patients.' },
+                { id: 'facturation', label: 'Facturation', guideTitle: 'Facturation Directe & Actes', guideDesc: 'Crée et encaisse directement une facture pour consultations, soins, labo ou prestations.' },
+                { id: 'pending', label: `Attente (${pendingRequestsSorted.length})`, guideTitle: 'Factures en Attente d’Encaissement', guideDesc: 'Dossiers transmis par l’Accueil, les Consultations, le Labo et la Pharmacie en attente de règlement.' },
+                { id: 'dettes', label: `Dettes (${activeDebtsCount})`, guideTitle: 'Gestion des Dettes & Impayés', guideDesc: 'Suivi des soldes restants dus par les patients avec encaissement partiel ou total.' },
+                { id: 'daily', label: 'Journal', guideTitle: 'Journal de Caisse & Reçus', guideDesc: 'Historique complet des transactions encaissées avec réimpression des reçus et arrêtés.' }
               ].map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
+                  data-guide-title={tab.guideTitle}
+                  data-guide-desc={tab.guideDesc}
                   className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-all cursor-pointer ${
                     activeTab === tab.id
                       ? tab.id === 'dettes'
@@ -1348,7 +1350,10 @@ const Cashier: React.FC<CashierProps> = ({
             </div>
 
             {activeSession ? (
-              <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+              <div
+                data-guide-title="Shift de Caisse Actif"
+                data-guide-desc="Affiche le fond de caisse ouvert. Cliquez sur Clôturer pour compter la caisse et générer le bordereau officiel."
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
                 theme === 'dark' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'
               }`}>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -1363,7 +1368,10 @@ const Cashier: React.FC<CashierProps> = ({
                 </button>
               </div>
             ) : (
-              <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+              <div
+                data-guide-title="Ouverture de Caisse"
+                data-guide-desc="Démarrez votre prise de poste en saisissant le fond de caisse initial afin d'autoriser les encaissements."
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
                 theme === 'dark' ? 'bg-amber-500/10 border-amber-500/30' : 'bg-amber-50 border-amber-200'
               }`}>
                 <span className="w-2 h-2 rounded-full bg-amber-500" />
@@ -1384,7 +1392,10 @@ const Cashier: React.FC<CashierProps> = ({
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
           {/* Active Session Status / Quick Shift Management Hero */}
-          <div className={`p-6 rounded-[28px] border transition-all ${
+          <div
+            data-guide-title="Bandeau de Prise de Poste Caisse"
+            data-guide-desc="Résumé en temps réel de votre session de caisse active, de l'agent connecté et des totaux encaissés."
+            className={`p-6 rounded-[28px] border transition-all ${
             activeSession 
               ? 'bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 text-white border-emerald-500/40 shadow-xl' 
               : 'bg-gradient-to-r from-amber-950/90 via-slate-900 to-slate-900 text-white border-amber-500/40 shadow-xl'

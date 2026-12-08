@@ -319,6 +319,8 @@ const Maternity: React.FC<MaternityProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto">
             <button
               onClick={() => setActiveTab('dashboard')}
+              data-guide-title="Tableau de Bord Maternité"
+              data-guide-desc="Vue synthétique des grossesses suivies, consultations prénatales (CPN) du jour et accouchements du mois."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 normalizedActiveTab === 'dashboard' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -332,6 +334,8 @@ const Maternity: React.FC<MaternityProps> = ({
 
             <button
               onClick={() => setActiveTab('waiting_room')}
+              data-guide-title="Salle d'Attente Maternité"
+              data-guide-desc="File des patientes orientées vers la maternité pour consultation prénatale, suivi ou admission."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 normalizedActiveTab === 'waiting_room' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -351,6 +355,8 @@ const Maternity: React.FC<MaternityProps> = ({
 
             <button
               onClick={() => setActiveTab('cpn')}
+              data-guide-title="Espace CPN (Suivi Prénatal)"
+              data-guide-desc="Gestion des carnets de grossesse, visites CPN1 à CPN4+, échographies, bilans et risques obstétricaux."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 normalizedActiveTab === 'cpn' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -365,6 +371,8 @@ const Maternity: React.FC<MaternityProps> = ({
 
             <button
               onClick={() => setActiveTab('delivery_room')}
+              data-guide-title="Salle d'Accouchement & Partogramme"
+              data-guide-desc="Suivi du travail obstétrical, partogramme, enregistrement de l'accouchement et des constantes du nouveau-né (APGAR)."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 normalizedActiveTab === 'delivery_room' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -384,6 +392,8 @@ const Maternity: React.FC<MaternityProps> = ({
 
             <button
               onClick={() => setActiveTab('appointments' as any)}
+              data-guide-title="Rendez-vous Maternité"
+              data-guide-desc="Calendrier des prochains rendez-vous CPN et suivis post-partum avec rappels WhatsApp."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 (normalizedActiveTab as string) === 'appointments' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -398,6 +408,8 @@ const Maternity: React.FC<MaternityProps> = ({
 
             <button
               onClick={() => setActiveTab('history')}
+              data-guide-title="Historique Obstétrical"
+              data-guide-desc="Archives des grossesses clôturées et registres d'accouchements de la maternité."
               className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                 normalizedActiveTab === 'history' 
                   ? 'bg-pink-600 text-white shadow-xs' 
@@ -415,6 +427,8 @@ const Maternity: React.FC<MaternityProps> = ({
               <div className="flex items-center gap-1 pl-2 border-l border-slate-200">
                 <button 
                   onClick={() => setShowLabExamForm(true)}
+                  data-guide-title="Prescrire un Bilan Labo"
+                  data-guide-desc="Envoie directement une demande d'examens biologiques au Laboratoire pour la patiente sélectionnée."
                   className="p-1.5 bg-blue-50 text-blue-600 rounded-xl hover:bg-blue-100 transition-all cursor-pointer"
                   title="Prescrire un bilan ou examen labo"
                 >
@@ -422,6 +436,8 @@ const Maternity: React.FC<MaternityProps> = ({
                 </button>
                 <button
                   onClick={() => setShowLabResultsModal(true)}
+                  data-guide-title="Résultats de Laboratoire"
+                  data-guide-desc="Affiche les bulletins d'examens biologiques publiés pour la patiente sélectionnée."
                   className="px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200 rounded-xl hover:bg-purple-100 transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
                   title="Consulter les résultats d'examens de laboratoire"
                 >
@@ -430,6 +446,8 @@ const Maternity: React.FC<MaternityProps> = ({
                 </button>
                 <button 
                   onClick={() => setShowDigitalPrescription(true)}
+                  data-guide-title="Ordonnance Numérique"
+                  data-guide-desc="Rédige une ordonnance médicamenteuse transmise instantanément à la Pharmacie."
                   className="p-1.5 bg-indigo-50 text-indigo-700 rounded-xl hover:bg-indigo-100 transition-all cursor-pointer"
                   title="Prescrire une ordonnance"
                 >
@@ -449,6 +467,8 @@ const Maternity: React.FC<MaternityProps> = ({
                     setMaternityHospBedId('');
                     setShowMaternityHospModal(true);
                   }}
+                  data-guide-title="Hospitaliser la Patiente"
+                  data-guide-desc="Assigne directement un lit libre en maternité ou hospitalisation à la patiente active."
                   className="px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
                   title="Hospitaliser la patiente sur un lit libre"
                 >

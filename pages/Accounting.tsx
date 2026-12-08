@@ -291,10 +291,18 @@ export const Accounting: React.FC<AccountingProps> = ({
             {navItems.map(item => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
+              const descMap: Record<string, string> = {
+                dashboard: 'Synthèse financière temps réel : encaissements, solde net, dettes patients et clôtures de caisse.',
+                tresorerie: 'Suivi consolidé des sessions de caisse, bordereaux de clôture et flux de trésorerie.',
+                creances: 'Comptes clients, impayés, avoirs patients et contrôle des recouvrements.',
+                depenses: 'Enregistrement des dépenses, factures fournisseurs, charges d’exploitation et paie.',
+              };
               return (
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
+                  data-guide-title={`Comptabilité — ${item.label}`}
+                  data-guide-desc={descMap[item.id] || `Module comptable : ${item.label}.`}
                   className={`px-3 py-1.5 rounded-xl font-semibold text-xs transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
                     isActive
                       ? 'bg-blue-600 text-white shadow-xs'
@@ -313,7 +321,11 @@ export const Accounting: React.FC<AccountingProps> = ({
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-4">
+      <main
+        data-guide-title="Espace Comptabilité & Finance"
+        data-guide-desc="Cockpit financier de l'établissement connecté en direct aux caisses, créances patients et dépenses."
+        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-4"
+      >
         
         {/* TAB 1: TABLEAU DE BORD */}
         {activeTab === 'dashboard' && (

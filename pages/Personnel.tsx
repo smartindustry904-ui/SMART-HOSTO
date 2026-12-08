@@ -175,6 +175,8 @@ const Personnel: React.FC<PersonnelProps> = ({ onBackToDashboard, user }) => {
         actions={
           <button 
             onClick={handleOpenAddModal}
+            data-guide-title="Ajouter un Membre du Personnel"
+            data-guide-desc="Crée un nouveau profil employé (médecin, infirmier, caissier, laborantin...) avec rôle, spécialité et taux de quote-part."
             className="bg-blue-600 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs flex items-center gap-1.5 hover:bg-blue-700 transition-all cursor-pointer"
           >
             <Plus size={14} />
@@ -186,7 +188,11 @@ const Personnel: React.FC<PersonnelProps> = ({ onBackToDashboard, user }) => {
       <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar mt-4">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div
+              data-guide-title="Annuaire & Rôles du Personnel"
+              data-guide-desc="Liste complète des employés actifs avec nombre d'actes réalisés et quote-parts calculées. Cliquez sur un membre pour modifier sa fiche."
+              className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden"
+            >
                <div className="p-6 border-b bg-slate-50/50 flex justify-between items-center">
                   <h2 className="font-bold flex items-center gap-2 text-slate-900"><Shield size={18} className="text-blue-500" /> Annuaire & Rôles</h2>
                   <span className="text-xs font-bold text-slate-400">{staff.length} Employés actifs</span>
@@ -227,7 +233,11 @@ const Personnel: React.FC<PersonnelProps> = ({ onBackToDashboard, user }) => {
           </div>
 
           <div className="lg:col-span-4 space-y-6">
-            <div className="bg-blue-600 rounded-3xl p-6 text-white shadow-xl shadow-blue-200 relative overflow-hidden">
+            <div
+              data-guide-title="Règles de Commissioning & Quote-Parts"
+              data-guide-desc="Barème automatique des commissions appliquées aux actes encaissés par catégorie (Consultations, Chirurgies, Laboratoire)."
+              className="bg-blue-600 rounded-3xl p-6 text-white shadow-xl shadow-blue-200 relative overflow-hidden"
+            >
               <div className="absolute top-0 right-0 p-4 opacity-10"><Award size={80} /></div>
               <h3 className="font-bold mb-4 flex items-center gap-2 relative z-10">
                 <Award size={20} />
@@ -250,7 +260,11 @@ const Personnel: React.FC<PersonnelProps> = ({ onBackToDashboard, user }) => {
               </div>
             </div>
 
-            <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm overflow-hidden">
+            <div
+              data-guide-title="Journal des Activités RH"
+              data-guide-desc="Historique chronologique des dernières actions enregistrées par les utilisateurs de l'établissement."
+              className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm overflow-hidden"
+            >
               <h4 className="font-bold text-slate-900 mb-4 flex items-center gap-2 border-b pb-3">
                 <Clock size={18} className="text-blue-500" />
                 Activités Récentes
