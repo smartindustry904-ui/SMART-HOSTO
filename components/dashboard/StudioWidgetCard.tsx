@@ -540,14 +540,14 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         setIsDragOver(false);
         onDropOn(widget.id);
       }}
-      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-xl border p-4 flex flex-col transition-all duration-200 ${
+      className={`${isFloatingPreview ? 'w-full' : COL_SPAN_CLASS[spanToUse]} group relative rounded-[20px] border p-4 flex flex-col transition-all duration-200 ${
         isTargeted
-          ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/70 shadow-[0_0_24px_-4px_rgba(59,158,255,0.35)]'
+          ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/80 shadow-[0_12px_32px_-6px_rgba(59,158,255,0.38),inset_0_1px_0_rgba(255,255,255,0.28)]'
           : isDragOver
-          ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/40 scale-[1.01]'
+          ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/45 scale-[1.01]'
           : isDark
-          ? 'bg-[#2b2b2e] border-white/[0.07] hover:border-white/[0.15]'
-          : 'bg-white border-slate-200/85 hover:border-[#0078d4]/40 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
+          ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] hover:border-[#60cdff]/45 shadow-[0_12px_30px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
+          : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 hover:border-[#0078d4]/50 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
       }`}
     >
       {/* Visual Drop Insertion Indicator when dragging a widget over this card */}

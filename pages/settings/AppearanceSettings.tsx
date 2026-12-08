@@ -17,11 +17,26 @@ import {
   Activity,
   Layers,
   CheckCircle2,
-  Snowflake
+  Snowflake,
+  Type,
+  Maximize2
 } from 'lucide-react';
 import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { EstablishmentConfig } from '../../types';
-import { THEME_LIST, THEMES, ThemeColor, applyTheme, generateThemeShades } from '../../constants/themes';
+import {
+  THEME_LIST,
+  THEMES,
+  ThemeColor,
+  applyTheme,
+  generateThemeShades,
+  FONT_FAMILIES,
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_SIDEBAR_ICON_SIZE,
+  applyTypographyAndSidebar,
+  getStoredFontFamily,
+  getStoredSidebarIconSize,
+  clampSidebarIconSize,
+} from '../../constants/themes';
 import { db, sanitizeData } from '../../src/firebase';
 import { collection, query, limit, getDocs, addDoc, updateDoc, doc } from 'firebase/firestore';
 
@@ -56,6 +71,16 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
   // Display Density
   const [density, setDensity] = useState<'comfortable' | 'standard' | 'compact'>(
     establishment.displayDensity || 'standard'
+  );
+
+  // Typography & Sidebar Icon Size (Times New Roman & 22px defaults)
+  const [fontFamily, setFontFamily] = useState<string>(
+    establishment.fontFamily || getStoredFontFamily() || DEFAULT_FONT_FAMILY
+  );
+  const [sidebarIconSize, setSidebarIconSize] = useState<number>(
+    establishment.sidebarIconSize
+      ? clampSidebarIconSize(establishment.sidebarIconSize)
+      : getStoredSidebarIconSize() || DEFAULT_SIDEBAR_ICON_SIZE
   );
 
   // Facility-wide Festive Ambiance default (Dec/Jan)
@@ -115,6 +140,19 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
     }
   };
 
+  const handleFontFamilyChange = (fontId: string) => {
+    setFontFamily(fontId);
+    applyTypographyAndSidebar(fontId, sidebarIconSize);
+    setEstablishment(prev => ({ ...prev, fontFamily: fontId }));
+  };
+
+  const handleSidebarIconSizeChange = (size: number) => {
+    const clamped = clampSidebarIconSize(size);
+    setSidebarIconSize(clamped);
+    applyTypographyAndSidebar(fontFamily, clamped);
+    setEstablishment(prev => ({ ...prev, sidebarIconSize: clamped }));
+  };
+
   const handleSaveAppearance = async () => {
     setIsSaving(true);
     try {
@@ -124,6 +162,8 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
         customThemeColor: selectedTheme === 'custom' ? customHex : establishment.customThemeColor,
         themeMode: themeMode,
         displayDensity: density,
+        fontFamily,
+        sidebarIconSize,
         festiveModeDefault: festiveModeDefault
       };
 
@@ -137,6 +177,7 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
 
       // Re-apply to ensure root CSS variables are set
       applyTheme(selectedTheme, selectedTheme === 'custom' ? customHex : undefined);
+      applyTypographyAndSidebar(fontFamily, sidebarIconSize);
 
       // Persist in Firestore
       const q = query(collection(db, 'hospital_config'), limit(1));
@@ -323,7 +364,157 @@ export const AppearanceSettings: React.FC<AppearanceSettingsProps> = ({
       </div>
 
       {/* ========================================================================= */}
-      {/* SECTION 2: PALETTES DE COULEUR D'ACCENTUATION MÉDICALE                     */}
+      {/* SECTION 2: TYPOGRAPHIE (POLICE) & TAILLE DES ICÔNES DE LA BARRE LATÉRALE  */}
+      {/* ========================================================================= */}
+      <div className="bg-white p-6 sm:p-8 rounded-[24px] border border-slate-200 shadow-sm space-y-6">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+              <Type size={20} />
+            </div>
+            <div>
+              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">
+                Typographie &amp; Icônes de la Barre Latérale
+              </h3>
+              <p className="text-xs text-slate-500 font-medium">
+                Choisissez la police globale de l'application (Times New Roman par défaut) et ajustez la taille des icônes du menu latéral en temps réel.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Font Family Selector */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+              Police d'écriture globale
+            </label>
+            <span className="text-xs font-bold text-blue-600">
+              Active : {FONT_FAMILIES.find((f) => f.id === fontFamily)?.name || 'Times New Roman'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {FONT_FAMILIES.map((f) => {
+              const isSelected = fontFamily === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => handleFontFamilyChange(f.id)}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-500/20 shadow-sm'
+                      : 'border-slate-200 hover:border-blue-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-base font-bold text-slate-900"
+                      style={{ fontFamily: f.stack }}
+                    >
+                      {f.name}
+                    </span>
+                    {isSelected && (
+                      <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[11px] font-black shrink-0">
+                        ✓
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className="text-sm text-slate-700 truncate"
+                    style={{ fontFamily: f.stack }}
+                  >
+                    {f.sample}
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-snug">{f.subtitle}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Sidebar Icon Size Slider & Quick Presets */}
+        <div className="pt-5 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div className="lg:col-span-7 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Maximize2 size={15} className="text-blue-600" />
+                <label className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  Taille des icônes de la barre latérale
+                </label>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white text-xs font-black tabular-nums">
+                {sidebarIconSize} px
+              </span>
+            </div>
+
+            <input
+              type="range"
+              min={16}
+              max={28}
+              step={1}
+              value={sidebarIconSize}
+              onChange={(e) => handleSidebarIconSizeChange(Number(e.target.value))}
+              className="w-full accent-blue-600 cursor-pointer"
+            />
+
+            <div className="flex flex-wrap gap-2">
+              {[
+                { size: 18, label: 'Compact (18px)' },
+                { size: 22, label: 'Confort • Défaut (22px)' },
+                { size: 25, label: 'Grand (25px)' },
+                { size: 28, label: 'Très Grand (28px)' },
+              ].map((preset) => (
+                <button
+                  key={preset.size}
+                  type="button"
+                  onClick={() => handleSidebarIconSizeChange(preset.size)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    sidebarIconSize === preset.size
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Live Sidebar Rail Preview */}
+          <div className="lg:col-span-5 flex items-center justify-center">
+            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 w-full flex items-center justify-around gap-2">
+              {[
+                { icon: Building2, label: 'Accueil', active: true },
+                { icon: Stethoscope, label: 'Clinique', active: false },
+                { icon: CreditCard, label: 'Caisse', active: false },
+                { icon: Activity, label: 'Urgences', active: false },
+              ].map((item, idx) => {
+                const PreviewIcon = item.icon;
+                return (
+                  <div
+                    key={idx}
+                    className={`relative px-3 py-2.5 rounded-xl flex flex-col items-center gap-1.5 border ${
+                      item.active
+                        ? 'bg-blue-600/12 border-blue-500/40 text-blue-600'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {item.active && (
+                      <span className="absolute left-0.5 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full bg-blue-500" />
+                    )}
+                    <PreviewIcon size={sidebarIconSize} strokeWidth={item.active ? 2.2 : 1.85} />
+                    <span className="text-[10px] font-semibold">{item.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* SECTION 3: PALETTES DE COULEUR D'ACCENTUATION MÉDICALE                     */}
       {/* ========================================================================= */}
       <div className="bg-white p-6 sm:p-8 rounded-[32px] border border-slate-200 shadow-sm space-y-6">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">

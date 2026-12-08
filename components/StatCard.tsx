@@ -37,16 +37,16 @@ const StatCard: React.FC<StatCardProps> = ({
           onClick();
         }
       }}
-      className={`px-4 py-3 rounded-xl border transition-all duration-200 relative overflow-hidden group select-none flex items-center justify-between gap-3 ${
+      className={`px-4 py-3.5 rounded-[20px] border transition-all duration-200 relative overflow-hidden group select-none flex items-center justify-between gap-3 ${
         onClick ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.99]' : ''
       } ${
         active
           ? isDark
-            ? 'bg-[#323236] border-[#60cdff]/70 ring-1 ring-[#60cdff]/35 shadow-[0_4px_18px_rgba(0,0,0,0.3)]'
-            : 'bg-blue-50/75 border-[#0078d4] ring-1 ring-[#0078d4]/25 shadow-xs'
+            ? 'bg-gradient-to-b from-[#35353b] to-[#2a2a30] border-[#60cdff]/75 ring-1 ring-[#60cdff]/35 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.58),0_0_18px_-4px_rgba(96,205,255,0.25),inset_0_1px_0_rgba(255,255,255,0.28)]'
+            : 'bg-blue-50/75 border-[#0078d4] ring-1 ring-[#0078d4]/25 shadow-[0_8px_22px_-6px_rgba(0,120,212,0.18),inset_0_1px_0_#ffffff]'
           : isDark
-            ? 'bg-[#2b2b2e] border-white/[0.07] hover:bg-[#323236] hover:border-white/[0.14]'
-            : 'bg-white border-slate-200/85 hover:border-[#0078d4]/45 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
+            ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] hover:border-[#60cdff]/45 shadow-[0_10px_26px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
+            : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 hover:border-[#0078d4]/55 shadow-[0_8px_22px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
       }`}
     >
       <div className="min-w-0 flex-1">

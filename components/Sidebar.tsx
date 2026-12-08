@@ -1,7 +1,8 @@
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Avatar } from './common/Avatar';
+import { getStoredSidebarIconSize, clampSidebarIconSize } from '../constants/themes';
 import { 
   Users, 
   Stethoscope, 
@@ -241,6 +242,29 @@ const Sidebar: React.FC<SidebarProps> = ({
   const { services } = useHospitalServices();
   const { establishment } = useSettings();
   const { isFestive } = useFestiveAmbiance();
+  const [iconSize, setIconSize] = useState<number>(() =>
+    establishment?.sidebarIconSize
+      ? clampSidebarIconSize(establishment.sidebarIconSize)
+      : getStoredSidebarIconSize()
+  );
+
+  useEffect(() => {
+    if (establishment?.sidebarIconSize) {
+      setIconSize(clampSidebarIconSize(establishment.sidebarIconSize));
+    }
+  }, [establishment?.sidebarIconSize]);
+
+  useEffect(() => {
+    const onPrefs = (e: any) => {
+      if (e?.detail?.sidebarIconSize) {
+        setIconSize(clampSidebarIconSize(e.detail.sidebarIconSize));
+      } else {
+        setIconSize(getStoredSidebarIconSize());
+      }
+    };
+    window.addEventListener('appearance-prefs-updated', onPrefs);
+    return () => window.removeEventListener('appearance-prefs-updated', onPrefs);
+  }, []);
 
   const { roles: customRoles } = useCustomRoles(user);
 
@@ -299,19 +323,32 @@ const Sidebar: React.FC<SidebarProps> = ({
         animate={{ 
           x: isOpen || window.innerWidth >= 768 ? 0 : -120,
           opacity: isOpen || window.innerWidth >= 768 ? 1 : 0,
-          width: isExpanded ? 248 : 74,
-          height: '100vh',
-          top: '0px',
-          left: '0px'
+          width: isExpanded ? 252 : 78,
+          height: 'calc(100vh - 16px)',
+          top: '8px',
+          left: '8px'
         }}
-        className={`fluent-rail fixed z-50 transition-colors duration-200 select-none ${
+        className={`fluent-rail fixed z-50 transition-colors duration-200 select-none rounded-[22px] border ${
           isFestive
-            ? 'bg-[#081022]/92 border-r border-sky-300/15 backdrop-blur-xl'
+            ? 'bg-gradient-to-b from-[#0f1c38]/95 to-[#070e1f]/96 border-sky-300/30 shadow-[10px_0_34px_-4px_rgba(2,6,23,0.9),0_18px_40px_-8px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(253,230,138,0.28)] backdrop-blur-xl'
             : theme === 'dark'
-            ? 'bg-[#1f1f21]'
-            : 'bg-[#f3f4f8]'
-        } ${isExpanded ? (theme === 'dark' ? 'shadow-[12px_0_32px_rgba(0,0,0,0.45)] border-r border-white/[0.06]' : 'shadow-[12px_0_32px_rgba(15,23,42,0.08)] border-r border-slate-200/80') : ''} overflow-hidden flex flex-col`}
+            ? 'bg-gradient-to-b from-[#2b2b30] to-[#1e1e21] border-white/[0.18] shadow-[10px_0_34px_-4px_rgba(0,0,0,0.72),0_16px_36px_-8px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.26)]'
+            : 'bg-gradient-to-b from-white to-[#f4f6fb] border-slate-300/90 shadow-[8px_0_28px_-4px_rgba(15,23,42,0.14),0_10px_28px_-6px_rgba(15,23,42,0.1),inset_0_1px_0_#ffffff]'
+        } overflow-hidden flex flex-col`}
       >
+        {/* Top Specular Rim Shimmer */}
+        <div className={`absolute top-0 inset-x-4 h-[1.5px] pointer-events-none z-20 ${
+          theme === 'dark' || isFestive
+            ? 'bg-gradient-to-r from-transparent via-white/40 to-transparent'
+            : 'bg-gradient-to-r from-transparent via-[#0078d4]/30 to-transparent'
+        }`} />
+
+        {/* Pronounced Shiny Luminous Vertical Edge Separator toward Main Content */}
+        <div className={`absolute inset-y-4 right-0 w-[2px] pointer-events-none z-20 ${
+          theme === 'dark' || isFestive
+            ? 'bg-gradient-to-b from-transparent via-[#60cdff]/70 to-transparent'
+            : 'bg-gradient-to-b from-transparent via-[#0078d4]/45 to-transparent'
+        }`} />
         {/* Top Brand Mark (Harmonized with Microsoft Store Fluent Launcher) */}
         <div className={`pt-3 pb-2.5 flex flex-col ${isExpanded ? 'items-start px-3.5' : 'items-center px-1.5'} gap-2.5 relative z-10 transition-all`}>
           <div className={`flex items-center ${isExpanded ? 'justify-between w-full' : 'justify-center w-full'}`}>
@@ -369,6 +406,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setRole(item.id)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                   badgeCount={alertInfo.count}
                   badgeType={alertInfo.type}
                 />
@@ -384,8 +422,9 @@ const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setRole('DASHBOARD')}
                 theme={theme}
                 isExpanded={isExpanded}
+                iconSize={iconSize}
               />
-              <div className={`h-[1px] my-1 transition-all ${isExpanded ? 'w-full' : 'w-8 mx-auto'} ${theme === 'dark' ? 'bg-white/10' : 'bg-slate-100'}`} />
+              <div className={`h-[1px] my-1 transition-all ${isExpanded ? 'w-full' : 'w-8 mx-auto'} ${theme === 'dark' ? 'bg-white/15' : 'bg-slate-200'}`} />
               {/* Module Sub-Menu Icons */}
               {currentRole === Role.URGENCE && emergencyMenu.map(item => (
                 <NavIcon 
@@ -396,6 +435,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveEmergencyTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.NURSE && nurseMenu.map(item => (
@@ -407,6 +447,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveNurseTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {(currentRole === Role.INPATIENT || (currentRole as any) === 'HOSPITALISATION') && inpatientMenu.map(item => (
@@ -418,6 +459,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveInpatientTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.DOCTOR && consultationMenu.map(item => (
@@ -429,6 +471,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveConsultationTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.MATERNITY && maternityMenu.map(item => (
@@ -440,6 +483,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveMaternityTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.PHARMACY && pharmacyMenu.map(item => (
@@ -451,6 +495,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActivePharmacyTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.LAB && labMenu.map(item => (
@@ -462,6 +507,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveLabTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.CASHIER && cashierMenu.map(item => (
@@ -473,6 +519,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveCashierTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.RECEPTION && receptionMenu.map(item => (
@@ -484,6 +531,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveReceptionTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === Role.ACCOUNTANT && accountingMenu.map(item => (
@@ -495,6 +543,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveAccountingTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
               {currentRole === 'SETTING' && settingsMenu.map(item => (
@@ -506,6 +555,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => setActiveSettingsTab?.(item.id as any)}
                   theme={theme}
                   isExpanded={isExpanded}
+                  iconSize={iconSize}
                 />
               ))}
             </>
@@ -527,7 +577,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             }`}
             title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
           >
-            {theme === 'dark' ? <Sun size={18} className="shrink-0" /> : <Moon size={18} className="shrink-0" />}
+            {theme === 'dark' ? <Sun size={iconSize} className="shrink-0" /> : <Moon size={iconSize} className="shrink-0" />}
             <span className={isExpanded ? 'text-[12.5px] font-medium truncate' : 'text-[10px] leading-none font-medium'}>
               {isExpanded ? (theme === 'dark' ? 'Mode Clair' : 'Mode Sombre') : (theme === 'dark' ? 'Clair' : 'Sombre')}
             </span>
@@ -535,7 +585,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           <button 
             onClick={onLogout}
-            className={`w-full rounded-lg transition-all duration-150 cursor-pointer flex items-center ${
+            className={`w-full rounded-xl transition-all duration-150 cursor-pointer flex items-center ${
               isExpanded 
                 ? 'px-3 py-2 justify-start gap-3' 
                 : 'py-2 flex-col justify-center gap-1'
@@ -546,7 +596,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             }`}
             title="Se déconnecter"
           >
-            <LogOut size={18} className="shrink-0" />
+            <LogOut size={iconSize} className="shrink-0" />
             <span className={isExpanded ? 'text-[12.5px] font-medium truncate' : 'text-[10px] leading-none font-medium'}>
               {isExpanded ? 'Déconnexion' : 'Sortir'}
             </span>
@@ -590,11 +640,12 @@ interface NavIconProps {
   onClick: () => void;
   theme: 'light' | 'dark';
   isExpanded: boolean;
+  iconSize: number;
   badgeCount?: number;
   badgeType?: 'critical' | 'warning' | 'info';
 }
 
-const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, theme, isExpanded, badgeCount, badgeType }) => {
+const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, theme, isExpanded, iconSize, badgeCount, badgeType }) => {
   const isDark = theme === 'dark';
   const compactLabel = label.split(/\s+/)[0].replace(/['’]$/, '').slice(0, 10);
 
@@ -603,31 +654,31 @@ const NavIcon: React.FC<NavIconProps> = ({ icon: Icon, label, active, onClick, t
       <button
         onClick={onClick}
         title={!isExpanded ? label : undefined}
-        className={`relative w-full rounded-lg flex items-center transition-all duration-150 cursor-pointer ${
+        className={`relative w-full rounded-xl flex items-center transition-all duration-150 cursor-pointer border ${
           isExpanded
             ? 'px-3 py-2.5 justify-start gap-3'
-            : 'py-2 px-1 flex-col justify-center gap-1'
+            : 'py-2.5 px-1 flex-col justify-center gap-1'
         } ${
           active
             ? isDark
-              ? 'bg-white/[0.08] text-[#60cdff]'
-              : 'bg-white text-[#0067c0] shadow-[0_1px_3px_rgba(15,23,42,0.08)]'
+              ? 'bg-white/[0.11] text-[#60cdff] border-white/[0.18] shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.2)]'
+              : 'bg-white text-[#0067c0] border-slate-300/90 shadow-[0_3px_10px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
             : isDark
-            ? 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
-            : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+            ? 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.1] hover:text-zinc-100'
+            : 'border-transparent text-slate-600 hover:bg-white/80 hover:border-slate-200/90 hover:text-slate-900'
         }`}
       >
         {/* Signature Windows 11 3px Active Blue Vertical Pill */}
         {active && (
           <span
-            className={`absolute left-0.5 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full ${
+            className={`absolute left-0.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full shadow-[0_0_8px_rgba(96,205,255,0.7)] ${
               isDark ? 'bg-[#60cdff]' : 'bg-[#0067c0]'
             }`}
           />
         )}
 
         <div className="relative shrink-0 flex items-center justify-center">
-          <Icon size={19} strokeWidth={active ? 2.2 : 1.8} />
+          <Icon size={iconSize} strokeWidth={active ? 2.15 : 1.85} />
           {badgeCount && badgeCount > 0 && !isExpanded && (
             <span className={`absolute -top-1 -right-1.5 w-2 h-2 rounded-full ${badgeType === 'critical' ? 'bg-rose-500 animate-pulse' : 'bg-[#60cdff]'}`} />
           )}

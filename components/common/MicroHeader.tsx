@@ -62,12 +62,12 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
 
   return (
     <header 
-      className={`micro-header-compact relative h-[48px] min-h-[48px] sm:h-[52px] sm:min-h-[52px] flex items-center justify-between px-3 sm:px-4 rounded-xl border mb-3 shrink-0 transition-colors duration-200 z-20 gap-2.5 overflow-hidden ${
+      className={`micro-header-compact relative h-[48px] min-h-[48px] sm:h-[52px] sm:min-h-[52px] flex items-center justify-between px-3 sm:px-4 rounded-2xl border mb-3 shrink-0 transition-all duration-200 z-20 gap-2.5 overflow-hidden ${
         isFestive
-          ? 'bg-[#0e1933]/85 border-sky-300/18 text-slate-100 backdrop-blur-md'
+          ? 'bg-[#0e1933]/88 border-sky-300/28 text-slate-100 backdrop-blur-md shadow-[0_8px_22px_-6px_rgba(2,6,23,0.8),inset_0_1px_0_rgba(253,230,138,0.22)]'
           : isDark 
-          ? 'bg-[#2b2b2e]/95 border-white/[0.07] text-zinc-100' 
-          : 'bg-white border-slate-200/85 text-slate-900 shadow-[0_1px_4px_rgba(15,23,42,0.04)]'
+          ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] text-zinc-100 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.24)]' 
+          : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 text-slate-900 shadow-[0_6px_18px_-5px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
       } ${className}`}
     >
       {/* Left side: Navigation & Clean Context */}

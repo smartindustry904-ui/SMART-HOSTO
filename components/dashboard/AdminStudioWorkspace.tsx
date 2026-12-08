@@ -566,8 +566,10 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     <div className="flex-1 flex flex-col gap-3 pb-24">
       {/* Compact Studio Status & Quick Actions Bar */}
       <div
-        className={`px-3.5 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-          isDark ? 'bg-[#2b2b2e] border-white/[0.07]' : 'bg-white border-slate-200/85'
+        className={`px-3.5 py-2 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+          isDark
+            ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.22)]'
+            : 'bg-white border-slate-300/85 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.07),inset_0_1px_0_#ffffff]'
         }`}
       >
         <div className="flex items-center gap-2 text-xs">

@@ -38,7 +38,7 @@ import { GuideToggleButton } from '../components/guide/GuideToggleButton';
 import { Role, User } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { SystemAlertsDropdown } from '../components/SystemAlertsDropdown';
-import { useHospitalServices } from '../hooks/useSettings';
+import { useHospitalServices, useSettings } from '../hooks/useSettings';
 import {
   CANONICAL_MODULES,
   CanonicalModule,
@@ -46,6 +46,7 @@ import {
   isUserAuthorizedForModule,
 } from '../src/config/modules';
 import { useCustomRoles } from '../hooks/useCustomRoles';
+import { clampSidebarIconSize, getStoredSidebarIconSize } from '../constants/themes';
 
 interface ModuleSelectorProps {
   user: User;
@@ -248,7 +249,31 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
 
   const { alerts, criticalCount, totalCount, navigateToAlert } = useSystemAlerts(user);
   const { services, loading: servicesLoading } = useHospitalServices();
+  const { establishment } = useSettings();
   const { roles: customRoles } = useCustomRoles(user);
+  const [sidebarIconSize, setSidebarIconSize] = useState<number>(() =>
+    establishment?.sidebarIconSize
+      ? clampSidebarIconSize(establishment.sidebarIconSize)
+      : getStoredSidebarIconSize()
+  );
+
+  useEffect(() => {
+    if (establishment?.sidebarIconSize) {
+      setSidebarIconSize(clampSidebarIconSize(establishment.sidebarIconSize));
+    }
+  }, [establishment?.sidebarIconSize]);
+
+  useEffect(() => {
+    const onPrefs = (e: any) => {
+      if (e?.detail?.sidebarIconSize) {
+        setSidebarIconSize(clampSidebarIconSize(e.detail.sidebarIconSize));
+      } else {
+        setSidebarIconSize(getStoredSidebarIconSize());
+      }
+    };
+    window.addEventListener('appearance-prefs-updated', onPrefs);
+    return () => window.removeEventListener('appearance-prefs-updated', onPrefs);
+  }, []);
 
   const moduleIcons: Record<string, any> = {
     [Role.RECEPTION]: Users,
@@ -706,20 +731,24 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
         </div>
       </header>
 
-      {/* BODY SHELL: Slim Left Fluent Rail + Rounded Main Content Pane */}
-      <div className="relative z-10 flex-1 flex overflow-hidden">
+      {/* BODY SHELL: Sculpted Shiny Left Fluent Rail + Pronounced Elevated Main Content Pane */}
+      <div className="relative z-10 flex-1 flex overflow-hidden md:px-2 md:pb-2 md:gap-3">
         {/* LEFT VERTICAL FLUENT RAIL (Desktop / Tablet) */}
         <aside
-          className={`hidden md:flex w-[74px] shrink-0 flex-col items-center justify-between py-2 px-1.5 select-none ${
+          className={`fluent-rail relative hidden md:flex w-[78px] shrink-0 flex-col items-center justify-between py-2.5 px-1.5 select-none rounded-[22px] border overflow-hidden ${
             isFestive
-              ? 'bg-[#081022]/60 backdrop-blur-md'
+              ? 'bg-gradient-to-b from-[#0f1c38]/95 to-[#070e1f]/95 border-sky-300/30 shadow-[10px_0_32px_-4px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(253,230,138,0.28)] backdrop-blur-xl'
               : isDark
-                ? 'bg-[#1f1f21]'
-                : 'bg-[#f3f4f8]'
+                ? 'bg-gradient-to-b from-[#2b2b30] to-[#1e1e21] border-white/[0.18] shadow-[10px_0_32px_-4px_rgba(0,0,0,0.72),0_14px_34px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.26)]'
+                : 'bg-gradient-to-b from-white to-[#f4f6fb] border-slate-300/90 shadow-[8px_0_26px_-4px_rgba(15,23,42,0.14),inset_0_1px_0_#ffffff]'
           }`}
         >
+          {/* Top specular shine & pronounced right-edge separator highlight */}
+          <div className={`absolute top-0 inset-x-3 h-[1.5px] pointer-events-none ${isDark ? 'bg-gradient-to-r from-transparent via-white/40 to-transparent' : 'bg-gradient-to-r from-transparent via-[#0078d4]/30 to-transparent'}`} />
+          <div className={`absolute inset-y-4 right-0 w-[2px] pointer-events-none ${isDark ? 'bg-gradient-to-b from-transparent via-[#60cdff]/70 to-transparent' : 'bg-gradient-to-b from-transparent via-[#0078d4]/45 to-transparent'}`} />
+
           {/* Top Navigation Categories */}
-          <nav className="w-full flex flex-col items-center gap-1">
+          <nav className="w-full flex flex-col items-center gap-1.5 relative z-10">
             {railItems.map((item) => {
               const IconComp = item.icon;
               const isActive = activeCategory === item.id && !searchTerm.trim();
@@ -731,26 +760,26 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                     setActiveCategory(item.id);
                     setSearchTerm('');
                   }}
-                  className={`relative w-full py-2.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-all cursor-pointer group ${
+                  className={`relative w-full py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer group border ${
                     isActive
                       ? isDark
-                        ? 'bg-white/[0.08] text-[#60cdff]'
-                        : 'bg-white text-[#0067c0] shadow-[0_1px_3px_rgba(15,23,42,0.08)]'
+                        ? 'bg-white/[0.11] text-[#60cdff] border-white/[0.18] shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.2)]'
+                        : 'bg-white text-[#0067c0] border-slate-300/90 shadow-[0_3px_10px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
                       : isDark
-                        ? 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
-                        : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                        ? 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.1] hover:text-zinc-100'
+                        : 'border-transparent text-slate-600 hover:bg-white/80 hover:border-slate-200 hover:text-slate-900'
                   }`}
                   title={`${item.label} (${item.count})`}
                 >
-                  {/* Signature Windows 11 3px Active Blue Vertical Pill */}
+                  {/* Signature Windows 11 3.5px Active Blue Vertical Pill */}
                   {isActive && (
                     <span
-                      className={`absolute left-0.5 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full ${
+                      className={`absolute left-0.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full shadow-[0_0_8px_rgba(96,205,255,0.7)] ${
                         isDark ? 'bg-[#60cdff]' : 'bg-[#0067c0]'
                       }`}
                     />
                   )}
-                  <IconComp size={19} strokeWidth={isActive ? 2.2 : 1.8} />
+                  <IconComp size={sidebarIconSize} strokeWidth={isActive ? 2.15 : 1.85} />
                   <span
                     className={`text-[10px] leading-none font-medium tracking-tight ${
                       isActive
@@ -770,20 +799,20 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
           </nav>
 
           {/* Bottom Rail Actions (Alertes, Thème, Déconnexion) */}
-          <div className="w-full flex flex-col items-center gap-1 pt-2 border-t border-white/[0.06]">
+          <div className={`w-full flex flex-col items-center gap-1 pt-2 border-t relative z-10 ${isDark ? 'border-white/[0.12]' : 'border-slate-200/90'}`}>
             <button
               type="button"
               onClick={() => setShowAlerts((prev) => !prev)}
-              className={`relative w-full py-2.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+              className={`relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
                 isDark
-                  ? 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
-                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                  ? 'text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
               title="Alertes temps réel"
             >
               <div className="relative">
                 <ShieldAlert
-                  size={18}
+                  size={sidebarIconSize}
                   className={criticalCount > 0 ? 'text-rose-400' : undefined}
                 />
                 {totalCount > 0 && (
@@ -800,14 +829,14 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
             <button
               type="button"
               onClick={toggleTheme}
-              className={`w-full py-2.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+              className={`w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
                 isDark
-                  ? 'text-zinc-400 hover:bg-white/[0.05] hover:text-amber-300'
-                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-blue-600'
+                  ? 'text-zinc-400 hover:bg-white/[0.07] hover:text-amber-300'
+                  : 'text-slate-600 hover:bg-white hover:text-blue-600'
               }`}
               title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
             >
-              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+              {theme === 'dark' ? <Sun size={sidebarIconSize} /> : <Moon size={sidebarIconSize} />}
               <span className="text-[10px] leading-none font-medium">
                 {theme === 'dark' ? 'Clair' : 'Sombre'}
               </span>
@@ -816,14 +845,14 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className={`w-full py-2.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+              className={`w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
                 isDark
                   ? 'text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400'
                   : 'text-slate-600 hover:bg-rose-50 hover:text-rose-600'
               }`}
               title="Se déconnecter"
             >
-              <LogOut size={18} />
+              <LogOut size={sidebarIconSize} />
               <span className="text-[10px] leading-none font-medium">Sortir</span>
             </button>
           </div>
@@ -831,12 +860,12 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
 
         {/* MAIN FLUENT SCROLLABLE WORKSPACE PANE */}
         <main
-          className={`flex-1 flex flex-col overflow-hidden md:rounded-tl-xl border-t md:border-l transition-colors ${
+          className={`flex-1 flex flex-col overflow-hidden md:rounded-[22px] border-t md:border transition-all ${
             isFestive
-              ? 'bg-[#091124]/65 backdrop-blur-md border-sky-300/15'
+              ? 'bg-[#091124]/70 backdrop-blur-md border-sky-300/25 shadow-[0_16px_40px_-8px_rgba(2,6,23,0.85),inset_0_1px_0_rgba(253,230,138,0.18)]'
               : isDark
-                ? 'bg-[#242426] border-white/[0.06]'
-                : 'bg-[#f8f9fc] border-slate-200/80'
+                ? 'bg-[#242426] border-white/[0.15] shadow-[0_14px_38px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : 'bg-[#f8f9fc] border-slate-300/85 shadow-[0_10px_30px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_#ffffff]'
           }`}
         >
           {/* Mobile Horizontal Category Strip */}
@@ -936,7 +965,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                         onMouseLeave={() => setHeroPaused(false)}
                         className={`${
                           spotlightModule ? 'xl:col-span-7' : 'xl:col-span-12'
-                        } relative min-h-[320px] sm:min-h-[355px] rounded-xl overflow-hidden shadow-[0_14px_40px_rgba(0,0,0,0.28)] border border-white/[0.08] group`}
+                        } relative min-h-[320px] sm:min-h-[355px] rounded-[22px] overflow-hidden shadow-[0_18px_46px_-8px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.28)] border border-white/[0.22] group`}
                       >
                         <AnimatePresence mode="wait">
                           {(() => {
@@ -1079,7 +1108,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectModule(spotlightModule.role as Role)}
-                              className={`group relative rounded-xl overflow-hidden text-left p-6 flex items-center justify-between gap-4 border border-white/[0.08] shadow-[0_12px_34px_rgba(0,0,0,0.3)] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 ${
+                              className={`group relative rounded-[22px] overflow-hidden text-left p-6 flex items-center justify-between gap-4 border border-white/[0.2] shadow-[0_16px_40px_-8px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.25)] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 ${
                                 featureCards.length > 0 ? 'min-h-[192px]' : 'flex-1 min-h-[320px]'
                               } bg-[radial-gradient(ellipse_at_top_left,#34353c_0%,#15161a_52%,#08080a_100%)]`}
                             >
@@ -1146,7 +1175,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                                   key={mod.id}
                                   type="button"
                                   onClick={() => onSelectModule(mod.role as Role)}
-                                  className={`group relative min-h-[142px] rounded-xl overflow-hidden text-left p-4 flex flex-col justify-between bg-gradient-to-br ${visual.featureBg} border border-white/[0.1] shadow-[0_10px_28px_rgba(0,0,0,0.24)] cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25`}
+                                  className={`group relative min-h-[142px] rounded-[20px] overflow-hidden text-left p-4 flex flex-col justify-between bg-gradient-to-br ${visual.featureBg} border border-white/[0.22] shadow-[0_12px_32px_-6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/40`}
                                 >
                                   {/* Artistic Floating Watermark Emblem */}
                                   <ModIcon
@@ -1195,12 +1224,12 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                     {/* Panel 1: Clinical & Patient Journey */}
                     {clinicalModules.length > 0 && (
                       <section
-                        className={`rounded-xl p-5 border transition-colors ${
+                        className={`rounded-[22px] p-5 border transition-all ${
                           isFestive
-                            ? 'bg-[#0e1933]/85 border-sky-300/18 backdrop-blur-md'
+                            ? 'bg-[#0e1933]/85 border-sky-300/25 backdrop-blur-md shadow-[0_14px_34px_-8px_rgba(2,6,23,0.75),inset_0_1px_0_rgba(253,230,138,0.2)]'
                             : isDark
-                              ? 'bg-[#2b2b2e]/95 border-white/[0.06]'
-                              : 'bg-white border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
+                              ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.16] shadow-[0_12px_30px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'bg-white border-slate-300/85 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-4 px-1">
@@ -1247,12 +1276,12 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                     {/* Panel 2: Technical Plateau, Finances & Direction */}
                     {opsAndDirectionModules.length > 0 && (
                       <section
-                        className={`rounded-xl p-5 border transition-colors ${
+                        className={`rounded-[22px] p-5 border transition-all ${
                           isFestive
-                            ? 'bg-[#0e1933]/85 border-sky-300/18 backdrop-blur-md'
+                            ? 'bg-[#0e1933]/85 border-sky-300/25 backdrop-blur-md shadow-[0_14px_34px_-8px_rgba(2,6,23,0.75),inset_0_1px_0_rgba(253,230,138,0.2)]'
                             : isDark
-                              ? 'bg-[#2b2b2e]/95 border-white/[0.06]'
-                              : 'bg-white border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
+                              ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.16] shadow-[0_12px_30px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'bg-white border-slate-300/85 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-4 px-1">
@@ -1377,12 +1406,12 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: idx * 0.025 }}
                             onClick={() => onSelectModule(mod.role as Role)}
-                            className={`group flex flex-col p-5 rounded-xl border text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
+                            className={`group flex flex-col p-5 rounded-[20px] border text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
                               isFestive
-                                ? 'bg-[#0e1933]/85 border-sky-300/20 hover:border-sky-300/50'
+                                ? 'bg-[#0e1933]/85 border-sky-300/25 hover:border-sky-300/60 shadow-[0_12px_28px_-6px_rgba(2,6,23,0.7),inset_0_1px_0_rgba(253,230,138,0.18)]'
                                 : isDark
-                                  ? 'bg-[#2b2b2e] border-white/[0.07] hover:bg-[#323236] hover:border-white/[0.14]'
-                                  : 'bg-white border-slate-200/90 hover:border-[#0078d4]/50 shadow-sm hover:shadow-md'
+                                  ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.16] hover:border-[#60cdff]/50 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                                  : 'bg-white border-slate-300/85 hover:border-[#0078d4]/60 shadow-[0_8px_22px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
                             }`}
                           >
                             <div className="flex items-start gap-4">

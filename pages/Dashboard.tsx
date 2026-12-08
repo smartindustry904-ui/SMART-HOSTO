@@ -264,10 +264,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       {/* 1. COMPACT SINGLE-LINE TOP BAR (52px max)                             */}
       {/* ===================================================================== */}
       <header
-        className={`relative h-[52px] px-4 rounded-xl border flex items-center justify-between gap-3 shrink-0 z-30 ${
+        className={`relative h-[52px] px-4 rounded-2xl border flex items-center justify-between gap-3 shrink-0 z-30 ${
           isDark
-            ? 'bg-[#2b2b2e]/95 border-white/[0.07]'
-            : 'bg-white border-slate-200/85 shadow-[0_1px_4px_rgba(15,23,42,0.04)]'
+            ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] shadow-[0_8px_24px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.24)]'
+            : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 shadow-[0_6px_18px_-5px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
         }`}
       >
         {/* Left: Title + Active Hospital Badge */}
@@ -600,10 +600,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           return (
             <div
               key={`${activeModule}-kpi-${idx}`}
-              className={`relative h-[96px] px-4 py-3 rounded-xl border overflow-hidden flex flex-col justify-between transition-all ${
+              className={`relative h-[96px] px-4 py-3 rounded-[20px] border overflow-hidden flex flex-col justify-between transition-all ${
                 isDark
-                  ? 'bg-[#2b2b2e] border-white/[0.07] hover:bg-[#323236]'
-                  : 'bg-white border-slate-200/85 shadow-[0_2px_10px_rgba(15,23,42,0.03)]'
+                  ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] hover:border-[#60cdff]/45 shadow-[0_10px_26px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                  : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 hover:border-[#0078d4]/50 shadow-[0_8px_22px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
               }`}
             >
               {/* Subtle top specular accent line */}
@@ -655,10 +655,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
         <div
           data-guide-title="Graphique Analytique"
           data-guide-desc="Répartition visuelle temps réel (recettes par service, activité médecins, triage, standing chambres ou stocks) sur la période active."
-          className={`lg:col-span-5 rounded-xl border p-4 flex flex-col min-h-[380px] ${
+          className={`lg:col-span-5 rounded-[20px] border p-4 flex flex-col min-h-[380px] ${
             isDark
-              ? 'bg-[#2b2b2e] border-white/[0.07]'
-              : 'bg-white border-slate-200/85 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
+              ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] shadow-[0_12px_30px_-6px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)]'
+              : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -749,10 +749,10 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
         <div
           data-guide-title="Tableau Opérationnel Temps Réel"
           data-guide-desc="Liste détaillée des activités prioritaires du module sélectionné avec montants, horodatage, agent responsable et badges de statut."
-          className={`lg:col-span-7 rounded-xl border p-4 flex flex-col min-h-[380px] overflow-hidden ${
+          className={`lg:col-span-7 rounded-[20px] border p-4 flex flex-col min-h-[380px] overflow-hidden ${
             isDark
-              ? 'bg-[#2b2b2e] border-white/[0.07]'
-              : 'bg-white border-slate-200/85 shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
+              ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] shadow-[0_12px_30px_-6px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)]'
+              : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">

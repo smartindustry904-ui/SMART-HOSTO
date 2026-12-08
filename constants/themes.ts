@@ -299,3 +299,119 @@ export const applyTheme = (themeName: string, customHex?: string) => {
     detail: { theme: themeName, customHex }
   }));
 };
+
+export interface FontFamilyOption {
+  id: string;
+  name: string;
+  subtitle: string;
+  stack: string;
+  sample: string;
+}
+
+export const DEFAULT_FONT_FAMILY = 'times';
+export const DEFAULT_SIDEBAR_ICON_SIZE = 22;
+
+export const FONT_FAMILIES: FontFamilyOption[] = [
+  {
+    id: 'times',
+    name: 'Times New Roman',
+    subtitle: 'Classique institutionnel, élégant et formel (Défaut)',
+    stack: "'Times New Roman', Times, Georgia, serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'georgia',
+    name: 'Georgia',
+    subtitle: 'Sérif raffiné optimisé pour la lecture sur écran',
+    stack: "Georgia, 'Times New Roman', serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'segoe',
+    name: 'Segoe UI (Fluent)',
+    subtitle: 'Style natif Windows 11 moderne et équilibré',
+    stack: "'Segoe UI', system-ui, -apple-system, sans-serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'inter',
+    name: 'Inter',
+    subtitle: 'Sans-sérif géométrique haute netteté',
+    stack: "'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'jakarta',
+    name: 'Plus Jakarta Sans',
+    subtitle: 'Moderne, doux et éditorial',
+    stack: "'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'dm_sans',
+    name: 'DM Sans',
+    subtitle: 'Aéré, élégant et harmonieux',
+    stack: "'DM Sans', system-ui, -apple-system, sans-serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+  {
+    id: 'roboto',
+    name: 'Roboto',
+    subtitle: 'Standard clair et structuré',
+    stack: "Roboto, Arial, Helvetica, sans-serif",
+    sample: 'SmartHosto • Dossier Clinique 2026',
+  },
+];
+
+export function resolveFontStack(fontId?: string): string {
+  const found = FONT_FAMILIES.find((f) => f.id === fontId);
+  return found ? found.stack : FONT_FAMILIES[0].stack;
+}
+
+export function clampSidebarIconSize(size?: number): number {
+  const n = Number(size);
+  if (!Number.isFinite(n)) return DEFAULT_SIDEBAR_ICON_SIZE;
+  return Math.max(16, Math.min(28, Math.round(n)));
+}
+
+export function getStoredFontFamily(): string {
+  try {
+    const val = localStorage.getItem('smarthosto_font_family');
+    if (val && FONT_FAMILIES.some((f) => f.id === val)) return val;
+  } catch {}
+  return DEFAULT_FONT_FAMILY;
+}
+
+export function getStoredSidebarIconSize(): number {
+  try {
+    const raw = localStorage.getItem('smarthosto_sidebar_icon_size');
+    if (raw) return clampSidebarIconSize(Number(raw));
+  } catch {}
+  return DEFAULT_SIDEBAR_ICON_SIZE;
+}
+
+export const applyTypographyAndSidebar = (fontFamilyId?: string, sidebarIconSize?: number) => {
+  const resolvedFontId =
+    fontFamilyId && FONT_FAMILIES.some((f) => f.id === fontFamilyId)
+      ? fontFamilyId
+      : getStoredFontFamily();
+  const resolvedIconSize =
+    sidebarIconSize !== undefined
+      ? clampSidebarIconSize(sidebarIconSize)
+      : getStoredSidebarIconSize();
+
+  const root = document.documentElement;
+  root.style.setProperty('--app-font-family', resolveFontStack(resolvedFontId));
+  root.style.setProperty('--sidebar-icon-size', `${resolvedIconSize}px`);
+
+  try {
+    localStorage.setItem('smarthosto_font_family', resolvedFontId);
+    localStorage.setItem('smarthosto_sidebar_icon_size', String(resolvedIconSize));
+  } catch {}
+
+  window.dispatchEvent(
+    new CustomEvent('appearance-prefs-updated', {
+      detail: { fontFamily: resolvedFontId, sidebarIconSize: resolvedIconSize },
+    })
+  );
+};

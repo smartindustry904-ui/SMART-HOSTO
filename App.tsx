@@ -33,7 +33,7 @@ import { useCustomRoles } from './hooks/useCustomRoles';
 import { auth, db } from './src/firebase';
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { collection, query, onSnapshot, orderBy, doc, getDoc, limit } from 'firebase/firestore';
-import { applyTheme } from './constants/themes';
+import { applyTheme, applyTypographyAndSidebar } from './constants/themes';
 import { getActiveTenantId, belongsToTenant } from './src/utils/tenant';
 import { useFestiveAmbiance } from './contexts/FestiveAmbianceContext';
 import { WinterNightBackdrop } from './components/festive/WinterNightBackdrop';
@@ -99,10 +99,16 @@ const App: React.FC = () => {
   const { establishment, cashierSettings: cashierSettingsGlobal, updateEstablishment } = useSettings();
   const { isFestive, setIntensity, applyFacilityDefault } = useFestiveAmbiance();
 
-  // Sync facility default festive ambiance from hospital_config (Dec/Jan admin setting)
+  // Sync facility default festive ambiance, font family & sidebar icon size from hospital_config
   useEffect(() => {
     applyFacilityDefault(establishment?.festiveModeDefault);
-  }, [establishment?.festiveModeDefault, applyFacilityDefault]);
+    applyTypographyAndSidebar(establishment?.fontFamily, establishment?.sidebarIconSize);
+  }, [
+    establishment?.festiveModeDefault,
+    establishment?.fontFamily,
+    establishment?.sidebarIconSize,
+    applyFacilityDefault,
+  ]);
 
   // Adaptive snowfall throttling: full atmosphere on Landing & ModuleSelector, 80% reduced inside clinical/billing modules
   useEffect(() => {
@@ -281,6 +287,7 @@ const App: React.FC = () => {
           if (config.theme) {
             applyTheme(config.theme, config.customThemeColor);
           }
+          applyTypographyAndSidebar(config.fontFamily, config.sidebarIconSize);
         }
       } catch (err) {}
     };
@@ -625,7 +632,7 @@ const App: React.FC = () => {
   useEffect(() => {
     const savedSession = localStorage.getItem('hospital_session');
     
-    // Appliquer le thème sauvegardé
+    // Appliquer le thème et la typographie sauvegardés (Times New Roman + icônes 22px par défaut)
     const savedConfig = localStorage.getItem('hospital_config');
     if (savedConfig) {
       try {
@@ -635,11 +642,14 @@ const App: React.FC = () => {
         } else {
           applyTheme('blue');
         }
+        applyTypographyAndSidebar(config.fontFamily, config.sidebarIconSize);
       } catch (e) {
         applyTheme('blue');
+        applyTypographyAndSidebar();
       }
     } else {
       applyTheme('blue');
+      applyTypographyAndSidebar();
     }
 
     if (savedSession) {
@@ -1132,7 +1142,7 @@ const App: React.FC = () => {
         />
       )}
       
-      <main className={`app-main-shell flex-1 min-h-screen relative flex flex-col ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'app-main-with-sidebar-expanded md:pl-[248px]' : 'app-main-with-sidebar-collapsed md:pl-[74px]') : 'pl-0'}`}>
+      <main className={`app-main-shell flex-1 min-h-screen relative flex flex-col ${currentModule !== 'DASHBOARD' ? (isSidebarExpanded || isSidebarLocked ? 'app-main-with-sidebar-expanded md:pl-[272px]' : 'app-main-with-sidebar-collapsed md:pl-[98px]') : 'pl-0'}`}>
         {!isSidebarOpen && currentModule !== 'DASHBOARD' && (
           <button 
             onClick={() => setIsSidebarOpen(true)}
@@ -1144,12 +1154,12 @@ const App: React.FC = () => {
         <div
           className={`flex-1 w-full min-w-0 box-border ${
             currentModule !== 'DASHBOARD'
-              ? `fluent-module-canvas md:mt-2 md:min-h-[calc(100vh-8px)] md:rounded-tl-xl md:border-t md:border-l transition-colors ${
+              ? `fluent-module-canvas md:my-2 md:mr-2 md:min-h-[calc(100vh-16px)] md:rounded-[22px] md:border transition-all overflow-x-hidden ${
                   isFestive
-                    ? 'bg-[#091124]/65 backdrop-blur-md border-sky-300/15'
+                    ? 'bg-[#091124]/70 backdrop-blur-md border-sky-300/25 shadow-[0_16px_40px_-8px_rgba(2,6,23,0.85),inset_0_1px_0_rgba(253,230,138,0.18)]'
                     : theme === 'dark'
-                    ? 'bg-[#242426] border-white/[0.06]'
-                    : 'bg-[#f8f9fc] border-slate-200/80'
+                    ? 'bg-[#242426] border-white/[0.15] shadow-[0_14px_38px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                    : 'bg-[#f8f9fc] border-slate-300/85 shadow-[0_10px_30px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_#ffffff]'
                 }`
               : ''
           }`}
