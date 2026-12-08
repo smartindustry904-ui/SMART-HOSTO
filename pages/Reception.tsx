@@ -5651,7 +5651,10 @@ const Reception: React.FC<ReceptionProps> = ({
            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
              {/* Left Column: User Card & Digital Badge */}
              <div className="lg:col-span-5 space-y-6">
-                <div className={`p-6 sm:p-8 rounded-3xl border shadow-xs text-center relative overflow-hidden group ${
+                <div
+                  data-guide-title="Fiche Agent d'Accueil"
+                  data-guide-desc="Affiche votre identité, vos rôles actifs, le nombre d'actes enregistrés aujourd'hui et l'état de votre session."
+                  className={`p-6 sm:p-8 rounded-3xl border shadow-xs text-center relative overflow-hidden group ${
                   theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
                 }`}>
                    <div className="absolute top-0 left-0 w-full h-20 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700"></div>
@@ -5698,6 +5701,8 @@ const Reception: React.FC<ReceptionProps> = ({
                       <button 
                         type="button"
                         onClick={() => window.dispatchEvent(new CustomEvent('open-user-profile'))}
+                        data-guide-title="Modifier Mon Profil & Sécurité"
+                        data-guide-desc="Ouvre les paramètres personnels pour mettre à jour votre photo, vos coordonnées ou votre mot de passe."
                         className="mt-6 w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
                       >
                         <Edit3 size={15} />
@@ -5707,7 +5712,11 @@ const Reception: React.FC<ReceptionProps> = ({
                 </div>
 
                 {/* Digital Badge Card */}
-                <div className="bg-slate-900 p-6 sm:p-7 rounded-3xl text-white shadow-xl border border-slate-800">
+                <div
+                  data-guide-title="Badge Numérique Professionnel"
+                  data-guide-desc="Votre identifiant, matricule hospitalier #SH, profession et coordonnées vérifiées."
+                  className="bg-slate-900 p-6 sm:p-7 rounded-3xl text-white shadow-xl border border-slate-800"
+                >
                    <div className="flex items-center justify-between mb-5">
                      <h3 className="text-base font-black flex items-center gap-2 text-white">
                        <Award className="text-blue-400" size={18} /> Mon Badge Numérique
@@ -5755,7 +5764,10 @@ const Reception: React.FC<ReceptionProps> = ({
 
              {/* Right Column: Planning, Activity & Live RBAC Modules */}
              <div className="lg:col-span-7 space-y-6">
-                <div className={`p-6 sm:p-8 rounded-3xl border shadow-xs ${
+                <div
+                  data-guide-title="Planning & Activité du Poste"
+                  data-guide-desc="Horaire de garde prévu et compteur en direct des patients accueillis sur votre poste aujourd'hui."
+                  className={`p-6 sm:p-8 rounded-3xl border shadow-xs ${
                   theme === 'dark' ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
                 }`}>
                    <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -5786,7 +5798,11 @@ const Reception: React.FC<ReceptionProps> = ({
                    </div>
 
                    {/* Live RBAC Authorized Modules */}
-                   <div className="pt-2">
+                   <div
+                     data-guide-title="Habilitations & Modules Autorisés (RBAC)"
+                     data-guide-desc="Liste des modules hospitaliers auxquels votre rôle donne accès (point vert = accès actif)."
+                     className="pt-2"
+                   >
                       <div className="flex items-center justify-between mb-4">
                         <h4 className={`text-xs font-black uppercase tracking-wider flex items-center gap-2 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
                           <Shield size={15} className="text-blue-600" /> Habilitations & Modules Disponibles

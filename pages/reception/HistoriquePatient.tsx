@@ -791,6 +791,8 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
             type="text"
             value={searchKeyword}
             onChange={(e) => setSearchKeyword(e.target.value)}
+            data-guide-title="Recherche dans les Archives Patients"
+            data-guide-desc="Recherche instantanée par nom de patient, N° DME, motif de visite ou médecin traitant."
             placeholder="Rechercher patient, DME, motif, médecin..."
             className={`w-full pl-9 pr-7 py-2 rounded-xl border text-xs font-semibold outline-none transition-all ${
               theme === 'dark'
@@ -813,6 +815,8 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
         <select
           value={selectedServiceType}
           onChange={(e) => setSelectedServiceType(e.target.value)}
+          data-guide-title="Filtre par Service Hospitalier"
+          data-guide-desc="Filtre l'historique selon les services actifs de l'établissement."
           className={`px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
             theme === 'dark'
               ? 'bg-slate-800 border-slate-700 text-slate-200'
@@ -829,6 +833,8 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
         <select
           value={dateRangePreset}
           onChange={(e) => setDateRangePreset(e.target.value as any)}
+          data-guide-title="Filtre par Période"
+          data-guide-desc="Restreint les archives à Aujourd'hui, aux 7 derniers jours, aux 30 derniers jours ou à tout l'historique."
           className={`px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
             theme === 'dark'
               ? 'bg-slate-800 border-slate-700 text-slate-200'
@@ -845,6 +851,8 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as any)}
+          data-guide-title="Filtre par Statut de Cycle"
+          data-guide-desc="Distingue les cycles patients encore ACTIFS dans l'hôpital des visites clôturées et archivées."
           className={`px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
             theme === 'dark'
               ? 'bg-slate-800 border-slate-700 text-slate-200'
@@ -857,7 +865,11 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
         </select>
 
         {/* Compact Mode Switch: Patients vs Archives Hospitalisation */}
-        <div className="inline-flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+        <div
+          data-guide-title="Bascule Patients / Séjours Hospitaliers"
+          data-guide-desc="Alterne entre l'annuaire global des dossiers patients (avec chronologie complète) et l'archive des séjours d'hospitalisation clôturés."
+          className="inline-flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700"
+        >
           <button
             type="button"
             onClick={() => setViewMode('patients')}
@@ -882,6 +894,8 @@ const HistoriquePatient: React.FC<HistoriquePatientProps> = ({
         <button
           type="button"
           onClick={handleExportCSV}
+          data-guide-title="Exporter les Archives (CSV)"
+          data-guide-desc="Télécharge la liste filtrée des patients et visites au format tableur CSV."
           title="Exporter CSV"
           className="p-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition-all cursor-pointer"
         >
