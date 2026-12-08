@@ -65,6 +65,7 @@ import { AppearanceSettings } from './settings/AppearanceSettings';
 import { LicenseSettings } from './settings/LicenseSettings';
 import Partenaires from './Partenaires';
 import { isModuleActiveAndAvailable } from '../src/config/modules';
+import { useHospitalServices } from '../hooks/useSettings';
 import { db, sanitizeData, handleFirestoreError, OperationType } from '../src/firebase';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, query, orderBy, where, addDoc, updateDoc, getDocs, limit, getDoc } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
@@ -94,6 +95,7 @@ const PRIMARY_ROLES = [
 ];
 
 const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBackToDashboard, theme = 'light', toggleTheme }) => {
+  const { services: hospitalServicesList } = useHospitalServices();
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   const [showAddMedication, setShowAddMedication] = useState(false);
   const [editingMedication, setEditingMedication] = useState<Medication | null>(null);
@@ -1087,7 +1089,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               { id: 'establishment', label: 'Établissement', guideTitle: 'Identité de l’Établissement', guideDesc: 'Nom, logo, coordonnées, devise et informations affichées sur les reçus et bulletins PDF.' },
               { id: 'cashier_settings', label: 'Caisse', guideTitle: 'Paramètres Caisse & Modes de Paiement', guideDesc: 'Configurez les modes d’encaissement (Espèces, Mobile Money, Assurance, Carte) et règles de remise.' },
               { id: 'protocols', label: 'Protocoles', guideTitle: 'Protocoles Cliniques', guideDesc: 'Modèles de prescriptions, protocoles de soins et consignes médicales standardisées.' },
-              ...(isModuleActiveAndAvailable(Role.PARTENAIRES, services, establishment)
+              ...(isModuleActiveAndAvailable(Role.PARTENAIRES, hospitalServicesList, establishment)
                 ? [{ id: 'partenaires', label: '🤝 Partenaires', guideTitle: 'Partenaires & Conventions', guideDesc: 'Gérez vos assurances, entreprises, ONG, règles d’avantages (%) par module/acte et statistiques.' }]
                 : []),
               { id: 'appearance', label: '🎨 Thèmes', guideTitle: 'Apparence, Polices & Mode Fêtes', guideDesc: 'Personnalisez la typographie, la taille des icônes de navigation et le thème saisonnier.' },

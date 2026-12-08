@@ -104,17 +104,30 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
   }, [waitingQueue, activeAppointments, hospitalizedCount, onNavigateMenu]);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <div>
-        <h2 className={`text-3xl font-extrabold ${theme === 'dark' ? 'text-white' : 'text-slate-900'} tracking-tight mb-2 font-heading italic uppercase`}>
-          Tableau de Bord <span className="text-indigo-600">Consultation</span>
-        </h2>
-        <p className={`${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'} text-sm font-medium`}>
-          Gestion de l'activité clinique et suivi des files d'attente.
-        </p>
+    <div className="space-y-5 animate-in fade-in duration-300">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 rounded-2xl border ${
+          theme === 'dark'
+            ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.14] text-zinc-100'
+            : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-200/90 text-slate-900 shadow-xs'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-lg shrink-0 flex items-center justify-center bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white shadow-xs">
+            <Activity size={16} />
+          </span>
+          <div className="min-w-0">
+            <h2 className={`text-sm font-bold tracking-tight truncate leading-tight ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+              Tableau de Bord Consultation
+            </h2>
+            <p className={`text-[11px] truncate ${theme === 'dark' ? 'text-zinc-400' : 'text-slate-500'}`}>
+              Gestion de l'activité clinique et suivi des files d'attente
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {stats.map((stat, i) => (
           <StatCard key={i} {...stat} theme={theme} />
         ))}
