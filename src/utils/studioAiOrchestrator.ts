@@ -803,11 +803,21 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
             let generatedDoc: StudioDocumentAttachment | undefined;
             const confirmations: string[] = [];
             for (const act of actionsList) {
-              if (act?.tool) {
-                const r = await executeToolCall(act.tool, act.args || {}, visibleText);
-                if (r.doc) generatedDoc = r.doc;
-                if (r.confirmation) confirmations.push(r.confirmation);
-              }
+              if (!act || typeof act !== 'object') continue;
+              const toolName = String(act.tool || act.action || act.name || act.function || '').trim();
+              if (!toolName) continue;
+              const nestedArgs =
+                (act.args && typeof act.args === 'object' ? act.args : null) ||
+                (act.updates && typeof act.updates === 'object' ? act.updates : null) ||
+                (act.params && typeof act.params === 'object' ? act.params : null) ||
+                (act.parameters && typeof act.parameters === 'object' ? act.parameters : null) ||
+                (act.patch && typeof act.patch === 'object' ? act.patch : null) ||
+                {};
+              const { tool: _t, action: _a, name: _n, function: _f, args: _ar, updates: _u, params: _p, parameters: _pm, patch: _pt, ...topFields } = act;
+              const mergedArgs = { ...topFields, ...nestedArgs };
+              const r = await executeToolCall(toolName, mergedArgs, visibleText);
+              if (r.doc) generatedDoc = r.doc;
+              if (r.confirmation) confirmations.push(r.confirmation);
             }
             return {
               reply: visibleText || confirmations.join('\n\n') || 'Action exécutée avec succès.',

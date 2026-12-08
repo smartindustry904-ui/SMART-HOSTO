@@ -291,10 +291,17 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     };
   }, [workspaceDocId, localKey]);
 
+  // Always keep a synchronous ref to the latest widgets so multi-action AI turns never lose updates to stale closures
+  const widgetsRef = useRef<StudioWidget[]>(widgets);
+  useEffect(() => {
+    widgetsRef.current = widgets;
+  }, [widgets]);
+
   // Persist workspace to localStorage + Firestore admin_ai_workspaces
   const persistWidgets = useCallback(
     (nextWidgets: StudioWidget[]) => {
       const ordered = nextWidgets.map((w, idx) => ({ ...w, order: idx }));
+      widgetsRef.current = ordered;
       setWidgets(ordered);
       try {
         localStorage.setItem(localKey, JSON.stringify({ widgets: ordered, updatedAt: new Date().toISOString() }));
@@ -404,15 +411,15 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const updateWidget = useCallback(
     (id: string, patch: Partial<StudioWidget>) => {
       persistWidgets(
-        widgets.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: new Date().toISOString() } : w))
+        widgetsRef.current.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: new Date().toISOString() } : w))
       );
     },
-    [widgets, persistWidgets]
+    [persistWidgets]
   );
 
   const moveResizeWidget = useCallback(
     (id: string, colSpan?: StudioColSpan, position?: 'top' | 'bottom' | 'up' | 'down') => {
-      const list = [...widgets];
+      const list = [...widgetsRef.current];
       const idx = list.findIndex((w) => w.id === id);
       if (idx === -1) return;
       const item = { ...list[idx], ...(colSpan ? { colSpan } : {}), updatedAt: new Date().toISOString() };
@@ -424,15 +431,15 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
       else list.splice(idx, 0, item);
       persistWidgets(list);
     },
-    [widgets, persistWidgets]
+    [persistWidgets]
   );
 
   const deleteWidget = useCallback(
     (id: string) => {
       if (targetWidgetId === id) setTargetWidgetId(null);
-      persistWidgets(widgets.filter((w) => w.id !== id));
+      persistWidgets(widgetsRef.current.filter((w) => w.id !== id));
     },
-    [widgets, targetWidgetId, persistWidgets]
+    [targetWidgetId, persistWidgets]
   );
 
   const handleDropOn = (targetId: string) => {
