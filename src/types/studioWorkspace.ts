@@ -55,6 +55,22 @@ export type StudioChartVariant =
 
 export type StudioColSpan = 3 | 4 | 6 | 8 | 12;
 
+export type StudioCompositeBlock = 'kpis' | 'calendar' | 'filters' | 'chart' | 'table' | 'text';
+
+export type StudioColorTone = 'blue' | 'emerald' | 'amber' | 'rose' | 'indigo' | 'teal' | 'violet' | 'slate';
+
+export interface StudioWidgetStyleConfig {
+  accentColor?: StudioColorTone;
+  borderColor?: StudioColorTone;
+  cardBgTint?: 'none' | StudioColorTone;
+  /** Custom conditional badge/status highlights, e.g. { CRITIQUE: 'rose', RUPTURE: 'rose', OK: 'emerald', PAYE: 'emerald' } */
+  statusColors?: Record<string, StudioColorTone>;
+  /** Highlight entire table rows matching a status/keyword (e.g. { CRITIQUE: 'rose', PAYE: 'emerald' }) */
+  rowHighlights?: Record<string, StudioColorTone>;
+  /** Custom chart hex palette */
+  chartPalette?: string[];
+}
+
 export interface StudioWidget {
   id: string;
   type: StudioWidgetType;
@@ -75,10 +91,21 @@ export interface StudioWidget {
   interactiveFilters?: string[];
   /** Show direct data labels on chart slices / bars (e.g. room standards + counts/percentages on donut charts) */
   showDataLabels?: boolean;
+  /** Composable sub-blocks rendered inside a composite_board global container */
+  compositeBlocks?: StudioCompositeBlock[];
+  /** Rich visual customizations (accent, border, tint, conditional status/row color highlights, chart palette) */
+  styleConfig?: StudioWidgetStyleConfig;
   /** Optional secondary metrics for kpi_group or composite_board */
   secondarySpecs?: { label: string; spec: LiveQuerySpec; suffix?: string }[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface StudioPage {
+  id: string;
+  name: string;
+  widgets: StudioWidget[];
+  createdAt: string;
 }
 
 export type StudioExportFormat = 'pdf' | 'xlsx' | 'docx' | 'csv';

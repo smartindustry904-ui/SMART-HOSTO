@@ -13,6 +13,7 @@ import {
   Activity,
   Filter,
   RotateCcw,
+  CalendarDays,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -33,7 +34,13 @@ import {
   Cell,
   LabelList,
 } from 'recharts';
-import { StudioColSpan, StudioWidget } from '../../src/types/studioWorkspace';
+import {
+  StudioColSpan,
+  StudioColorTone,
+  StudioCompositeBlock,
+  StudioWidget,
+  StudioWidgetStyleConfig,
+} from '../../src/types/studioWorkspace';
 import { executeLiveQuerySpec } from '../../src/utils/liveQueryEngine';
 
 interface StudioWidgetCardProps {
@@ -60,18 +67,95 @@ const COL_SPAN_CLASS: Record<StudioColSpan, string> = {
   12: 'col-span-12',
 };
 
-function badgeClass(status: string): string {
+const TONE_BADGE_CLASS: Record<StudioColorTone, string> = {
+  emerald: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30',
+  rose: 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30',
+  amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  blue: 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30',
+  indigo: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30',
+  teal: 'bg-teal-500/15 text-teal-600 dark:text-teal-300 border-teal-500/30',
+  violet: 'bg-violet-500/15 text-violet-600 dark:text-violet-300 border-violet-500/30',
+  slate: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30',
+};
+
+const TONE_ROW_HIGHLIGHT_CLASS: Record<StudioColorTone, string> = {
+  emerald: 'bg-emerald-500/[0.10] hover:bg-emerald-500/[0.16]',
+  rose: 'bg-rose-500/[0.11] hover:bg-rose-500/[0.18]',
+  amber: 'bg-amber-500/[0.11] hover:bg-amber-500/[0.18]',
+  blue: 'bg-blue-500/[0.10] hover:bg-blue-500/[0.16]',
+  indigo: 'bg-indigo-500/[0.10] hover:bg-indigo-500/[0.16]',
+  teal: 'bg-teal-500/[0.10] hover:bg-teal-500/[0.16]',
+  violet: 'bg-violet-500/[0.10] hover:bg-violet-500/[0.16]',
+  slate: 'bg-slate-500/[0.08] hover:bg-slate-500/[0.14]',
+};
+
+const TONE_BORDER_CLASS: Record<StudioColorTone, string> = {
+  emerald: 'border-emerald-500/55 ring-1 ring-emerald-500/20',
+  rose: 'border-rose-500/55 ring-1 ring-rose-500/20',
+  amber: 'border-amber-500/55 ring-1 ring-amber-500/20',
+  blue: 'border-blue-500/55 ring-1 ring-blue-500/20',
+  indigo: 'border-indigo-500/55 ring-1 ring-indigo-500/20',
+  teal: 'border-teal-500/55 ring-1 ring-teal-500/20',
+  violet: 'border-violet-500/55 ring-1 ring-violet-500/20',
+  slate: 'border-slate-400/50',
+};
+
+const TONE_TINT_CLASS: Record<StudioColorTone, string> = {
+  emerald: 'bg-emerald-500/[0.06] dark:bg-emerald-500/[0.09]',
+  rose: 'bg-rose-500/[0.06] dark:bg-rose-500/[0.09]',
+  amber: 'bg-amber-500/[0.06] dark:bg-amber-500/[0.09]',
+  blue: 'bg-blue-500/[0.06] dark:bg-blue-500/[0.09]',
+  indigo: 'bg-indigo-500/[0.06] dark:bg-indigo-500/[0.09]',
+  teal: 'bg-teal-500/[0.06] dark:bg-teal-500/[0.09]',
+  violet: 'bg-violet-500/[0.06] dark:bg-violet-500/[0.09]',
+  slate: 'bg-slate-500/[0.05] dark:bg-slate-500/[0.08]',
+};
+
+const TONE_ACCENT_ICON_CLASS: Record<StudioColorTone, string> = {
+  emerald: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+  rose: 'bg-rose-500/15 text-rose-600 dark:text-rose-300',
+  amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  blue: 'bg-blue-500/12 text-blue-600 dark:text-blue-400',
+  indigo: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300',
+  teal: 'bg-teal-500/15 text-teal-600 dark:text-teal-300',
+  violet: 'bg-violet-500/15 text-violet-600 dark:text-violet-300',
+  slate: 'bg-slate-500/15 text-slate-600 dark:text-slate-300',
+};
+
+function badgeClass(status: string, styleConfig?: StudioWidgetStyleConfig): string {
   const s = String(status || '').toUpperCase();
+  if (styleConfig?.statusColors) {
+    for (const [key, tone] of Object.entries(styleConfig.statusColors)) {
+      if (key && s.includes(key.toUpperCase()) && TONE_BADGE_CLASS[tone]) {
+        return TONE_BADGE_CLASS[tone];
+      }
+    }
+  }
   if (['PAYE', 'FAIT', 'OK', 'RECETTE', 'LIBRE', 'TERMINE', 'VALIDE'].some((k) => s.includes(k))) {
-    return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/25';
+    return TONE_BADGE_CLASS.emerald;
   }
   if (['RUPTURE', 'CRITIQUE', 'ROUGE', 'DEPENSE', 'IMPAYE', 'RETARD'].some((k) => s.includes(k))) {
-    return 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/25';
+    return TONE_BADGE_CLASS.rose;
   }
   if (['ATTENTE', 'PARTIEL', 'OCCUPE', 'ADMITTED'].some((k) => s.includes(k))) {
-    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25';
+    return TONE_BADGE_CLASS.amber;
   }
-  return 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/25';
+  return TONE_BADGE_CLASS.blue;
+}
+
+function resolveRowHighlightClass(row: Record<string, any>, isDark: boolean, styleConfig?: StudioWidgetStyleConfig): string {
+  const map = styleConfig?.rowHighlights || styleConfig?.statusColors;
+  if (map) {
+    const rowBlob = Object.values(row)
+      .map((v) => String(v ?? '').toUpperCase())
+      .join(' ');
+    for (const [key, tone] of Object.entries(map)) {
+      if (key && rowBlob.includes(key.toUpperCase()) && TONE_ROW_HIGHLIGHT_CLASS[tone]) {
+        return TONE_ROW_HIGHLIGHT_CLASS[tone];
+      }
+    }
+  }
+  return isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50';
 }
 
 function fmtVal(val: number, suffix?: string): string {
@@ -153,8 +237,15 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 }) => {
   const [tableSearch, setTableSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
+  const [selectedDay, setSelectedDay] = useState<string>('ALL');
   const [isDragOver, setIsDragOver] = useState(false);
   const spanToUse = effectiveColSpan ?? widget.colSpan;
+  const palette =
+    widget.styleConfig?.chartPalette && widget.styleConfig.chartPalette.length > 0
+      ? widget.styleConfig.chartPalette
+      : COLORS;
+  const accentTone: StudioColorTone =
+    widget.styleConfig?.accentColor || (widget.accent as StudioColorTone) || 'blue';
 
   const liveData = useMemo(() => {
     if (!widget.querySpec) return null;
@@ -192,9 +283,24 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
   }, [liveData, widget.interactiveFilters]);
 
   const hasActiveFilterValue = useMemo(
-    () => Object.values(activeFilters).some((v) => v && v !== 'ALL'),
-    [activeFilters]
+    () => Object.values(activeFilters).some((v) => v && v !== 'ALL') || selectedDay !== 'ALL',
+    [activeFilters, selectedDay]
   );
+
+  // Extract distinct activity dates for the Calendar sub-block inside composite_board
+  const calendarDays = useMemo(() => {
+    if (!liveData) return [];
+    const counts = new Map<string, number>();
+    liveData.tableRows.forEach((row) => {
+      const raw = String(row.jour || row.date || '').trim();
+      if (!raw || raw === '—') return;
+      counts.set(raw, (counts.get(raw) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([day, count]) => ({ day, count }))
+      .sort((a, b) => b.day.localeCompare(a.day))
+      .slice(0, 10);
+  }, [liveData]);
 
   const secondaryResults = useMemo(() => {
     if (!widget.secondarySpecs) return [];
@@ -209,6 +315,11 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
     if (!liveData) return [];
     let rows = liveData.tableRows;
 
+    // Apply interactive calendar date filter
+    if (selectedDay && selectedDay !== 'ALL') {
+      rows = rows.filter((row) => String(row.jour || row.date || '').trim() === selectedDay);
+    }
+
     // Apply interactive dropdown/pill column filters
     Object.entries(activeFilters).forEach(([colKey, selectedVal]) => {
       if (selectedVal && selectedVal !== 'ALL') {
@@ -221,7 +332,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
     return rows.filter((row) =>
       Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q))
     );
-  }, [liveData, tableSearch, activeFilters]);
+  }, [liveData, tableSearch, activeFilters, selectedDay]);
 
   const effectiveChartRows = useMemo(() => {
     if (liveData?.chartRows && liveData.chartRows.length > 0) {
@@ -254,13 +365,30 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
 
   const getSliceColor = (name: string, idx: number): string => {
     const lower = String(name || '').toLowerCase();
+    if (widget.styleConfig?.statusColors) {
+      const hexByTone: Record<StudioColorTone, string> = {
+        emerald: '#10b981',
+        rose: '#ef4444',
+        amber: '#f59e0b',
+        blue: '#2563eb',
+        indigo: '#6366f1',
+        teal: '#14b8a6',
+        violet: '#8b5cf6',
+        slate: '#64748b',
+      };
+      for (const [k, tone] of Object.entries(widget.styleConfig.statusColors)) {
+        if (k && lower.includes(k.toLowerCase()) && hexByTone[tone]) {
+          return hexByTone[tone];
+        }
+      }
+    }
     if (lower.includes('vip') || lower.includes('individuel')) return '#6366f1';
     if (lower.includes('semi')) return '#0ea5e9';
     if (lower.includes('commune')) return '#14b8a6';
     if (lower.includes('libre') || lower.includes('disponib') || lower.includes('free')) return '#10b981';
     if (lower.includes('occup')) return '#f59e0b';
     if (lower.includes('rupture') || lower.includes('critique')) return '#ef4444';
-    return COLORS[idx % COLORS.length];
+    return palette[idx % palette.length];
   };
 
   const renderChart = (height = 240) => {
@@ -369,8 +497,8 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
                 radius={[6, 6, 0, 0]}
                 maxBarSize={42}
               >
-                {data.map((_, i) => (
-                  <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                {data.map((entry, i) => (
+                  <Cell key={i} fill={getSliceColor(entry.name, i)} />
                 ))}
                 {showLabels && (
                   <LabelList
@@ -529,11 +657,11 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/8">
                 {rows.map((r, i) => (
-                  <tr key={r.id || i} className={isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'}>
+                  <tr key={r.id || i} className={resolveRowHighlightClass(r, isDark, widget.styleConfig)}>
                     {cols.map((c) => (
                       <td key={c.key} className="px-3 py-2 whitespace-nowrap tabular-nums">
                         {c.key === 'statut' ? (
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${badgeClass(r[c.key])}`}>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${badgeClass(r[c.key], widget.styleConfig)}`}>
                             {r[c.key]}
                           </span>
                         ) : c.key === 'montant' ? (
@@ -572,9 +700,15 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
           ? 'ring-2 ring-[#3b9eff] border-[#60cdff]/80 shadow-[0_12px_32px_-6px_rgba(59,158,255,0.38),inset_0_1px_0_rgba(255,255,255,0.28)]'
           : isDragOver
           ? 'border-[#3b9eff] ring-2 ring-[#3b9eff]/45 scale-[1.01]'
+          : widget.styleConfig?.borderColor && TONE_BORDER_CLASS[widget.styleConfig.borderColor]
+          ? `${isDark ? 'bg-[#28282c]' : 'bg-white'} ${TONE_BORDER_CLASS[widget.styleConfig.borderColor]}`
           : isDark
           ? 'bg-gradient-to-b from-[#2f2f34] to-[#26262a] border-white/[0.17] hover:border-[#60cdff]/45 shadow-[0_12px_30px_-6px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.22)]'
           : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 hover:border-[#0078d4]/50 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
+      } ${
+        widget.styleConfig?.cardBgTint && widget.styleConfig.cardBgTint !== 'none'
+          ? TONE_TINT_CLASS[widget.styleConfig.cardBgTint]
+          : ''
       }`}
     >
       {/* Visual Drop Insertion Indicator when dragging a widget over this card */}
@@ -666,7 +800,7 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
               {liveData?.totalCount || 0} enregistrement(s) temps réel
             </p>
           </div>
-          <span className="w-9 h-9 rounded-xl bg-blue-500/12 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+          <span className={`w-9 h-9 rounded-xl flex items-center justify-center ${TONE_ACCENT_ICON_CLASS[accentTone]}`}>
             <Activity size={18} />
           </span>
         </div>
@@ -736,31 +870,108 @@ export const StudioWidgetCard: React.FC<StudioWidgetCardProps> = ({
         </div>
       )}
 
-      {widget.type === 'composite_board' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            <div className="lg:col-span-5 space-y-2">
-              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-between">
-                <div>
-                  <p className="text-[10px] font-extrabold uppercase text-blue-600 dark:text-sky-300">Total Live</p>
-                  <p className="text-xl font-black tabular-nums">{fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}</p>
+      {widget.type === 'composite_board' && (() => {
+        const blocks: StudioCompositeBlock[] =
+          widget.compositeBlocks && widget.compositeBlocks.length > 0
+            ? widget.compositeBlocks
+            : ['kpis', 'filters', 'chart', 'table', 'text'];
+        const hasBlock = (b: StudioCompositeBlock) => blocks.includes(b);
+        const topItem = effectiveChartRows[0];
+        return (
+          <div className="space-y-3.5">
+            {/* Composable KPI Summary Strip */}
+            {hasBlock('kpis') && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className={`p-3 rounded-xl border flex items-center justify-between ${TONE_TINT_CLASS[accentTone]} border-slate-200/70 dark:border-white/10`}>
+                  <div>
+                    <p className="text-[10px] font-extrabold uppercase text-slate-500 dark:text-zinc-400">Total Live</p>
+                    <p className="text-lg font-black tabular-nums mt-0.5">{fmtVal(liveData?.primaryValue || 0, widget.valueSuffix)}</p>
+                  </div>
+                  <Layers size={18} className="opacity-70" />
                 </div>
-                <Layers size={20} className="text-blue-500" />
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10">
+                  <p className="text-[10px] font-extrabold uppercase text-slate-500 dark:text-zinc-400">Enregistrements</p>
+                  <p className="text-lg font-black tabular-nums mt-0.5">{filteredTableRows.length}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10">
+                  <p className="text-[10px] font-extrabold uppercase text-slate-500 dark:text-zinc-400">Catégorie #1</p>
+                  <p className="text-xs font-black truncate mt-1">{topItem ? topItem.name : '—'}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10">
+                  <p className="text-[10px] font-extrabold uppercase text-slate-500 dark:text-zinc-400">Groupes Actifs</p>
+                  <p className="text-lg font-black tabular-nums mt-0.5">{effectiveChartRows.length}</p>
+                </div>
               </div>
-              {renderChart(190)}
-            </div>
-            <div className="lg:col-span-7 space-y-2">
-              {widget.markdownContent && (
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 text-xs flex items-start gap-2">
-                  <FileText size={14} className="text-indigo-500 shrink-0 mt-0.5" />
-                  <span>{widget.markdownContent}</span>
-                </div>
-              )}
-              {renderTable(true)}
-            </div>
+            )}
+
+            {/* Composable Interactive Calendar / Activity Date Strip */}
+            {hasBlock('calendar') && calendarDays.length > 0 && (
+              <div className={`p-2 rounded-xl border flex flex-wrap items-center gap-1.5 ${isDark ? 'bg-[#242426] border-white/[0.07]' : 'bg-slate-50/90 border-slate-200/80'}`}>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-300 px-1">
+                  <CalendarDays size={11} />
+                  Calendrier
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDay('ALL')}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border cursor-pointer ${
+                    selectedDay === 'ALL'
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : isDark
+                      ? 'bg-white/5 text-slate-300 border-white/10'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  Toutes les dates
+                </button>
+                {calendarDays.map((d) => (
+                  <button
+                    key={d.day}
+                    type="button"
+                    onClick={() => setSelectedDay((prev) => (prev === d.day ? 'ALL' : d.day))}
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border cursor-pointer tabular-nums ${
+                      selectedDay === d.day
+                        ? 'bg-indigo-600 text-white border-indigo-500'
+                        : isDark
+                        ? 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {d.day} ({d.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Composable Filter Bar (shared by chart + table) */}
+            {hasBlock('filters') && renderInteractiveFilterBar()}
+
+            {/* Composable Text Narrative Card */}
+            {hasBlock('text') && widget.markdownContent && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10 text-xs flex items-start gap-2 leading-relaxed">
+                <FileText size={14} className="text-indigo-500 shrink-0 mt-0.5" />
+                <span>{widget.markdownContent}</span>
+              </div>
+            )}
+
+            {/* Composable Chart + Table Layout */}
+            {(hasBlock('chart') || hasBlock('table')) && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {hasBlock('chart') && (
+                  <div className={hasBlock('table') ? 'lg:col-span-5' : 'lg:col-span-12'}>
+                    {renderChart(220)}
+                  </div>
+                )}
+                {hasBlock('table') && (
+                  <div className={hasBlock('chart') ? 'lg:col-span-7' : 'lg:col-span-12'}>
+                    {renderTable(true)}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Optional Custom Footer Label / Caption (editable via AI @Widget targeting) */}
       {widget.footerLabel && (

@@ -11,12 +11,17 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Move,
+  FilePlus2,
+  Pencil,
+  Check,
+  FolderOpen,
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import {
   LiveQueryEntity,
   StudioChatMessage,
   StudioColSpan,
+  StudioPage,
   StudioWidget,
 } from '../../src/types/studioWorkspace';
 import { useStudioLiveCollections } from '../../src/utils/liveQueryEngine';
@@ -145,13 +150,27 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const [initialized, setInitialized] = useState<boolean>(false);
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(false);
-  const [widgets, setWidgets] = useState<StudioWidget[]>([]);
+  const [pages, setPages] = useState<StudioPage[]>([]);
+  const [activePageId, setActivePageId] = useState<string>('page-main');
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [editingPageName, setEditingPageName] = useState<string>('');
+  const [newPageNameDraft, setNewPageNameDraft] = useState<string>('');
   const [pendingWidget, setPendingWidget] = useState<StudioWidget | null>(null);
   const [targetWidgetId, setTargetWidgetId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
   const [activePromptText, setActivePromptText] = useState('');
+
+  const activePage = useMemo(
+    () => pages.find((p) => p.id === activePageId) || pages[0] || null,
+    [pages, activePageId]
+  );
+  const widgets = useMemo(() => activePage?.widgets || [], [activePage]);
+  const otherPages = useMemo(
+    () => pages.filter((p) => p.id !== (activePage?.id || activePageId)),
+    [pages, activePage, activePageId]
+  );
   const [nvidiaApiKey, setNvidiaApiKey] = useState<string>(() => {
     try {
       return localStorage.getItem('smart_hosto_nvidia_key') || '';
@@ -176,11 +195,16 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   useEffect(() => {
     if (pendingWidget) {
-      const cardW = Math.min(460, Math.max(320, window.innerWidth - 32));
+      const cardW = Math.min(540, Math.max(320, window.innerWidth - 32));
       setFloatingPos({
         x: Math.max(16, Math.round((window.innerWidth - cardW) / 2)),
         y: 84,
       });
+      const cleanDraft = String(pendingWidget.title || 'Nouvelle Page')
+        .replace(/\(.*?\)/g, '')
+        .trim()
+        .slice(0, 32);
+      setNewPageNameDraft(cleanDraft || 'Nouvelle Page');
     } else {
       setFloatingPos(null);
       setIsDraggingFloat(false);
@@ -245,20 +269,48 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     return () => { active = false; };
   }, [tenantId, nvidiaApiKey, geminiApiKey]);
 
-  // Load workspace from localStorage + Firestore admin_ai_workspaces
+  // Load multi-page workspace from localStorage + Firestore admin_ai_workspaces (auto-migrating legacy single-page widgets)
   useEffect(() => {
     let mounted = true;
+    const hydrateFromPayload = (parsed: any): { pages: StudioPage[]; activePageId: string } | null => {
+      if (Array.isArray(parsed?.pages) && parsed.pages.length > 0) {
+        const validPages: StudioPage[] = parsed.pages.map((p: any, i: number) => ({
+          id: String(p.id || `page-${i}`),
+          name: String(p.name || `Page ${i + 1}`),
+          widgets: Array.isArray(p.widgets) ? p.widgets : [],
+          createdAt: String(p.createdAt || new Date().toISOString()),
+        }));
+        const nextActive = validPages.some((p) => p.id === parsed.activePageId)
+          ? String(parsed.activePageId)
+          : validPages[0].id;
+        return { pages: validPages, activePageId: nextActive };
+      }
+      if (Array.isArray(parsed?.widgets)) {
+        return {
+          pages: [
+            {
+              id: 'page-main',
+              name: 'Page Principale',
+              widgets: parsed.widgets,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          activePageId: 'page-main',
+        };
+      }
+      return null;
+    };
+
     const load = async () => {
       try {
         const cached = localStorage.getItem(localKey);
         if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed.widgets)) {
-            if (mounted) {
-              setWidgets(parsed.widgets);
-              setNeedsOnboarding(false);
-              setInitialized(true);
-            }
+          const hydrated = hydrateFromPayload(JSON.parse(cached));
+          if (hydrated && mounted) {
+            setPages(hydrated.pages);
+            setActivePageId(hydrated.activePageId);
+            setNeedsOnboarding(false);
+            setInitialized(true);
             return;
           }
         }
@@ -266,17 +318,18 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
       try {
         const snap = await getDoc(doc(db, 'admin_ai_workspaces', workspaceDocId));
-        if (snap.exists() && Array.isArray(snap.data()?.widgets)) {
-          const savedWidgets = snap.data().widgets as StudioWidget[];
-          if (mounted) {
-            setWidgets(savedWidgets);
+        if (snap.exists()) {
+          const hydrated = hydrateFromPayload(snap.data());
+          if (hydrated && mounted) {
+            setPages(hydrated.pages);
+            setActivePageId(hydrated.activePageId);
             setNeedsOnboarding(false);
             setInitialized(true);
             try {
-              localStorage.setItem(localKey, JSON.stringify({ widgets: savedWidgets }));
+              localStorage.setItem(localKey, JSON.stringify(hydrated));
             } catch {}
+            return;
           }
-          return;
         }
       } catch {}
 
@@ -291,33 +344,154 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     };
   }, [workspaceDocId, localKey]);
 
-  // Always keep a synchronous ref to the latest widgets so multi-action AI turns never lose updates to stale closures
+  // Synchronous refs so multi-action AI turns never lose updates to stale closures
+  const pagesRef = useRef<StudioPage[]>(pages);
+  const activePageIdRef = useRef<string>(activePageId);
   const widgetsRef = useRef<StudioWidget[]>(widgets);
   useEffect(() => {
+    pagesRef.current = pages;
+    activePageIdRef.current = activePageId;
     widgetsRef.current = widgets;
-  }, [widgets]);
+  }, [pages, activePageId, widgets]);
 
-  // Persist workspace to localStorage + Firestore admin_ai_workspaces
-  const persistWidgets = useCallback(
-    (nextWidgets: StudioWidget[]) => {
-      const ordered = nextWidgets.map((w, idx) => ({ ...w, order: idx }));
-      widgetsRef.current = ordered;
-      setWidgets(ordered);
+  // Persist all pages + activePageId to localStorage + Firestore admin_ai_workspaces
+  const persistPages = useCallback(
+    (nextPages: StudioPage[], nextActiveId?: string) => {
+      const normalizedPages = nextPages.map((p) => ({
+        ...p,
+        widgets: p.widgets.map((w, idx) => ({ ...w, order: idx })),
+      }));
+      const resolvedActiveId =
+        nextActiveId && normalizedPages.some((p) => p.id === nextActiveId)
+          ? nextActiveId
+          : normalizedPages.some((p) => p.id === activePageIdRef.current)
+          ? activePageIdRef.current
+          : normalizedPages[0]?.id || 'page-main';
+      const activeW = normalizedPages.find((p) => p.id === resolvedActiveId)?.widgets || [];
+
+      pagesRef.current = normalizedPages;
+      activePageIdRef.current = resolvedActiveId;
+      widgetsRef.current = activeW;
+      setPages(normalizedPages);
+      setActivePageId(resolvedActiveId);
+
+      const payload = {
+        pages: normalizedPages,
+        activePageId: resolvedActiveId,
+        widgets: activeW,
+        updatedAt: new Date().toISOString(),
+      };
       try {
-        localStorage.setItem(localKey, JSON.stringify({ widgets: ordered, updatedAt: new Date().toISOString() }));
+        localStorage.setItem(localKey, JSON.stringify(payload));
       } catch {}
       setDoc(
         doc(db, 'admin_ai_workspaces', workspaceDocId),
         sanitizeData({
           hospital_id: tenantId,
           user_id: userId,
-          widgets: ordered,
-          updatedAt: new Date().toISOString(),
+          ...payload,
         }),
         { merge: true }
       ).catch(() => {});
     },
     [localKey, workspaceDocId, tenantId, userId]
+  );
+
+  // Persist widgets of the currently active page
+  const persistWidgets = useCallback(
+    (nextWidgets: StudioWidget[]) => {
+      const currentPages = pagesRef.current;
+      const curId = activePageIdRef.current || currentPages[0]?.id || 'page-main';
+      if (currentPages.length === 0) {
+        persistPages(
+          [{ id: 'page-main', name: 'Page Principale', widgets: nextWidgets, createdAt: new Date().toISOString() }],
+          'page-main'
+        );
+        return;
+      }
+      persistPages(
+        currentPages.map((p) => (p.id === curId ? { ...p, widgets: nextWidgets } : p)),
+        curId
+      );
+    },
+    [persistPages]
+  );
+
+  const createEmptyPage = useCallback(
+    (name?: string) => {
+      const nextNum = pagesRef.current.length + 1;
+      const newPage: StudioPage = {
+        id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: (name || '').trim() || `Page ${nextNum}`,
+        widgets: [],
+        createdAt: new Date().toISOString(),
+      };
+      persistPages([...pagesRef.current, newPage], newPage.id);
+      setTargetWidgetId(null);
+      setEditingPageId(newPage.id);
+      setEditingPageName(newPage.name);
+    },
+    [persistPages]
+  );
+
+  const renamePage = useCallback(
+    (pageId: string, newName: string) => {
+      const clean = newName.trim();
+      if (!clean) {
+        setEditingPageId(null);
+        return;
+      }
+      persistPages(
+        pagesRef.current.map((p) => (p.id === pageId ? { ...p, name: clean } : p)),
+        activePageIdRef.current
+      );
+      setEditingPageId(null);
+    },
+    [persistPages]
+  );
+
+  const deletePage = useCallback(
+    (pageId: string) => {
+      if (pagesRef.current.length <= 1) return;
+      const remaining = pagesRef.current.filter((p) => p.id !== pageId);
+      const nextActive =
+        activePageIdRef.current === pageId ? remaining[0].id : activePageIdRef.current;
+      setTargetWidgetId(null);
+      persistPages(remaining, nextActive);
+    },
+    [persistPages]
+  );
+
+  const placePendingWidgetOnExistingPage = useCallback(
+    (targetPageId: string) => {
+      if (!pendingWidget) return;
+      const nextPages = pagesRef.current.map((p) =>
+        p.id === targetPageId
+          ? { ...p, widgets: [...p.widgets, { ...pendingWidget, order: p.widgets.length }] }
+          : p
+      );
+      persistPages(nextPages, targetPageId);
+      setTargetWidgetId(pendingWidget.id);
+      setPendingWidget(null);
+    },
+    [pendingWidget, persistPages]
+  );
+
+  const placePendingWidgetOnNewPage = useCallback(
+    (pageName: string) => {
+      if (!pendingWidget) return;
+      const cleanName = pageName.trim() || pendingWidget.title.slice(0, 28) || `Page ${pagesRef.current.length + 1}`;
+      const newPage: StudioPage = {
+        id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        widgets: [{ ...pendingWidget, order: 0 }],
+        createdAt: new Date().toISOString(),
+      };
+      persistPages([...pagesRef.current, newPage], newPage.id);
+      setTargetWidgetId(pendingWidget.id);
+      setPendingWidget(null);
+    },
+    [pendingWidget, persistPages]
   );
 
   // Always subscribe to active entities used by widgets + pending floating widget + core entities
@@ -571,7 +745,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   return (
     <div className="flex-1 flex flex-col gap-3 pb-24">
-      {/* Compact Studio Status & Quick Actions Bar */}
+      {/* Compact Studio Multi-Page Tabs & Status Bar (Top Board button removed) */}
       <div
         className={`px-3.5 py-2 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
           isDark
@@ -579,50 +753,121 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
             : 'bg-white border-slate-300/85 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.07),inset_0_1px_0_#ffffff]'
         }`}
       >
-        <div className="flex items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 font-extrabold">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 font-extrabold">
             <Radio size={11} className="animate-pulse" />
-            <span>Studio Live ({widgets.length} widgets)</span>
+            <span>Studio Live</span>
           </span>
-          <span className="text-[11px] text-slate-400 hidden sm:inline">
-            Sync temps réel • Dernière MAJ {lastUpdated.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-          </span>
+
+          {/* Multi-Page Switcher Tabs with Inline Rename */}
+          <div className="flex flex-wrap items-center gap-1 pl-1">
+            {pages.map((p) => {
+              const isActive = p.id === (activePage?.id || activePageId);
+              const isEditing = editingPageId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all ${
+                    isActive
+                      ? 'bg-[#0078d4] text-white border-[#0078d4] shadow-xs'
+                      : isDark
+                      ? 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.09]'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        renamePage(p.id, editingPageName);
+                      }}
+                      className="inline-flex items-center gap-1"
+                    >
+                      <input
+                        type="text"
+                        value={editingPageName}
+                        onChange={(e) => setEditingPageName(e.target.value)}
+                        autoFocus
+                        onBlur={() => renamePage(p.id, editingPageName)}
+                        className="w-28 px-1.5 py-0.5 rounded bg-white/95 text-slate-900 text-[11px] font-bold outline-none"
+                      />
+                      <button type="submit" className="p-0.5 hover:opacity-80 cursor-pointer" title="Valider">
+                        <Check size={11} />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePageId(p.id);
+                          setTargetWidgetId(null);
+                          persistPages(pagesRef.current, p.id);
+                        }}
+                        onDoubleClick={() => {
+                          setEditingPageId(p.id);
+                          setEditingPageName(p.name);
+                        }}
+                        className="cursor-pointer truncate max-w-[140px]"
+                        title="Cliquer pour ouvrir • Double-cliquer pour renommer"
+                      >
+                        {p.name} ({p.widgets.length})
+                      </button>
+                      {isActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPageId(p.id);
+                            setEditingPageName(p.name);
+                          }}
+                          className="p-0.5 opacity-80 hover:opacity-100 cursor-pointer"
+                          title="Renommer cette page"
+                        >
+                          <Pencil size={10} />
+                        </button>
+                      )}
+                      {pages.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deletePage(p.id)}
+                          className="p-0.5 opacity-70 hover:opacity-100 hover:text-rose-200 cursor-pointer"
+                          title="Supprimer cette page"
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => createEmptyPage()}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-dashed text-[11px] font-bold cursor-pointer transition-colors ${
+                isDark
+                  ? 'border-white/15 text-zinc-400 hover:text-white hover:border-sky-400/50'
+                  : 'border-slate-300 text-slate-500 hover:text-slate-900 hover:border-blue-400'
+              }`}
+              title="Créer une nouvelle page Studio"
+            >
+              <Plus size={11} />
+              <span>Page</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              createWidget({
-                type: 'composite_board',
-                title: 'Vue Département Composite',
-                subtitle: 'KPI + Graphique + Tableau Live',
-                colSpan: 12,
-                chartVariant: 'bar',
-                valueSuffix: ' F',
-                markdownContent: 'Synthèse dynamique connectée en direct aux encaissements et flux de l’établissement.',
-                querySpec: {
-                  entity: 'factures',
-                  metrics: [{ field: 'montant', agg: 'SUM', alias: 'recettes' }],
-                  groupBy: ['service'],
-                  filters: { dateRange: 'LAST_30_DAYS' },
-                  orderBy: { field: 'recettes', dir: 'DESC' },
-                  limit: 6,
-                },
-              })
-            }
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold cursor-pointer"
-          >
-            <Plus size={12} />
-            <span>Ajouter un Board</span>
-          </button>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-slate-400 hidden lg:inline">
+            MAJ {lastUpdated.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          </span>
           <button
             type="button"
             onClick={() => persistWidgets(buildClonedStandardWidgets())}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer ${
               isDark ? 'bg-white/5 border-white/12 text-slate-300 hover:text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
             }`}
-            title="Réinitialiser avec les widgets standards"
+            title="Réinitialiser cette page avec les widgets standards"
           >
             <RotateCcw size={11} />
             <span>Réinitialiser</span>
@@ -630,7 +875,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Freely Draggable Floating Staging Card for Newly AI-Created Diagram/Widget */}
+      {/* Freely Draggable Floating Staging Card for Newly AI-Created Widget / Global Container */}
       {pendingWidget && (
         <div
           ref={floatCardRef}
@@ -639,7 +884,7 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               ? { left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }
               : { left: '50%', top: '84px', transform: 'translateX(-50%)' }
           }
-          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[460px] rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
+          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[540px] max-h-[82vh] overflow-y-auto custom-scrollbar rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
             isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(0,0,0,0.6)] scale-[1.01] select-none' : 'transition-shadow duration-200'
           } ${
             isDark ? 'bg-[#2b2b2e]/96 text-white' : 'bg-white/96 text-slate-900'
@@ -652,7 +897,11 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-600 dark:text-sky-300">
               <Move size={13} className="shrink-0" />
-              <span>Diagramme prêt — Glissez cette barre pour déplacer</span>
+              <span>
+                {pendingWidget.type === 'composite_board'
+                  ? 'Conteneur Global prêt — Choisissez où le placer'
+                  : 'Widget prêt — Glissez ou choisissez la page'}
+              </span>
             </span>
             <button
               type="button"
@@ -677,28 +926,86 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
             onDropOn={() => {}}
           />
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 px-1">
-            <span className="text-[10px] font-semibold text-slate-400">
-              Épingler sur le tableau de bord :
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => placePendingWidget(0)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold cursor-pointer"
-              >
-                <ArrowUpToLine size={11} />
-                <span>En haut</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => placePendingWidget(widgets.length)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-extrabold cursor-pointer"
-              >
-                <ArrowDownToLine size={11} />
-                <span>En bas</span>
-              </button>
+          {/* Multi-Page Placement Choices */}
+          <div className={`mt-3 pt-2.5 border-t space-y-2.5 px-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+            {/* Choice 1: Place on current page */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold text-slate-500 dark:text-zinc-400">
+                Sur cette page ({activePage?.name || 'Actuelle'}) :
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => placePendingWidget(0)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold cursor-pointer"
+                >
+                  <ArrowUpToLine size={11} />
+                  <span>En haut</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => placePendingWidget(widgets.length)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-extrabold cursor-pointer"
+                >
+                  <ArrowDownToLine size={11} />
+                  <span>En bas</span>
+                </button>
+              </div>
             </div>
+
+            {/* Choice 2: Place on an existing other page (when at least one other page exists) */}
+            {otherPages.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 dark:text-zinc-400">
+                  <FolderOpen size={11} />
+                  <span>Autre page existante :</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {otherPages.map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => placePendingWidgetOnExistingPage(op.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        isDark
+                          ? 'bg-white/5 border-white/12 text-sky-300 hover:bg-blue-600 hover:text-white'
+                          : 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-600 hover:text-white'
+                      }`}
+                    >
+                      {op.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Choice 3: Create a new page with editable name & place it there */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                placePendingWidgetOnNewPage(newPageNameDraft);
+              }}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={newPageNameDraft}
+                onChange={(e) => setNewPageNameDraft(e.target.value)}
+                placeholder="Nom de la nouvelle page..."
+                className={`flex-1 min-w-[150px] h-8 px-2.5 rounded-lg text-xs font-semibold border outline-none ${
+                  isDark
+                    ? 'bg-[#1f1f21] border-white/15 text-white placeholder:text-zinc-500 focus:border-sky-400'
+                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-blue-500'
+                }`}
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0"
+              >
+                <FilePlus2 size={12} />
+                <span>Créer nouvelle page & placer</span>
+              </button>
+            </form>
           </div>
         </div>
       )}

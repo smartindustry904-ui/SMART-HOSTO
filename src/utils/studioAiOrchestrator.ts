@@ -5,11 +5,14 @@ import {
   StudioChartVariant,
   StudioChatMessage,
   StudioColSpan,
+  StudioColorTone,
+  StudioCompositeBlock,
   StudioDocumentAttachment,
   StudioDocumentBreakdown,
   StudioDocumentKpi,
   StudioExportFormat,
   StudioWidget,
+  StudioWidgetStyleConfig,
   StudioWidgetType,
 } from '../types/studioWorkspace';
 import { executeLiveQuerySpec } from './liveQueryEngine';
@@ -71,6 +74,122 @@ function detectColSpan(text: string): StudioColSpan | undefined {
   if (q.includes('33%') || q.includes('tiers')) return 4;
   if (q.includes('25%') || q.includes('quart') || q.includes('petit')) return 3;
   return undefined;
+}
+
+function normalizeColorTone(raw?: string): StudioColorTone | undefined {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s) return undefined;
+  if (/(green|vert|emerald|émeraude|emeraude)/i.test(s)) return 'emerald';
+  if (/(red|rouge|rose|crimson|danger)/i.test(s)) return 'rose';
+  if (/(amber|yellow|jaune|orange|gold|or|warn)/i.test(s)) return 'amber';
+  if (/(blue|bleu|sky|ciel)/i.test(s)) return 'blue';
+  if (/(indigo)/i.test(s)) return 'indigo';
+  if (/(teal|turquoise|cyan)/i.test(s)) return 'teal';
+  if (/(violet|purple|mauve)/i.test(s)) return 'violet';
+  if (/(slate|gray|grey|gris|neutr)/i.test(s)) return 'slate';
+  return undefined;
+}
+
+function detectCompositeBlocksFromText(text: string): StudioCompositeBlock[] {
+  const q = text.toLowerCase();
+  const blocks: StudioCompositeBlock[] = ['kpis'];
+  if (/(calendar|calendrier|agenda|planning|date)/i.test(q)) blocks.push('calendar');
+  if (/(filtr|filter|table|tableau|summary|résumé|resume|complet|global)/i.test(q)) blocks.push('filters');
+  if (/(text|note|narrat|summary|résumé|resume|comment|insight)/i.test(q)) blocks.push('text');
+  if (/(graph|chart|diagramme|courbe|barre|donut|pie|camembert|summary|résumé|resume|complet|global)/i.test(q)) {
+    blocks.push('chart');
+  }
+  if (/(table|tableau|liste|list|detail|détail|summary|résumé|resume|complet|global)/i.test(q)) {
+    blocks.push('table');
+  }
+  return Array.from(new Set(blocks));
+}
+
+function parseStyleCustomizationFromText(
+  text: string,
+  existing?: StudioWidgetStyleConfig
+): StudioWidgetStyleConfig | undefined {
+  const q = text.toLowerCase();
+  const tone = normalizeColorTone(q);
+  if (!tone && !/(highlight|surlign|couleur|color|bordure|border|fond|background|tint|theme)/i.test(q)) {
+    return undefined;
+  }
+
+  const next: StudioWidgetStyleConfig = {
+    ...(existing || {}),
+    statusColors: { ...(existing?.statusColors || {}) },
+    rowHighlights: { ...(existing?.rowHighlights || {}) },
+  };
+  let changed = false;
+
+  const statusTargets: { rx: RegExp; key: string }[] = [
+    { rx: /(critiq|critical|urgent|rouge)/i, key: 'CRITIQUE' },
+    { rx: /(rupture|out of stock|stock 0)/i, key: 'RUPTURE' },
+    { rx: /(impay|unpaid|dette)/i, key: 'IMPAYE' },
+    { rx: /(attente|pending|waiting)/i, key: 'ATTENTE' },
+    { rx: /(occup)/i, key: 'OCCUPE' },
+    { rx: /(libre|free|dispo)/i, key: 'LIBRE' },
+    { rx: /(payé|paye|paid)/i, key: 'PAYE' },
+    { rx: /(\bok\b|normal|valide|validé|done|fait)/i, key: 'OK' },
+  ];
+
+  const matchedStatuses = statusTargets.filter((st) => st.rx.test(q));
+  if (tone && matchedStatuses.length > 0) {
+    matchedStatuses.forEach((st) => {
+      next.statusColors![st.key] = tone;
+      next.rowHighlights![st.key] = tone;
+    });
+    changed = true;
+  }
+
+  if (tone && /(bordure|border|contour|cadre|ring)/i.test(q)) {
+    next.borderColor = tone;
+    changed = true;
+  }
+  if (tone && /(fond|background|tint|teinte|card color|couleur.*carte)/i.test(q)) {
+    next.cardBgTint = tone;
+    changed = true;
+  }
+  if (tone && !changed) {
+    next.accentColor = tone;
+    next.borderColor = tone;
+    changed = true;
+  }
+
+  return changed ? next : undefined;
+}
+
+function mergeStyleConfig(
+  existing?: StudioWidgetStyleConfig,
+  incoming?: Record<string, any>
+): StudioWidgetStyleConfig | undefined {
+  if (!incoming || typeof incoming !== 'object') return existing;
+  const merged: StudioWidgetStyleConfig = {
+    ...(existing || {}),
+    ...(incoming.accentColor ? { accentColor: normalizeColorTone(incoming.accentColor) || existing?.accentColor } : {}),
+    ...(incoming.borderColor ? { borderColor: normalizeColorTone(incoming.borderColor) || existing?.borderColor } : {}),
+    ...(incoming.cardBgTint
+      ? { cardBgTint: incoming.cardBgTint === 'none' ? 'none' : normalizeColorTone(incoming.cardBgTint) || existing?.cardBgTint }
+      : {}),
+    ...(Array.isArray(incoming.chartPalette) ? { chartPalette: incoming.chartPalette.map(String) } : {}),
+  };
+  if (incoming.statusColors && typeof incoming.statusColors === 'object') {
+    const sc: Record<string, StudioColorTone> = { ...(existing?.statusColors || {}) };
+    for (const [k, v] of Object.entries(incoming.statusColors)) {
+      const t = normalizeColorTone(String(v));
+      if (t) sc[k.toUpperCase()] = t;
+    }
+    merged.statusColors = sc;
+  }
+  if (incoming.rowHighlights && typeof incoming.rowHighlights === 'object') {
+    const rh: Record<string, StudioColorTone> = { ...(existing?.rowHighlights || {}) };
+    for (const [k, v] of Object.entries(incoming.rowHighlights)) {
+      const t = normalizeColorTone(String(v));
+      if (t) rh[k.toUpperCase()] = t;
+    }
+    merged.rowHighlights = rh;
+  }
+  return merged;
 }
 
 const GEMINI_TOOLS = [
@@ -512,6 +631,16 @@ export async function runStudioAiTurn(params: {
       }
 
       const parsedInteractiveFilters = normalizeInteractiveFilters(args.interactiveFilters);
+      const resolvedCompositeBlocks: StudioCompositeBlock[] | undefined =
+        wType === 'composite_board'
+          ? Array.isArray(args.compositeBlocks) && args.compositeBlocks.length > 0
+            ? (args.compositeBlocks as StudioCompositeBlock[])
+            : detectCompositeBlocksFromText(combinedText)
+          : undefined;
+      const resolvedStyleConfig = mergeStyleConfig(
+        parseStyleCustomizationFromText(trimmed),
+        args.styleConfig
+      );
 
       const created = actions.createWidget({
         type: wType,
@@ -523,9 +652,13 @@ export async function runStudioAiTurn(params: {
         valueSuffix: agg === 'SUM' && (entity === 'factures' || entity === 'comptabilite' || entity === 'hospitalisations') ? ' F' : '',
         markdownContent: args.markdownContent,
         fallbackChartRows,
+        ...(resolvedCompositeBlocks ? { compositeBlocks: resolvedCompositeBlocks } : {}),
+        ...(resolvedStyleConfig ? { styleConfig: resolvedStyleConfig } : {}),
         ...(args.showDataLabels !== undefined ? { showDataLabels: Boolean(args.showDataLabels) } : wantsRoomStandards ? { showDataLabels: true } : {}),
         ...(parsedInteractiveFilters && parsedInteractiveFilters.length > 0
           ? { interactiveFilters: parsedInteractiveFilters }
+          : wType === 'composite_board'
+          ? { interactiveFilters: ['service', 'statut'] }
           : {}),
         querySpec:
           wType === 'text_board'
@@ -551,13 +684,30 @@ export async function runStudioAiTurn(params: {
         resolvedTargetWidget;
       if (existing) {
         const patch: Partial<StudioWidget> = {};
+        if (args.type) {
+          patch.type = args.type as StudioWidgetType;
+          if (args.type === 'composite_board' && !args.colSpan) patch.colSpan = 12;
+          if (args.type === 'composite_board' && !args.compositeBlocks && !existing.compositeBlocks) {
+            patch.compositeBlocks = detectCompositeBlocksFromText(trimmed);
+          }
+        }
         if (args.title) patch.title = args.title;
         if (args.subtitle) patch.subtitle = args.subtitle;
         if (args.footerLabel !== undefined) patch.footerLabel = args.footerLabel;
         if (args.chartVariant) patch.chartVariant = args.chartVariant;
         if (args.colSpan) patch.colSpan = sanitizeColSpan(args.colSpan, existing.colSpan);
-        if (args.markdownContent) patch.markdownContent = args.markdownContent;
+        if (args.markdownContent !== undefined) patch.markdownContent = args.markdownContent;
         if (args.showDataLabels !== undefined) patch.showDataLabels = Boolean(args.showDataLabels);
+        if (Array.isArray(args.compositeBlocks) && args.compositeBlocks.length > 0) {
+          patch.compositeBlocks = args.compositeBlocks as StudioCompositeBlock[];
+        }
+        const mergedStyle = mergeStyleConfig(
+          parseStyleCustomizationFromText(trimmed, existing.styleConfig) || existing.styleConfig,
+          args.styleConfig
+        );
+        if (mergedStyle && (args.styleConfig || parseStyleCustomizationFromText(trimmed))) {
+          patch.styleConfig = mergedStyle;
+        }
 
         // Support adding, replacing, or clearing interactive filter controls on the widget
         const nextFilters = normalizeInteractiveFilters(
@@ -579,16 +729,25 @@ export async function runStudioAiTurn(params: {
             : String(args.groupBy)
           : undefined;
 
-        if (existing.querySpec && (args.dateRange || args.statut !== undefined || normalizedGroupBy)) {
+        if (args.entity || (existing.querySpec && (args.dateRange || args.statut !== undefined || normalizedGroupBy))) {
+          const nextEntity = (args.entity as LiveQueryEntity) || existing.querySpec?.entity || detectEntity(trimmed);
+          const isMoneyEntity = nextEntity === 'factures' || nextEntity === 'comptabilite';
           patch.querySpec = {
-            ...existing.querySpec,
-            ...(normalizedGroupBy ? { groupBy: [normalizedGroupBy] } : {}),
+            entity: nextEntity,
+            metrics: existing.querySpec?.metrics || [{ field: 'montant', agg: isMoneyEntity ? 'SUM' : 'COUNT', alias: 'total' }],
+            groupBy: normalizedGroupBy ? [normalizedGroupBy] : existing.querySpec?.groupBy || ['service'],
             filters: {
-              ...(existing.querySpec.filters || {}),
+              ...(existing.querySpec?.filters || {}),
               ...(args.dateRange ? { dateRange: args.dateRange } : {}),
               ...(args.statut !== undefined ? { statut: args.statut || undefined } : {}),
             },
+            orderBy: existing.querySpec?.orderBy || { field: 'total', dir: 'DESC' },
+            limit: existing.querySpec?.limit || 10,
           };
+          if (args.entity && args.entity !== existing.querySpec?.entity) {
+            patch.fallbackChartRows = undefined;
+            patch.valueSuffix = isMoneyEntity ? ' F' : '';
+          }
 
           // Refresh or clear fallbackChartRows when changing groupBy so stale series never overrides the new grouping
           if (normalizedGroupBy) {
@@ -759,6 +918,14 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
     "footerLabel": "Texte/légende explicative affichée en bas du widget",
     "showDataLabels": true,
     "interactiveFilters": ["service", "statut"],
+    "compositeBlocks": ["kpis", "calendar", "filters", "text", "chart", "table"],
+    "styleConfig": {
+      "accentColor": "blue | emerald | amber | rose | indigo | teal | violet",
+      "borderColor": "emerald | rose | amber | blue | indigo | teal | violet",
+      "cardBgTint": "none | emerald | rose | amber | blue | indigo | teal | violet",
+      "statusColors": { "CRITIQUE": "rose", "RUPTURE": "rose", "OK": "emerald", "PAYE": "emerald" },
+      "rowHighlights": { "CRITIQUE": "rose" }
+    },
     "replaceFilters": false,
     "colSpan": 6,
     "chartVariant": "bar | stacked_bar | line | area | pie | donut | combo",
@@ -772,6 +939,9 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
 }
 \`\`\`
    - Pour ajouter des filtres interactifs (ex: Catégorie / Service -> \`"service"\`, État / Statut -> \`"statut"\`, Agent -> \`"agent"\`, Date -> \`"jour"\`), utilise \`update_widget\` avec \`"interactiveFilters": ["service"]\` (ou \`[]\` avec \`"replaceFilters": true\` pour retirer tous les filtres).
+   - CONTENEUR GLOBAL COMPOSITE (\`composite_board\`) : Quand l'utilisateur demande une carte globale ou un résumé combinant plusieurs blocs (ex: texte, KPIs, calendrier, filtres, tableau et graphique), utilise \`"type": "composite_board"\`, \`"colSpan": 12\`, et spécifie \`"compositeBlocks"\` (ex: \`["kpis", "calendar", "filters", "text", "chart", "table"]\`).
+   - PERSONNALISATION VISUELLE & SURBRILLANCE COULEUR (\`styleConfig\`) : Quand l'utilisateur demande d'ajouter une couleur de surbrillance pour un statut (ex: *"add a color highlight for critical in green/red"*, *"surligne les ruptures en rouge"*, *"bordure verte"*), utilise \`update_widget\` (ou \`create_widget\`) avec \`"styleConfig"\` (\`statusColors\`, \`rowHighlights\`, \`borderColor\`, \`accentColor\`, \`cardBgTint\`).
+   - CONVERSION TOTALE D'UN WIDGET EXISTANT : Via \`update_widget\`, tu peux transformer complètement n'importe quel widget existant en changeant son \`"type"\` (ex: \`table\` → \`chart\` ou \`composite_board\`), son \`"entity"\` (source de données live), son \`"markdownContent"\`, ses \`"compositeBlocks"\` et son \`"styleConfig"\`.
 6. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".`;
 
     const currentUserMessage = targetWidget
@@ -844,8 +1014,8 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
         // Anti-hallucination guard: if the user asked for a canvas mutation (or the LLM falsely claimed it added/updated/deleted a widget)
         // WITHOUT emitting a real studio_tool block, do NOT return the hollow reply — fall through to execute the real mutation!
         const userAskedForMutation =
-          /(ajoute|crée|cree|add|create|insert|build|make|mets|place|supprime|delete|remove|modifie|change|update|filtre|filter)/i.test(trimmed) &&
-          /(widget|carte|card|kpi|graph|diagramme|chart|tableau|table|résumé|resume|summary|board|bloc|courbe|barre|donut|camembert|filtre|filter|label)/i.test(trimmed);
+          /(ajoute|crée|cree|add|create|insert|build|make|mets|place|supprime|delete|remove|modifie|change|update|filtre|filter|convert|transform|highlight|surlign|color|couleur)/i.test(trimmed) &&
+          /(widget|carte|card|kpi|graph|diagramme|chart|tableau|table|résumé|resume|summary|board|bloc|courbe|barre|donut|camembert|filtre|filter|label|highlight|surlign|color|couleur|critiq|critical|green|vert|red|rouge|bordure|border|calendar|calendrier)/i.test(trimmed);
         const llmHallucinatedAction =
           /(j'ai ajouté|j'ai créé|j'ai mis à jour|j'ai modifié|j'ai supprimé|actions déjà appliquées|i've added|i have added|i created|has been added|added a summary|added a card|carte récapitulative.*ajout)/i.test(rawReply);
 
@@ -1138,15 +1308,50 @@ Règles :
     };
   }
 
-  // 2d. Edit targeted or naturally referenced active widget (labels, room standards, title, subtitle, chart variant, or date filter)
+  // 2d. Edit targeted or naturally referenced active widget (conversion, color highlights, labels, room standards, title, chart variant, or date filter)
   const desiredVariant = detectChartVariant(q);
   const wantsFooterOrLabel = /(label|labels|étiquette|etiquette|légende|legende|caption|footer|bottom|bas|description|explique|specifies|sous-titre|subtitle)/i.test(q);
   const wantsRoomStandardUpdate = /(standing|satndar|standard|room|chambre|vip|priv|commune)/i.test(q);
   const wantsRename = /(renomme|rename|change title|titre en)/i.test(q);
+  const parsedStylePatch = parseStyleCustomizationFromText(trimmed, resolvedTargetWidget?.styleConfig);
+  const wantsTotalConvert = /(convert|transform|passe en|change.*to|change.*en|remplace.*par|switch to)/i.test(q);
 
-  if (resolvedTargetWidget && (desiredVariant || wantsFooterOrLabel || wantsRoomStandardUpdate || wantsRename || /(modifie|change|transforme|passe en|edit|update|add )/i.test(q))) {
+  if (resolvedTargetWidget && (desiredVariant || wantsFooterOrLabel || wantsRoomStandardUpdate || wantsRename || parsedStylePatch || wantsTotalConvert || /(modifie|change|transforme|passe en|edit|update|add )/i.test(q))) {
     const patch: Partial<StudioWidget> = {};
     const changes: string[] = [];
+
+    if (parsedStylePatch) {
+      patch.styleConfig = parsedStylePatch;
+      changes.push('personnalisation couleur / surbrillance appliquée');
+    }
+
+    if (wantsTotalConvert) {
+      if (/(composite|complet|global|table.*graph|graph.*table|calendar|calendrier)/i.test(q)) {
+        patch.type = 'composite_board';
+        patch.colSpan = 12;
+        patch.compositeBlocks = detectCompositeBlocksFromText(trimmed);
+        patch.interactiveFilters = Array.from(new Set([...(resolvedTargetWidget.interactiveFilters || []), 'service', 'statut']));
+        changes.push('converti en **Conteneur Global Composite**');
+      } else if (/(tableau|table\b)/i.test(q)) {
+        patch.type = 'table';
+        changes.push('converti en **Tableau Live**');
+      } else if (/(graph|chart|diagramme|donut|pie|barre|courbe|line|area)/i.test(q)) {
+        patch.type = 'chart';
+        changes.push('converti en **Graphique Live**');
+      } else if (/(kpi|compteur)/i.test(q)) {
+        patch.type = 'kpi_single';
+        changes.push('converti en **Carte KPI**');
+      } else if (/(texte|text|note)/i.test(q)) {
+        patch.type = 'text_board';
+        changes.push('converti en **Bloc Texte**');
+      }
+      const detectedEnt = detectEntity(q);
+      if (detectedEnt && resolvedTargetWidget.querySpec && detectedEnt !== resolvedTargetWidget.querySpec.entity && /(pharm|labo|soin|lit|bed|urgence|matern|compta|visite|consult|conusl|factur|caisse)/i.test(q)) {
+        patch.querySpec = { ...resolvedTargetWidget.querySpec, entity: detectedEnt };
+        patch.fallbackChartRows = undefined;
+        changes.push(`source → **${detectedEnt}**`);
+      }
+    }
 
     if (desiredVariant) {
       patch.chartVariant = desiredVariant;
@@ -1316,6 +1521,7 @@ Règles :
       comptabilite: isEnglish ? 'Revenue vs Expenses' : 'Recettes vs Dépenses',
     };
 
+    const styleFromPrompt = parseStyleCustomizationFromText(trimmed);
     const created = actions.createWidget({
       type: wType,
       title: titleMap[entity],
@@ -1323,6 +1529,8 @@ Règles :
       colSpan: desiredSpan || (wType === 'kpi_single' ? 3 : wType === 'table' || wType === 'composite_board' ? 12 : 6),
       chartVariant: variant,
       valueSuffix: isMoney ? ' F' : '',
+      ...(wType === 'composite_board' ? { compositeBlocks: detectCompositeBlocksFromText(q) } : {}),
+      ...(styleFromPrompt ? { styleConfig: styleFromPrompt } : {}),
       ...(wType === 'composite_board' || wType === 'table'
         ? { interactiveFilters: ['service', 'statut'] }
         : {}),

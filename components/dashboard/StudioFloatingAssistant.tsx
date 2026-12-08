@@ -52,13 +52,41 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
   activePrompt = '',
   onSendPrompt,
 }) => {
-  const [isOpen, setIsOpen] = useState(true);
-  const [isWide, setIsWide] = useState(false);
+  const POS_STORAGE_KEY = 'smart_hosto_studio_ai_float_state_v1';
+  const [isOpen, setIsOpen] = useState<boolean>(() => {
+    try {
+      const saved = sessionStorage.getItem(POS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.isOpen === 'boolean') return parsed.isOpen;
+      }
+    } catch {}
+    return true;
+  });
+  const [isWide, setIsWide] = useState<boolean>(() => {
+    try {
+      const saved = sessionStorage.getItem(POS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.isWide === 'boolean') return parsed.isWide;
+      }
+    } catch {}
+    return false;
+  });
   const [input, setInput] = useState('');
   const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 24 };
+    try {
+      const saved = sessionStorage.getItem(POS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+          return { x: parsed.x, y: parsed.y };
+        }
+      }
+    } catch {}
     const w = Math.min(400, window.innerWidth - 32);
     const h = Math.min(560, Math.round(window.innerHeight * 0.82));
     return {
@@ -66,6 +94,12 @@ export const StudioFloatingAssistant: React.FC<StudioFloatingAssistantProps> = (
       y: Math.max(16, window.innerHeight - h - 20),
     };
   });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(POS_STORAGE_KEY, JSON.stringify({ x: pos.x, y: pos.y, isOpen, isWide }));
+    } catch {}
+  }, [pos.x, pos.y, isOpen, isWide]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
   const didDragRef = useRef(false);
