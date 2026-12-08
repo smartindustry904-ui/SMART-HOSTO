@@ -990,17 +990,24 @@ const Reception: React.FC<ReceptionProps> = ({
       if (candidate.id && p.id === candidate.id) continue;
       if ((candidate as any).patientId && (p as any).patientId === (candidate as any).patientId) continue;
 
-      const pPhone = normalizePhone(p.phone);
-      const pLast = (p.lastName || '').trim().toLowerCase();
-      const pFirst = (p.firstName || '').trim().toLowerCase();
+      const pPhone = normalizePhone(p.phone || (p as any).telephone);
+      const pLast = (p.lastName || (p as any).nom || '').trim().toLowerCase();
+      const pFirst = (p.firstName || (p as any).prenom || '').trim().toLowerCase();
       const pDob = (p.birthDate || '').trim();
+      const matchedId = p.id || (p as any).dmeId || (p as any).patientId || (p as any).docId || 'N/A';
+      const matchedName =
+        `${p.lastName || (p as any).nom || ''} ${p.firstName || (p as any).prenom || ''}`.trim() ||
+        (p as any).fullName ||
+        (p as any).patientName ||
+        (p as any).name ||
+        'Patient existant';
 
       // Rule 1: Phone number match (min 7 digits)
       if (candPhone.length >= 7 && pPhone.length >= 7 && (candPhone === pPhone || candPhone.endsWith(pPhone) || pPhone.endsWith(candPhone))) {
         return {
           isDuplicate: true,
           matchedPatient: p,
-          reason: `Le numéro de téléphone (${candidate.phone}) est déjà associé au dossier existant #${p.id} (${p.lastName} ${p.firstName}).`
+          reason: `Le numéro de téléphone (${candidate.phone}) est déjà associé au dossier existant #${matchedId} (${matchedName}).`
         };
       }
 
@@ -1009,7 +1016,7 @@ const Reception: React.FC<ReceptionProps> = ({
         return {
           isDuplicate: true,
           matchedPatient: p,
-          reason: `Les nom (${candidate.lastName}), prénom (${candidate.firstName}) et date de naissance (${candidate.birthDate}) correspondent exactement au dossier existant #${p.id}.`
+          reason: `Les nom (${candidate.lastName}), prénom (${candidate.firstName}) et date de naissance (${candidate.birthDate}) correspondent exactement au dossier existant #${matchedId} (${matchedName}).`
         };
       }
     }
@@ -1121,7 +1128,27 @@ const Reception: React.FC<ReceptionProps> = ({
       // 1. Synchronize Patients with Firestore (Strict Multi-Tenant Isolation)
       const unsubPatients = onSnapshot(collection(db, 'patients'), (snapshot) => {
         if (!snapshot.empty) {
-          const rawList = snapshot.docs.map(doc => doc.data() as Patient);
+          const rawList = snapshot.docs.map((docSnap) => {
+            const d = docSnap.data() as any;
+            const rawFull = String(d.fullName || d.patientName || d.name || '').trim();
+            const parts = rawFull ? rawFull.split(/\s+/) : [];
+            const lastName = String(
+              d.lastName || d.nom || (parts.length > 1 ? parts[parts.length - 1] : rawFull) || ''
+            ).trim();
+            const firstName = String(
+              d.firstName || d.prenom || (parts.length > 1 ? parts.slice(0, -1).join(' ') : '') || ''
+            ).trim();
+            const resolvedId = d.id || d.dmeId || d.patientId || docSnap.id;
+            return {
+              ...d,
+              id: resolvedId,
+              patientId: d.patientId || d.dmeId || resolvedId,
+              docId: docSnap.id,
+              lastName,
+              firstName,
+              phone: d.phone || d.telephone || '',
+            } as Patient;
+          });
           const list = rawList.filter(p => belongsToTenant(p, activeTenantId));
           setPatients(list);
         } else {
@@ -4348,7 +4375,7 @@ const Reception: React.FC<ReceptionProps> = ({
                             Anti-Doublon Détecté
                           </span>
                           <span className="text-xs font-bold text-amber-700 font-mono">
-                            DME #{liveDuplicate.matchedPatient.id || liveDuplicate.matchedPatient.patientId}
+                            DME #{liveDuplicate.matchedPatient.id || (liveDuplicate.matchedPatient as any).dmeId || liveDuplicate.matchedPatient.patientId || (liveDuplicate.matchedPatient as any).docId}
                           </span>
                         </div>
                         <p className="text-xs font-semibold text-amber-950 mt-0.5">
