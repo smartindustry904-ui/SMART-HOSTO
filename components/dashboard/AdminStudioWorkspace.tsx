@@ -195,10 +195,11 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   useEffect(() => {
     if (pendingWidget) {
-      const cardW = Math.min(540, Math.max(320, window.innerWidth - 32));
+      const targetMaxW = pendingWidget.type === 'composite_board' ? 760 : 520;
+      const cardW = Math.min(targetMaxW, Math.max(320, window.innerWidth - 32));
       setFloatingPos({
         x: Math.max(16, Math.round((window.innerWidth - cardW) / 2)),
-        y: 84,
+        y: 72,
       });
       const cleanDraft = String(pendingWidget.title || 'Nouvelle Page')
         .replace(/\(.*?\)/g, '')
@@ -884,7 +885,9 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
               ? { left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }
               : { left: '50%', top: '84px', transform: 'translateX(-50%)' }
           }
-          className={`fixed z-[65] w-[calc(100vw-2rem)] max-w-[540px] max-h-[82vh] overflow-y-auto custom-scrollbar rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
+          className={`fixed z-[65] w-[calc(100vw-2rem)] ${
+            pendingWidget.type === 'composite_board' ? 'max-w-[760px]' : 'max-w-[520px]'
+          } max-h-[84vh] overflow-y-auto custom-scrollbar rounded-2xl border border-[#3b9eff]/70 p-3 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
             isDraggingFloat ? 'shadow-[0_32px_80px_-10px_rgba(0,0,0,0.6)] scale-[1.01] select-none' : 'transition-shadow duration-200'
           } ${
             isDark ? 'bg-[#2b2b2e]/96 text-white' : 'bg-white/96 text-slate-900'

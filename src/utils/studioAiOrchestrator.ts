@@ -558,9 +558,22 @@ export async function runStudioAiTurn(params: {
   ): Promise<{ confirmation?: string; doc?: StudioDocumentAttachment }> => {
     if (name === 'create_widget') {
       const entity = (args.entity as LiveQueryEntity) || detectEntity(trimmed);
-      const wType = (args.type as StudioWidgetType) || 'chart';
       const titleStr = String(args.title || 'Nouveau Diagramme Live');
-      const combinedText = `${trimmed} ${titleStr}`.toLowerCase();
+      const subtitleStr = String(args.subtitle || '');
+      const combinedText = `${trimmed} ${titleStr} ${subtitleStr}`.toLowerCase();
+
+      // Auto-promote to composite_board whenever user/AI asks for a combined multi-block widget (e.g., table + graph, calendar + chart, summary with table & graph)
+      const wantsTableAndGraph =
+        /(table|tableau|liste)/i.test(combinedText) &&
+        /(graph|chart|diagramme|courbe|barre|donut|pie|camembert)/i.test(combinedText);
+      const wantsMultiBlock =
+        wantsTableAndGraph ||
+        /(combiné|combine|combined|composite|global container|conteneur global)/i.test(combinedText) ||
+        (/(calendar|calendrier)/i.test(combinedText) && /(table|tableau|graph|chart|kpi)/i.test(combinedText));
+
+      const wType: StudioWidgetType = wantsMultiBlock
+        ? 'composite_board'
+        : ((args.type as StudioWidgetType) || 'chart');
 
       // Smart DB consistency safeguard for hospital beds & stock distribution
       const wantsRoomStandards =
@@ -939,7 +952,7 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
 }
 \`\`\`
    - Pour ajouter des filtres interactifs (ex: Catégorie / Service -> \`"service"\`, État / Statut -> \`"statut"\`, Agent -> \`"agent"\`, Date -> \`"jour"\`), utilise \`update_widget\` avec \`"interactiveFilters": ["service"]\` (ou \`[]\` avec \`"replaceFilters": true\` pour retirer tous les filtres).
-   - CONTENEUR GLOBAL COMPOSITE (\`composite_board\`) : Quand l'utilisateur demande une carte globale ou un résumé combinant plusieurs blocs (ex: texte, KPIs, calendrier, filtres, tableau et graphique), utilise \`"type": "composite_board"\`, \`"colSpan": 12\`, et spécifie \`"compositeBlocks"\` (ex: \`["kpis", "calendar", "filters", "text", "chart", "table"]\`).
+   - CONTENEUR GLOBAL COMPOSITE (\`composite_board\`) : Quand l'utilisateur demande une carte globale ou un résumé combinant plusieurs blocs (ex: texte, KPIs, calendrier, filtres, tableau et graphique — ou *"summary with table and graph"*), utilise OBLIGATOIREMENT \`"type": "composite_board"\` (JAMAIS \`summary_board\` seul !), \`"colSpan": 12\`, et spécifie \`"compositeBlocks"\` (ex: \`["kpis", "calendar", "filters", "text", "chart", "table"]\`). Quand tu crées un widget, reste concis dans le chat (résume en 3 puces sans recopier un long tableau brut dans le chat, car le tableau interactif live s'affiche directement dans le widget).
    - PERSONNALISATION VISUELLE & SURBRILLANCE COULEUR (\`styleConfig\`) : Quand l'utilisateur demande d'ajouter une couleur de surbrillance pour un statut (ex: *"add a color highlight for critical in green/red"*, *"surligne les ruptures en rouge"*, *"bordure verte"*), utilise \`update_widget\` (ou \`create_widget\`) avec \`"styleConfig"\` (\`statusColors\`, \`rowHighlights\`, \`borderColor\`, \`accentColor\`, \`cardBgTint\`).
    - CONVERSION TOTALE D'UN WIDGET EXISTANT : Via \`update_widget\`, tu peux transformer complètement n'importe quel widget existant en changeant son \`"type"\` (ex: \`table\` → \`chart\` ou \`composite_board\`), son \`"entity"\` (source de données live), son \`"markdownContent"\`, ses \`"compositeBlocks"\` et son \`"styleConfig"\`.
 6. COHÉRENCE BASE DE DONNÉES : Pour la répartition des lits (occupés vs libres), utilise OBLIGATOIREMENT "entity": "hospitalisations", "groupBy": "statut", "agg": "COUNT", "dateRange": "ALL". Pour les stocks pharmacie, utilise "dateRange": "ALL".`;
