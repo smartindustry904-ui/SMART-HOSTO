@@ -26,6 +26,8 @@ const Partenaires = lazyWithRetry(() => import('./pages/Partenaires'));
 
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
 import { UserProfileModal } from './components/profile/UserProfileModal';
+import LegalAgreementWizard from './components/legal/LegalAgreementWizard';
+import { getSavedLegalAcceptance, saveLegalAcceptance, LegalLang } from './src/content/legalDocuments';
 import { Menu, LogOut, Bell, LayoutDashboard, CheckCircle2, AlertCircle, Info, X, AlertTriangle, CreditCard, ShieldAlert } from 'lucide-react';
 import { useSettings, useHospitalServices } from './hooks/useSettings';
 import { isModuleActiveAndAvailable, isUserAuthorizedForModule } from './src/config/modules';
@@ -55,6 +57,11 @@ const ModuleLoadingFallback: React.FC<{ theme: 'light' | 'dark' }> = ({ theme })
 
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
+  const [hasAcceptedLegal, setHasAcceptedLegal] = useState<boolean>(() => Boolean(getSavedLegalAcceptance()));
+  const handleAcceptLegal = (acceptedLang: LegalLang) => {
+    saveLegalAcceptance(acceptedLang);
+    setHasAcceptedLegal(true);
+  };
   const [showUserProfileModal, setShowUserProfileModal] = useState<boolean>(false);
   const [inspectingTenant, setInspectingTenant] = useState<{ id: string; name: string } | null>(null);
   const [currentModule, setCurrentModule] = useState<Role | 'DASHBOARD' | 'SETTING' | 'IMAGERIE' | 'HOSPITALISATION' | null>(null);
@@ -942,6 +949,17 @@ const App: React.FC = () => {
         );
     }
   };
+
+  if (!hasAcceptedLegal) {
+    return (
+      <LegalAgreementWizard
+        mode="gate"
+        theme={theme}
+        toggleTheme={toggleTheme}
+        onAccept={handleAcceptLegal}
+      />
+    );
+  }
 
   if (!user) {
     return <Landing onLogin={handleLogin} theme={theme} toggleTheme={toggleTheme} />;

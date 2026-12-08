@@ -29,6 +29,7 @@ import { FestiveToggleButton } from '../components/festive/FestiveToggleButton';
 import { WinterNightBackdrop } from '../components/festive/WinterNightBackdrop';
 import { SnowfallOverlay } from '../components/festive/SnowfallOverlay';
 import { GuideToggleButton } from '../components/guide/GuideToggleButton';
+import LegalAgreementWizard from '../components/legal/LegalAgreementWizard';
 
 interface LandingProps {
   onLogin: (user: UserType) => void;
@@ -76,6 +77,7 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
   };
 
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [legalReviewTab, setLegalReviewTab] = useState<'terms' | 'privacy' | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const content = t[lang];
 
@@ -833,7 +835,29 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
           <div className={`mt-5 pt-3.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
             isDarkOrFestive ? 'border-white/[0.08] text-zinc-400' : 'border-slate-200/80 text-slate-500'
           }`}>
-            <span>{content.footerDesc}</span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{content.footerDesc}</span>
+              <span className="opacity-35">•</span>
+              <button
+                type="button"
+                onClick={() => setLegalReviewTab('privacy')}
+                className={`font-medium hover:underline cursor-pointer ${
+                  isDarkOrFestive ? 'text-zinc-300 hover:text-sky-300' : 'text-slate-600 hover:text-[#0b5cad]'
+                }`}
+              >
+                {lang === 'FR' ? 'Politique de Confidentialité' : 'Privacy Policy'}
+              </button>
+              <span className="opacity-35">•</span>
+              <button
+                type="button"
+                onClick={() => setLegalReviewTab('terms')}
+                className={`font-medium hover:underline cursor-pointer ${
+                  isDarkOrFestive ? 'text-zinc-300 hover:text-sky-300' : 'text-slate-600 hover:text-[#0b5cad]'
+                }`}
+              >
+                {lang === 'FR' ? 'Licence & CGU' : 'License & Terms'}
+              </button>
+            </div>
             <span className="inline-flex items-center gap-2 font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span className={isDarkOrFestive ? 'text-zinc-300' : 'text-slate-700'}>
@@ -998,6 +1022,18 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
               </div>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+      {/* Legal Review Modal */}
+      <AnimatePresence>
+        {legalReviewTab && (
+          <LegalAgreementWizard
+            mode="review"
+            initialTab={legalReviewTab}
+            initialLang={lang}
+            theme={theme}
+            onClose={() => setLegalReviewTab(null)}
+          />
         )}
       </AnimatePresence>
     </div>

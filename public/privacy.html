@@ -5,31 +5,175 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Politique de Confidentialité — SmartHosto SIH</title>
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 32px 20px; line-height: 1.65; }
-    main { max-width: 780px; margin: 0 auto; background: #1e293b; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 32px; }
-    h1 { color: #ffffff; margin-top: 0; font-size: 1.75rem; }
-    h2 { color: #93c5fd; font-size: 1.1rem; margin-top: 24px; }
-    p, li { color: #cbd5e1; font-size: 0.95rem; }
-    a { color: #60a5fa; }
+    :root { color-scheme: light dark; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      margin: 0;
+      padding: 32px 16px;
+      line-height: 1.65;
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      background: #151e2e;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 18px;
+      padding: 36px 32px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    header {
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { color: #ffffff; margin: 0 0 8px 0; font-size: 1.75rem; line-height: 1.25; }
+    .meta { color: #94a3b8; font-size: 0.88rem; margin: 0; }
+    h2 {
+      color: #93c5fd;
+      font-size: 1.08rem;
+      margin-top: 26px;
+      margin-bottom: 10px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    p, li { color: #cbd5e1; font-size: 0.94rem; }
+    ul { padding-left: 20px; margin: 8px 0 12px; }
+    li { margin-bottom: 6px; }
+    .callout {
+      background: rgba(14, 165, 233, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin: 14px 0;
+      color: #e0f2fe;
+      font-size: 0.92rem;
+    }
+    .callout.emerald {
+      background: rgba(16, 185, 129, 0.1);
+      border-color: rgba(52, 211, 153, 0.28);
+      color: #d1fae5;
+    }
+    .nav-links {
+      margin-top: 32px;
+      padding-top: 18px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.88rem;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media print {
+      body { background: #ffffff; color: #0f172a; padding: 0; }
+      main { background: #ffffff; border: none; box-shadow: none; padding: 0; }
+      h1, h2 { color: #0f172a; }
+      p, li, .callout { color: #1e293b; background: #f8fafc; }
+    }
   </style>
 </head>
 <body>
   <main>
-    <h1>Politique de Confidentialité — SmartHosto SIH</h1>
-    <p><strong>Dernière mise à jour :</strong> Décembre 2026</p>
-    <p>SmartHosto SIH est un Système d'Information Hospitalier destiné exclusivement au personnel médical, paramédical et administratif autorisé par les établissements de santé clients.</p>
-    <h2>1. Données traitées</h2>
-    <p>Les données saisies dans l'application (dossiers patients, consultations, prescriptions, résultats de laboratoire, hospitalisations et facturation) sont traitées exclusivement pour le compte de l'établissement de santé utilisateur, avec cloisonnement strict par établissement.</p>
-    <h2>2. Sécurité & Accès</h2>
+    <header>
+      <span class="badge">SmartHosto SIH • Version 1.0</span>
+      <h1>Politique de Confidentialité &amp; Protection des Données de Santé</h1>
+      <p class="meta"><strong>Dernière mise à jour :</strong> Décembre 2026 &nbsp;|&nbsp; Droits et responsabilités réciproques de l'Éditeur et de l'Établissement de Santé</p>
+    </header>
+
+    <p>
+      La protection des données à caractère personnel et des données de santé à caractère sensible est au cœur de l'architecture de <strong>SmartHosto SIH</strong>. La présente Politique de Confidentialité définit de manière transparente la répartition des rôles, les droits et les responsabilités respectifs de l'Éditeur (SmartHosto) et de l'Établissement de santé utilisateur, ainsi que les garanties offertes aux patients et au personnel.
+    </p>
+
+    <h2>Article 1 — Répartition des Rôles : Responsable de Traitement vs Sous-Traitant</h2>
+    <div class="callout">
+      <strong>Principe de responsabilité partagée :</strong> L'Établissement de santé demeure l'unique <strong>Responsable de Traitement</strong> des dossiers patients et données du personnel. SmartHosto agit strictement en qualité de <strong>Sous-Traitant technique</strong> sur instruction exclusive de l'Établissement.
+    </div>
+    <p>
+      L'Établissement détermine les finalités et les moyens des traitements médicaux et administratifs effectués au sein de sa structure. SmartHosto s'interdit d'utiliser, d'exploiter ou de divulguer les données hébergées pour son propre compte ou à des fins commerciales.
+    </p>
+
+    <h2>Article 2 — Catégories de Données Traitées</h2>
     <ul>
-      <li>L'accès est strictement protégé par authentification et contrôle d'accès par rôle (RBAC).</li>
-      <li>Les communications entre le poste client et l'infrastructure cloud sont chiffrées via HTTPS/TLS.</li>
-      <li>Aucune donnée médicale ou personnelle n'est vendue, louée ou partagée à des fins publicitaires.</li>
+      <li><strong>Données Patients (Administratives &amp; Santé) :</strong> identité, coordonnées, antécédents, constantes vitales, consultations, diagnostics, ordonnances, résultats de laboratoire, suivis de maternité, hospitalisations, passages aux urgences, conventions partenaires/assurances et facturation.</li>
+      <li><strong>Données du Personnel Utilisateur :</strong> nom, prénom, identifiant professionnel, rôle attribué (RBAC), adresse e-mail professionnelle, empreinte cryptographique du mot de passe (PBKDF2-SHA512) et journaux d'actions (audit trail).</li>
+      <li><strong>Données Techniques :</strong> journaux de sécurité, horodatages de synchronisation et diagnostics d'erreurs nécessaires à la stabilité du service. SmartHosto n'intègre aucun traceur publicitaire ni régie marketing.</li>
     </ul>
-    <h2>3. Conservation & Responsabilité</h2>
-    <p>Chaque établissement de santé demeure responsable de traitement des données de ses patients conformément à la réglementation applicable. Les administrateurs d'établissement gèrent les comptes et droits d'accès de leur personnel.</p>
-    <h2>4. Contact</h2>
-    <p>Pour toute question relative à la confidentialité ou à la protection des données : <a href="mailto:contact@smarthosto.com">contact@smarthosto.com</a>.</p>
+
+    <h2>Article 3 — Finalités du Traitement &amp; Interdiction de Monétisation</h2>
+    <p>
+      Les données sont traitées exclusivement pour assurer la prise en charge médicale, la continuité des soins, la gestion pharmaceutique, la facturation, la réconciliation des créances partenaires, le pilotage interne de l'établissement et le respect des obligations légales d'archivage.
+    </p>
+    <p>
+      SmartHosto garantit formellement qu'aucune donnée médicale, patient ou financière n'est jamais vendue, louée, échangée ou cédée à des tiers à des fins publicitaires, de courtage de données ou de profilage commercial.
+    </p>
+
+    <h2>Article 4 — Responsabilités &amp; Engagements de l'Éditeur (SmartHosto)</h2>
+    <ul>
+      <li><strong>Cloisonnement Multi-Tenant Strict :</strong> chaque enregistrement clinique, financier ou partenaire est isolé logiquement par identifiant d'établissement (<code>hospital_id</code>), empêchant tout accès transversal entre structures.</li>
+      <li><strong>Chiffrement &amp; Authentification :</strong> toutes les communications client-serveur sont chiffrées via HTTPS/TLS ; les données cloud sont protégées au repos sur l'infrastructure Google Cloud / Firebase ; les mots de passe sont hachés via PBKDF2-SHA512.</li>
+      <li><strong>Confidentialité du Support :</strong> les équipes techniques de l'Éditeur sont soumises à une obligation stricte de confidentialité et n'accèdent jamais aux dossiers patients sans demande explicite et documentée de l'Administrateur de l'Établissement.</li>
+      <li><strong>Notification d'Incident :</strong> en cas de violation avérée de sécurité affectant les données de l'Établissement, l'Éditeur s'engage à notifier l'Administrateur dans les meilleurs délais (au plus tard sous 72 heures après confirmation) avec les mesures correctives engagées.</li>
+    </ul>
+
+    <h2>Article 5 — Droits &amp; Responsabilités de l'Établissement de Santé</h2>
+    <ul>
+      <li><strong>Propriété &amp; Contrôle Intégral (Droits) :</strong> l'Établissement conserve un droit permanent d'accès, de rectification, d'exportation (CSV, PDF, JSON) et de demande de suppression de l'ensemble de ses données.</li>
+      <li><strong>Information &amp; Consentement Patient (Responsabilité) :</strong> il appartient à l'Établissement d'informer ses patients du traitement informatisé de leur dossier médical et de recueillir tout consentement requis par la loi locale.</li>
+      <li><strong>Secret Médical &amp; Gestion des Accès (Responsabilité) :</strong> l'Établissement s'engage à appliquer le principe du moindre privilège (RBAC) et à désactiver immédiatement le compte de tout collaborateur quittant la structure.</li>
+      <li><strong>Intégrations Externes :</strong> lorsque l'Établissement active des connecteurs optionnels (tels que WhatsApp Business), il demeure responsable de la licéité des messages envoyés aux patients.</li>
+    </ul>
+
+    <h2>Article 6 — Traitement IA (Studio BI), WhatsApp &amp; Sous-Traitants Techniques</h2>
+    <ul>
+      <li><strong>Infrastructure Cloud &amp; Base de Données :</strong> hébergement applicatif et synchronisation temps réel via Google Cloud / Firebase (Firestore &amp; Hosting), bénéficiant de certifications de sécurité internationales (ISO 27001, SOC 2).</li>
+      <li><strong>Assistant Studio BI IA (Optionnel) :</strong> lorsque l'Administrateur interroge l'assistant analytique, seules les métriques opérationnelles agrégées et le contexte de l'établissement actif sont transmis au moteur d'IA (API Gemini) pour générer les tableaux et graphiques. Ces données ne sont pas vendues ni utilisées pour du ciblage publicitaire.</li>
+      <li><strong>Messagerie WhatsApp Business (Optionnelle) :</strong> utilisée uniquement si configurée par l'Établissement pour les confirmations de rendez-vous ou rappels administratifs.</li>
+    </ul>
+
+    <h2>Article 7 — Droits des Patients et des Personnes Concernées</h2>
+    <p>Chaque patient et chaque membre du personnel dispose des droits suivants, exercés directement auprès de son Établissement de santé :</p>
+    <ul>
+      <li>Droit d'accès et d'obtention d'une copie intelligible de son dossier médical et administratif.</li>
+      <li>Droit de rectification des informations inexactes ou incomplètes.</li>
+      <li>Droit à la portabilité des données dans un format structuré.</li>
+      <li>Droit d'opposition ou de limitation du traitement, dans les limites imposées par les obligations légales de conservation du dossier médical et de facturation.</li>
+    </ul>
+
+    <h2>Article 8 — Durée de Conservation &amp; Suppression Sécurisée</h2>
+    <p>
+      Les dossiers médicaux et pièces comptables sont conservés pendant la durée d'activité du contrat et conformément aux délais légaux d'archivage sanitaire et fiscal applicables à l'Établissement. En cas de résiliation, les données restent exportables pendant une période transitoire convenue (par défaut 30 jours), suivie d'une suppression irréversible ou d'une anonymisation sécurisée.
+    </p>
+
+    <h2>Article 9 — Cache Local Hors-Ligne &amp; Sécurité du Terminal</h2>
+    <p>
+      Pour garantir un fonctionnement fluide et instantané dans les environnements hospitaliers à connectivité variable, SmartHosto utilise le stockage local du navigateur/application (<code>localStorage</code> et cache Firestore IndexedDB). Chaque utilisateur doit verrouiller son poste et cliquer sur « Déconnexion » à la fin de son service.
+    </p>
+
+    <h2>Article 10 — Contact &amp; Exercice des Droits</h2>
+    <div class="callout emerald">
+      <strong>Contact Confidentialité &amp; Sécurité :</strong> Pour toute question relative à la confidentialité, à un audit de sécurité ou à la protection des données : <a href="mailto:contact@smarthosto.com">contact@smarthosto.com</a>.
+    </div>
+
+    <div class="nav-links">
+      <a href="/terms.html">Consulter le Contrat de Licence (CLUF) &amp; CGU →</a>
+      <a href="/">← Retour à SmartHosto</a>
+    </div>
   </main>
 </body>
 </html>
