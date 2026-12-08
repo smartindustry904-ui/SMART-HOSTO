@@ -571,8 +571,17 @@ export async function runStudioAiTurn(params: {
         /(combiné|combine|combined|composite|global container|conteneur global)/i.test(combinedText) ||
         (/(calendar|calendrier)/i.test(combinedText) && /(table|tableau|graph|chart|kpi)/i.test(combinedText));
 
+      const wantsPureCard =
+        /\b(card|carte)\b/i.test(trimmed) &&
+        !wantsMultiBlock &&
+        !/(graph|chart|diagramme|courbe|barre|donut|pie|camembert|table|tableau)/i.test(trimmed);
+
       const wType: StudioWidgetType = wantsMultiBlock
         ? 'composite_board'
+        : wantsPureCard && (!args.type || args.type === 'chart')
+        ? /(summary|résumé|resume|breakdown|répartition|repartition|top)/i.test(trimmed)
+          ? 'summary_board'
+          : 'kpi_single'
         : ((args.type as StudioWidgetType) || 'chart');
 
       // Smart DB consistency safeguard for hospital beds & stock distribution
@@ -697,10 +706,21 @@ export async function runStudioAiTurn(params: {
         resolvedTargetWidget;
       if (existing) {
         const patch: Partial<StudioWidget> = {};
-        if (args.type) {
-          patch.type = args.type as StudioWidgetType;
-          if (args.type === 'composite_board' && !args.colSpan) patch.colSpan = 12;
-          if (args.type === 'composite_board' && !args.compositeBlocks && !existing.compositeBlocks) {
+        const wantsCardConversion =
+          /(convert|transform|passe en|change.*to|change.*en|make it a|turn.*into)/i.test(trimmed) &&
+          /\b(card|carte)\b/i.test(trimmed) &&
+          !/(graph|chart|diagramme|table|tableau|composite)/i.test(trimmed);
+
+        if (args.type || wantsCardConversion) {
+          const resolvedNewType: StudioWidgetType = wantsCardConversion
+            ? /(summary|résumé|resume|breakdown|répartition|repartition)/i.test(trimmed)
+              ? 'summary_board'
+              : 'kpi_single'
+            : (args.type as StudioWidgetType);
+          patch.type = resolvedNewType;
+          if (resolvedNewType === 'composite_board' && !args.colSpan) patch.colSpan = 12;
+          if (resolvedNewType === 'kpi_single' && !args.colSpan) patch.colSpan = 4;
+          if (resolvedNewType === 'composite_board' && !args.compositeBlocks && !existing.compositeBlocks) {
             patch.compositeBlocks = detectCompositeBlocksFromText(trimmed);
           }
         }
@@ -895,7 +915,14 @@ export async function runStudioAiTurn(params: {
     const targetSchema = resolvedTargetWidget ? inspectWidgetLiveSchema(resolvedTargetWidget, collectionsData) : null;
 
     const studioSystemInstruction = `Tu es l'Assistant Studio IA de SmartHosto SIH pour "${hospitalName}".
-Réponds dans la MÊME LANGUE que l'utilisateur (français ou anglais), de manière fluide, naturelle, directe et intelligente.
+Converse de manière fluide, naturelle, flexible et chaleureuse dans la MÊME LANGUE que l'utilisateur (français ou anglais), comme un vrai copilote analytique humain — sans ton robotique ni formules rigides.
+PRÉCISION DES TYPES DE WIDGETS (TRÈS IMPORTANT) :
+- Si l'utilisateur dit "ajoute une carte" / "add a card" ou "convertis en carte" / "convert it to card" (sans demander de graphique ni de tableau), utilise \`kpi_single\` (ou \`summary_board\` s'il demande une carte de synthèse/classement) — JAMAIS \`chart\` !
+- S'il demande un graphique/courbe/donut/barres -> \`chart\`.
+- S'il demande un tableau/liste -> \`table\`.
+- S'il demande une note/texte -> \`text_board\`.
+- S'il demande une carte combinant plusieurs éléments (ex: tableau + graphique, ou calendrier + filtres + tableau) -> \`composite_board\`.
+- Si un widget flottant ou ciblé existe dans \`Widget ciblé (@Widget)\` et que l'utilisateur dit "convertis-le en carte" / "convert it to card" / "change la couleur", appelle OBLIGATOIREMENT \`update_widget\` avec son \`widgetId\` exact et le nouveau \`type\` / \`styleConfig\` !
 
 CONTEXTE RÉEL DU CANEVAS STUDIO (avec les VRAIES colonnes et valeurs live de chaque tableau/widget) :
 - Widgets actuels : ${JSON.stringify(canvasSummary)}
@@ -1351,8 +1378,12 @@ Règles :
       } else if (/(graph|chart|diagramme|donut|pie|barre|courbe|line|area)/i.test(q)) {
         patch.type = 'chart';
         changes.push('converti en **Graphique Live**');
-      } else if (/(kpi|compteur)/i.test(q)) {
+      } else if (/\b(card|carte)\b/i.test(q) && /(summary|résumé|resume|récap|breakdown)/i.test(q)) {
+        patch.type = 'summary_board';
+        changes.push('converti en **Carte Synthèse**');
+      } else if (/(kpi|compteur|\bcard\b|\bcarte\b)/i.test(q)) {
         patch.type = 'kpi_single';
+        patch.colSpan = 4;
         changes.push('converti en **Carte KPI**');
       } else if (/(texte|text|note)/i.test(q)) {
         patch.type = 'text_board';
@@ -1481,7 +1512,11 @@ Règles :
       q.includes('vue département') ||
       (isTable && hasGraphIntent) ||
       ((q.includes('summary') || q.includes('résumé') || q.includes('resume') || q.includes('récap')) && (isTable || hasGraphIntent));
-    const isKpi = !isComposite && (q.includes('kpi') || q.includes('compteur') || q.includes('indicateur') || q.includes('total '));
+    const isKpi =
+      !isComposite &&
+      !hasGraphIntent &&
+      !isTable &&
+      (q.includes('kpi') || q.includes('compteur') || q.includes('indicateur') || q.includes('total ') || /\b(card|carte)\b/i.test(q));
     const isText = !isComposite && (q.includes('note') || q.includes('texte') || q.includes('checklist'));
     const isSummary = !isComposite && (q.includes('scorecard') || q.includes('alerte') || q.includes('résumé') || q.includes('summary'));
 

@@ -55,8 +55,13 @@ import {
   MessageSquare,
   Palette,
   Sun,
-  Moon
+  Moon,
+  Sparkles,
+  Layers
 } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../src/firebase';
+import { getActiveTenantId } from '../src/utils/tenant';
 import { Role, User, EmergencySubMenu, NurseSubMenu, ReceptionSubMenu, CashierSubMenu, LabSubMenu, InpatientSubMenu, PharmacySubMenu, AccountingSubMenu, MaternitySubMenu, ConsultationSubMenu } from '../types';
 import { useSystemAlerts } from '../hooks/useSystemAlerts';
 import { useHospitalServices, useSettings } from '../hooks/useSettings';
@@ -267,6 +272,50 @@ const Sidebar: React.FC<SidebarProps> = ({
   }, []);
 
   const { roles: customRoles } = useCustomRoles(user);
+
+  // Sync Admin Studio IA custom pages for dedicated Sidebar section
+  const [studioPages, setStudioPages] = useState<{ id: string; name: string; count: number }[]>([]);
+  const [activeStudioPageId, setActiveStudioPageId] = useState<string>('');
+  const canSeeStudioPages = [Role.ADMIN, Role.SUPER_ADMIN].includes(user?.role) || currentRole === Role.ADMIN;
+
+  useEffect(() => {
+    if (!canSeeStudioPages) return;
+    const tenantId = getActiveTenantId(user, establishment);
+    const userId = user?.id || user?.username || 'admin';
+    const wsDocId = `${tenantId || 'default'}_${userId}`;
+    const localKey = `smart_hosto_studio_ws_${wsDocId}`;
+
+    const hydrate = (payload: any) => {
+      if (Array.isArray(payload?.pages) && payload.pages.length > 0) {
+        setStudioPages(
+          payload.pages.map((p: any, i: number) => ({
+            id: String(p.id || `page-${i}`),
+            name: String(p.name || `Page ${i + 1}`),
+            count: Array.isArray(p.widgets) ? p.widgets.length : Number(p.count || 0),
+          }))
+        );
+        if (payload.activePageId) setActiveStudioPageId(String(payload.activePageId));
+      }
+    };
+
+    try {
+      const raw = localStorage.getItem(localKey);
+      if (raw) hydrate(JSON.parse(raw));
+    } catch {}
+
+    getDoc(doc(db, 'admin_ai_workspaces', wsDocId))
+      .then((snap) => {
+        if (snap.exists()) hydrate(snap.data());
+      })
+      .catch(() => {});
+
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail) hydrate(detail);
+    };
+    window.addEventListener('smarthosto:studio-pages-updated', onUpdated);
+    return () => window.removeEventListener('smarthosto:studio-pages-updated', onUpdated);
+  }, [canSeeStudioPages, user, establishment]);
 
   // Filtrer les menus selon le statut d'activation du service (ou licence Super Admin) et le rôle de l'utilisateur
   const filteredItems = menuConfig.filter(item => {
@@ -559,6 +608,44 @@ const Sidebar: React.FC<SidebarProps> = ({
                 />
               ))}
             </>
+          )}
+
+          {/* Dedicated "Pages Studio IA" Section in Sidebar */}
+          {canSeeStudioPages && studioPages.length > 0 && (
+            <div className="pt-2 mt-1 w-full flex flex-col gap-1">
+              <div className={`h-[1px] mb-1 transition-all ${isExpanded ? 'w-full' : 'w-8 mx-auto'} ${theme === 'dark' || isFestive ? 'bg-white/12' : 'bg-slate-200'}`} />
+              {isExpanded ? (
+                <div className="px-2.5 pb-0.5 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-sky-400">
+                  <Sparkles size={11} className="shrink-0" />
+                  <span className="truncate">Pages Studio IA</span>
+                </div>
+              ) : (
+                <div className="flex justify-center pb-0.5 text-blue-500 dark:text-sky-400" title="Pages Studio IA">
+                  <Sparkles size={11} />
+                </div>
+              )}
+              {studioPages.map((sp) => (
+                <NavIcon
+                  key={sp.id}
+                  icon={Layers}
+                  label={sp.name}
+                  active={currentRole === Role.ADMIN && activeStudioPageId === sp.id}
+                  onClick={() => {
+                    setActiveStudioPageId(sp.id);
+                    try {
+                      sessionStorage.setItem('smart_hosto_pending_studio_page', sp.id);
+                    } catch {}
+                    setRole(Role.ADMIN);
+                    window.dispatchEvent(
+                      new CustomEvent('smarthosto:studio-select-page', { detail: { pageId: sp.id } })
+                    );
+                  }}
+                  theme={theme}
+                  isExpanded={isExpanded}
+                  iconSize={iconSize}
+                />
+              ))}
+            </div>
           )}
         </nav>
 

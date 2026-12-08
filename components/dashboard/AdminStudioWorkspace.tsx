@@ -349,11 +349,50 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
   const pagesRef = useRef<StudioPage[]>(pages);
   const activePageIdRef = useRef<string>(activePageId);
   const widgetsRef = useRef<StudioWidget[]>(widgets);
+  const pendingWidgetRef = useRef<StudioWidget | null>(pendingWidget);
   useEffect(() => {
     pagesRef.current = pages;
     activePageIdRef.current = activePageId;
     widgetsRef.current = widgets;
-  }, [pages, activePageId, widgets]);
+    pendingWidgetRef.current = pendingWidget;
+  }, [pages, activePageId, widgets, pendingWidget]);
+
+  // Sync Studio pages list to Sidebar & listen for Sidebar page clicks
+  useEffect(() => {
+    if (!initialized) return;
+    window.dispatchEvent(
+      new CustomEvent('smarthosto:studio-pages-updated', {
+        detail: {
+          pages: pages.map((p) => ({ id: p.id, name: p.name, count: p.widgets.length })),
+          activePageId,
+        },
+      })
+    );
+  }, [initialized, pages, activePageId]);
+
+  useEffect(() => {
+    const selectPageById = (pageId: string) => {
+      if (!pageId) return;
+      if (pagesRef.current.some((p) => p.id === pageId)) {
+        setActivePageId(pageId);
+        activePageIdRef.current = pageId;
+        setTargetWidgetId(null);
+      }
+    };
+    try {
+      const pendingId = sessionStorage.getItem('smart_hosto_pending_studio_page');
+      if (pendingId && pages.some((p) => p.id === pendingId)) {
+        selectPageById(pendingId);
+        sessionStorage.removeItem('smart_hosto_pending_studio_page');
+      }
+    } catch {}
+    const onSelectEvent = (e: Event) => {
+      const pid = (e as CustomEvent)?.detail?.pageId;
+      if (pid) selectPageById(String(pid));
+    };
+    window.addEventListener('smarthosto:studio-select-page', onSelectEvent);
+    return () => window.removeEventListener('smarthosto:studio-select-page', onSelectEvent);
+  }, [pages]);
 
   // Persist all pages + activePageId to localStorage + Firestore admin_ai_workspaces
   const persistPages = useCallback(
@@ -585,8 +624,20 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const updateWidget = useCallback(
     (id: string, patch: Partial<StudioWidget>) => {
+      const now = new Date().toISOString();
+      // Support live-editing / converting the Floating Generated Widget right before it is placed!
+      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
+        const updatedPending: StudioWidget = {
+          ...pendingWidgetRef.current,
+          ...patch,
+          updatedAt: now,
+        };
+        pendingWidgetRef.current = updatedPending;
+        setPendingWidget(updatedPending);
+        return;
+      }
       persistWidgets(
-        widgetsRef.current.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: new Date().toISOString() } : w))
+        widgetsRef.current.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: now } : w))
       );
     },
     [persistWidgets]
@@ -594,6 +645,14 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const moveResizeWidget = useCallback(
     (id: string, colSpan?: StudioColSpan, position?: 'top' | 'bottom' | 'up' | 'down') => {
+      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
+        if (colSpan) {
+          const updatedPending = { ...pendingWidgetRef.current, colSpan, updatedAt: new Date().toISOString() };
+          pendingWidgetRef.current = updatedPending;
+          setPendingWidget(updatedPending);
+        }
+        return;
+      }
       const list = [...widgetsRef.current];
       const idx = list.findIndex((w) => w.id === id);
       if (idx === -1) return;
@@ -611,6 +670,11 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
 
   const deleteWidget = useCallback(
     (id: string) => {
+      if (pendingWidgetRef.current && pendingWidgetRef.current.id === id) {
+        pendingWidgetRef.current = null;
+        setPendingWidget(null);
+        return;
+      }
       if (targetWidgetId === id) setTargetWidgetId(null);
       persistWidgets(widgetsRef.current.filter((w) => w.id !== id));
     },
@@ -651,13 +715,18 @@ export const AdminStudioWorkspace: React.FC<AdminStudioWorkspaceProps> = ({
     setIsThinking(true);
 
     try {
+      // Include active floating preview widget in the orchestrator's live awareness so "convert it to card" edits it directly!
+      const currentPending = pendingWidgetRef.current;
+      const allLiveWidgets = currentPending ? [...widgetsRef.current, currentPending] : widgetsRef.current;
+      const effectiveTarget = targetWidget || currentPending || null;
+
       const res = await runStudioAiTurn({
         prompt: text,
         history: priorHistory,
         tenantId,
         hospitalName,
-        widgets,
-        targetWidget,
+        widgets: allLiveWidgets,
+        targetWidget: effectiveTarget,
         collectionsData,
         actions: { createWidget, updateWidget, moveResizeWidget, deleteWidget },
         apiKey: geminiApiKey,

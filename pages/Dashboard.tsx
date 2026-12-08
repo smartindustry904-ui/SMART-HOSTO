@@ -173,6 +173,20 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
       localStorage.setItem(`smart_hosto_admin_dash_mode_${user?.id || user?.username || 'default'}`, dashboardMode);
     } catch {}
   }, [dashboardMode, user]);
+
+  // Auto-enter Mode Studio IA when user clicks a Studio IA page directly from the Sidebar
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('smart_hosto_pending_studio_page')) {
+        setDashboardMode('studio');
+      }
+    } catch {}
+    const onSelectStudioPage = () => {
+      setDashboardMode('studio');
+    };
+    window.addEventListener('smarthosto:studio-select-page', onSelectStudioPage);
+    return () => window.removeEventListener('smarthosto:studio-select-page', onSelectStudioPage);
+  }, []);
   const [period, setPeriod] = useState<DashboardPeriod>('today');
   const [customStart, setCustomStart] = useState<string>(() => {
     const d = new Date();
