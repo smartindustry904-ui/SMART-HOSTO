@@ -1,21 +1,59 @@
-// SmartHosto SIH Service Worker — Network-First Shell Cache + Offline Fallback + Web Push
-const CACHE_NAME = 'smarthosto-shell-v4';
+// SmartHosto SIH Service Worker — True Offline-First Full-Module Precache + SPA Shell + Web Push
+const CACHE_NAME = 'smarthosto-offline-v5';
 const OFFLINE_URL = '/offline.html';
-const SHELL_ASSETS = [
+const CORE_SHELL_ASSETS = [
   '/',
   '/index.html',
   OFFLINE_URL,
   '/manifest.webmanifest',
   '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  '/icons/icon-512.png',
+  '/images/african-hospital-bg.jpg'
 ];
 
+async function precacheAllModuleBundles() {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    await cache.addAll(CORE_SHELL_ASSETS);
+  } catch {
+    // Cache core assets individually so one missing asset never aborts precache
+    await Promise.all(
+      CORE_SHELL_ASSETS.map((url) => cache.add(url).catch(() => {}))
+    );
+  }
+
+  try {
+    const res = await fetch('/precache-manifest.json', { cache: 'no-store' });
+    if (res && res.ok) {
+      const data = await res.json();
+      const urls = Array.isArray(data.assets) ? data.assets : [];
+      const batchSize = 8;
+      for (let i = 0; i < urls.length; i += batchSize) {
+        const batch = urls.slice(i, i + batchSize);
+        await Promise.all(
+          batch.map(async (assetUrl) => {
+            try {
+              const already = await cache.match(assetUrl);
+              if (!already) {
+                const assetRes = await fetch(assetUrl, { cache: 'reload' });
+                if (assetRes && assetRes.status === 200) {
+                  await cache.put(assetUrl, assetRes);
+                }
+              }
+            } catch {
+              // Skip failed asset gracefully
+            }
+          })
+        );
+      }
+    }
+  } catch {
+    // Manifest unavailable (e.g. dev mode)
+  }
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
-      .catch(() => {})
-  );
+  event.waitUntil(precacheAllModuleBundles());
   self.skipWaiting();
 });
 
@@ -28,34 +66,64 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'PRECACHE_NOW') {
+    event.waitUntil(precacheAllModuleBundles());
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never intercept cross-origin APIs (Firestore, Google Auth, Fonts, CDNs)
+  // Never intercept cross-origin APIs (Firestore, Google Auth, Cloud Run, CDNs)
   if (url.origin !== self.location.origin) return;
 
-  // Explicit offline navigation fallback (detected by PWABuilder Offline Support)
+  // 1. SPA Client-Side Route Navigation: Network-first with instant cached index.html fallback
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           if (response && response.status === 200) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)).catch(() => {});
           }
           return response;
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
-          return (await cache.match(request)) || (await cache.match('/index.html')) || (await cache.match(OFFLINE_URL));
+          return (
+            (await cache.match(request)) ||
+            (await cache.match('/index.html')) ||
+            (await cache.match('/')) ||
+            (await cache.match(OFFLINE_URL))
+          );
         })
     );
     return;
   }
 
-  // Network-first strategy for assets; never cache HTML error/rewrite fallbacks for JS/CSS chunks
+  // 2. Hashed JS/CSS Module Bundles (/assets/*): Cache-First for guaranteed 0ms offline module loading!
+  const isHashedBundle = url.pathname.startsWith('/assets/') && /\.(js|mjs|css|woff2?|svg|png|jpg|webp)$/i.test(url.pathname);
+  if (isHashedBundle) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        const contentType = response.headers.get('content-type') || '';
+        const isScriptOrStyle = /\.(js|mjs|css)(\?|$)/i.test(url.pathname);
+        if (response && response.status === 200 && !(isScriptOrStyle && contentType.includes('text/html'))) {
+          cache.put(request, response.clone()).catch(() => {});
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
+  // 3. Other same-origin static files: Network-first with cache fallback
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -119,26 +187,15 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if ('focus' in client) {
           client.focus();
-          if (notifData.targetModule) {
-            client.postMessage({
-              type: 'NOTIFICATION_NAVIGATE',
-              payload: notifData
-            });
+          if (notifData.url) {
+            client.postMessage({ type: 'SMARTHOSTO_NOTIFICATION_CLICK', data: notifData });
           }
           return;
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
+        return self.clients.openWindow(notifData.url || '/');
       }
     })
   );
-});
-
-// Allow the app to trigger immediate SW activation or dispatch SW-backed notifications
-self.addEventListener('message', (event) => {
-  if (!event.data) return;
-  if (event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
 });

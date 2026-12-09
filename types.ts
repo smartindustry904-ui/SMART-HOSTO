@@ -996,10 +996,14 @@ export interface Medication {
   prix_vente_detail?: number;
   stock_actuel_base?: number;
   seuil_alerte_base?: number;
+  affichage_conditionnement_id?: string | null;
   conditionnements?: Array<{
     id: string;
     type_conditionnement_id: string;
     type_conditionnement_label: string;
+    parent_conditionnement_id?: string | null;
+    quantite_par_parent?: number;
+    quantite_unite_base_totale?: number;
     quantite_unite_base: number;
     prix_vente_conditionnement: number;
   }>;

@@ -76,6 +76,88 @@ export function getProductAlertThreshold(product: any): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10;
 }
 
+/**
+ * Checks whether setting `candidateParentId` as the parent of `tierId` would introduce a cycle.
+ */
+export function wouldCreateConditionnementCycle(
+  tiers: ProduitConditionnement[],
+  tierId: string,
+  candidateParentId: string | null | undefined
+): boolean {
+  if (!candidateParentId) return false;
+  if (candidateParentId === tierId) return true;
+  const byId = new Map(tiers.map((t) => [t.id, t]));
+  const visited = new Set<string>([tierId]);
+  let cursor: string | null | undefined = candidateParentId;
+  while (cursor) {
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = byId.get(cursor)?.parent_conditionnement_id;
+  }
+  return false;
+}
+
+/**
+ * Recursively recalculates `quantite_unite_base_totale` (and keeps `quantite_unite_base` synced)
+ * across chained packaging tiers (e.g. Carton -> Boîte -> Plaquette -> Comprimé).
+ */
+export function recalculateConditionnementsHierarchy(
+  tiers: ProduitConditionnement[],
+  detailPrice: number,
+  recomputePriceForIds?: Set<string>
+): ProduitConditionnement[] {
+  const safeDetail = Number.isFinite(detailPrice) && detailPrice >= 0 ? detailPrice : 0;
+  const byId = new Map(tiers.map((t) => [t.id, t]));
+  const memoBase = new Map<string, number>();
+
+  const resolveTotalBase = (id: string, stack = new Set<string>()): number => {
+    if (memoBase.has(id)) return memoBase.get(id)!;
+    const tier = byId.get(id);
+    if (!tier) return 1;
+    const qParParent = Math.max(1, Math.floor(Number(tier.quantite_par_parent ?? tier.quantite_unite_base) || 1));
+    const parentId = tier.parent_conditionnement_id || null;
+    if (!parentId || !byId.has(parentId) || stack.has(parentId)) {
+      memoBase.set(id, qParParent);
+      return qParParent;
+    }
+    stack.add(id);
+    const parentTotal = resolveTotalBase(parentId, stack);
+    const total = qParParent * parentTotal;
+    memoBase.set(id, total);
+    return total;
+  };
+
+  // First pass: compute recursive base-unit totals
+  const withTotals = tiers.map((t) => {
+    const parentId = t.parent_conditionnement_id && byId.has(t.parent_conditionnement_id)
+      ? t.parent_conditionnement_id
+      : null;
+    const qParParent = Math.max(1, Math.floor(Number(t.quantite_par_parent ?? t.quantite_unite_base) || 1));
+    const totalBase = resolveTotalBase(t.id);
+    return {
+      ...t,
+      parent_conditionnement_id: parentId,
+      quantite_par_parent: qParParent,
+      quantite_unite_base_totale: totalBase,
+      quantite_unite_base: totalBase,
+    };
+  });
+
+  if (!recomputePriceForIds || recomputePriceForIds.size === 0) {
+    return withTotals;
+  }
+
+  // Second pass: recompute suggested pack price from parent price × quantite_par_parent when requested
+  const updatedById = new Map(withTotals.map((t) => [t.id, t]));
+  return withTotals.map((t) => {
+    if (!recomputePriceForIds.has(t.id)) return t;
+    const parentTier = t.parent_conditionnement_id ? updatedById.get(t.parent_conditionnement_id) : null;
+    const parentUnitPrice = parentTier ? Number(parentTier.prix_vente_conditionnement) || 0 : safeDetail;
+    const suggested = Math.round((t.quantite_par_parent || 1) * parentUnitPrice);
+    return { ...t, prix_vente_conditionnement: suggested };
+  });
+}
+
 export function getProductConditionnements(product: any): ProduitConditionnement[] {
   if (!product) return [];
   const rawList = Array.isArray(product.conditionnements)
@@ -84,21 +166,25 @@ export function getProductConditionnements(product: any): ProduitConditionnement
     ? product.produit_conditionnements
     : [];
 
+  const detailPrice = getProductDetailPrice(product);
   const normalized: ProduitConditionnement[] = rawList
-    .filter((c: any) => c && Number(c.quantite_unite_base) > 0)
+    .filter((c: any) => c && Number(c.quantite_unite_base_totale ?? c.quantite_unite_base ?? c.quantite_par_parent) > 0)
     .map((c: any, idx: number) => {
-      const qty = Math.max(1, Math.floor(Number(c.quantite_unite_base) || 1));
-      const detailPrice = getProductDetailPrice(product);
+      const qParParent = Math.max(1, Math.floor(Number(c.quantite_par_parent ?? c.quantite_unite_base) || 1));
+      const qtyBase = Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base ?? qParParent) || 1));
       const packPrice =
         c.prix_vente_conditionnement !== undefined && c.prix_vente_conditionnement !== ''
           ? Math.max(0, Number(c.prix_vente_conditionnement) || 0)
-          : qty * detailPrice;
+          : qtyBase * detailPrice;
       return {
         id: String(c.id || `cond_${idx}_${c.type_conditionnement_id || 'pack'}`),
         produit_id: product.id,
         type_conditionnement_id: String(c.type_conditionnement_id || 'cond_boite'),
         type_conditionnement_label: String(c.type_conditionnement_label || 'Boîte').trim(),
-        quantite_unite_base: qty,
+        parent_conditionnement_id: c.parent_conditionnement_id || null,
+        quantite_par_parent: qParParent,
+        quantite_unite_base_totale: qtyBase,
+        quantite_unite_base: qtyBase,
         prix_vente_conditionnement: packPrice,
       };
     });
@@ -111,12 +197,17 @@ export function getProductConditionnements(product: any): ProduitConditionnement
       produit_id: product.id,
       type_conditionnement_id: 'cond_boite',
       type_conditionnement_label: 'Boîte',
+      parent_conditionnement_id: null,
+      quantite_par_parent: q,
+      quantite_unite_base_totale: q,
       quantite_unite_base: q,
-      prix_vente_conditionnement: q * getProductDetailPrice(product),
+      prix_vente_conditionnement: q * detailPrice,
     });
   }
 
-  return normalized.sort((a, b) => a.quantite_unite_base - b.quantite_unite_base);
+  return recalculateConditionnementsHierarchy(normalized, detailPrice).sort(
+    (a, b) => a.quantite_unite_base - b.quantite_unite_base
+  );
 }
 
 export function getDispensationUnitOptions(product: any): DispensationUnitOption[] {
@@ -135,14 +226,22 @@ export function getDispensationUnitOptions(product: any): DispensationUnitOption
   ];
 
   const packs = getProductConditionnements(product);
+  const byId = new Map(packs.map((p) => [p.id, p]));
   packs.forEach((p) => {
+    const parent = p.parent_conditionnement_id ? byId.get(p.parent_conditionnement_id) : null;
+    const totalBase = p.quantite_unite_base_totale ?? p.quantite_unite_base;
+    const chainHint =
+      parent && p.quantite_par_parent
+        ? `${p.quantite_par_parent} ${pluralizeUnitFr(parent.type_conditionnement_label, p.quantite_par_parent)} = ${totalBase} ${pluralizeUnitFr(baseLabel, totalBase)}`
+        : `${totalBase} ${pluralizeUnitFr(baseLabel, totalBase)}`;
+
     options.push({
       key: p.id,
       isBase: false,
       typeConditionnementId: p.type_conditionnement_id,
-      label: `${p.type_conditionnement_label} (${p.quantite_unite_base} ${pluralizeUnitFr(baseLabel, p.quantite_unite_base)})`,
+      label: `${p.type_conditionnement_label} (${chainHint})`,
       shortLabel: p.type_conditionnement_label,
-      quantiteUniteBase: p.quantite_unite_base,
+      quantiteUniteBase: totalBase,
       prixUnitaire: p.prix_vente_conditionnement,
     });
   });
@@ -180,52 +279,120 @@ export function calculateDispensationLine(
   };
 }
 
-export function formatHumanReadableStock(product: any): StockBreakdownDisplay {
+/**
+ * Formats stock with smart cascade remainder breakdown (e.g. `1 Carton + 1 Boîte + 20 Comprimés`)
+ * and a base-unit sub-label (`650 Comprimés`), honoring either a toolbar view switcher override
+ * (`'BASE'`, `'DEFAULT'`, or a `type_conditionnement_id` / `conditionnement.id`) or the product's
+ * configured `affichage_conditionnement_id`.
+ */
+export function formatHumanReadableStock(
+  product: any,
+  displayOverride: string = 'DEFAULT'
+): StockBreakdownDisplay {
   const baseCount = getProductBaseStock(product);
   const baseUnitLabel = getProductBaseUnitLabel(product);
   const thresholdBase = getProductAlertThreshold(product);
   const isOutOfStock = baseCount <= 0;
   const isLowStock = baseCount <= thresholdBase;
-  const primaryText = `${baseCount} ${pluralizeUnitFr(baseUnitLabel, baseCount)}`;
+  const baseText = `${baseCount} ${pluralizeUnitFr(baseUnitLabel, baseCount)}`;
 
-  const packs = getProductConditionnements(product)
+  if (baseCount === 0 || displayOverride === 'BASE') {
+    return {
+      baseCount,
+      baseUnitLabel,
+      thresholdBase,
+      isOutOfStock,
+      isLowStock,
+      primaryText: baseText,
+      subLabelText: '',
+      packBreakdownText: '',
+      fullText: baseText,
+    };
+  }
+
+  const allPacks = getProductConditionnements(product)
     .filter((p) => p.quantite_unite_base > 1)
     .sort((a, b) => b.quantite_unite_base - a.quantite_unite_base);
 
-  if (packs.length === 0 || baseCount === 0) {
+  if (allPacks.length === 0) {
     return {
       baseCount,
       baseUnitLabel,
       thresholdBase,
       isOutOfStock,
       isLowStock,
-      primaryText,
+      primaryText: baseText,
+      subLabelText: '',
       packBreakdownText: '',
-      fullText: primaryText,
+      fullText: baseText,
     };
   }
 
-  // Pick largest pack tier that divides into baseCount (or largest tier if >= 1 pack)
-  const primaryPack = packs.find((p) => baseCount >= p.quantite_unite_base) || packs[packs.length - 1];
-  const fullPacks = Math.floor(baseCount / primaryPack.quantite_unite_base);
-  const remainder = baseCount % primaryPack.quantite_unite_base;
+  // Determine the top-level target packaging tier to start cascade breakdown from
+  const requestedId =
+    displayOverride !== 'DEFAULT'
+      ? displayOverride
+      : product?.affichage_conditionnement_id || null;
 
-  if (fullPacks <= 0) {
+  if (requestedId === 'BASE') {
     return {
       baseCount,
       baseUnitLabel,
       thresholdBase,
       isOutOfStock,
       isLowStock,
-      primaryText,
+      primaryText: baseText,
+      subLabelText: '',
       packBreakdownText: '',
-      fullText: primaryText,
+      fullText: baseText,
     };
   }
 
-  const packPart = `${fullPacks} ${pluralizeUnitFr(primaryPack.type_conditionnement_label, fullPacks)}`;
-  const remPart = remainder > 0 ? ` + ${remainder} ${pluralizeUnitFr(baseUnitLabel, remainder)}` : '';
-  const packBreakdownText = `${packPart}${remPart}`;
+  let selectedTopTier: ProduitConditionnement | undefined;
+  if (requestedId) {
+    selectedTopTier = allPacks.find(
+      (p) =>
+        p.id === requestedId ||
+        p.type_conditionnement_id === requestedId ||
+        p.type_conditionnement_label.toLowerCase() === requestedId.toLowerCase()
+    );
+  }
+
+  // Build cascade descending tiers starting at selectedTopTier (if chosen) or all tiers <= baseCount
+  const cascadeTiers = selectedTopTier
+    ? allPacks.filter((p) => p.quantite_unite_base <= selectedTopTier!.quantite_unite_base)
+    : allPacks;
+
+  let remaining = baseCount;
+  const parts: string[] = [];
+
+  for (const tier of cascadeTiers) {
+    if (remaining >= tier.quantite_unite_base) {
+      const count = Math.floor(remaining / tier.quantite_unite_base);
+      remaining = remaining % tier.quantite_unite_base;
+      parts.push(`${count} ${pluralizeUnitFr(tier.type_conditionnement_label, count)}`);
+    }
+  }
+
+  if (parts.length === 0) {
+    return {
+      baseCount,
+      baseUnitLabel,
+      thresholdBase,
+      isOutOfStock,
+      isLowStock,
+      primaryText: baseText,
+      subLabelText: '',
+      packBreakdownText: '',
+      fullText: baseText,
+    };
+  }
+
+  if (remaining > 0) {
+    parts.push(`${remaining} ${pluralizeUnitFr(baseUnitLabel, remaining)}`);
+  }
+
+  const cascadeText = parts.join(' + ');
 
   return {
     baseCount,
@@ -233,9 +400,10 @@ export function formatHumanReadableStock(product: any): StockBreakdownDisplay {
     thresholdBase,
     isOutOfStock,
     isLowStock,
-    primaryText,
-    packBreakdownText,
-    fullText: `${primaryText} (${packBreakdownText})`,
+    primaryText: cascadeText,
+    subLabelText: baseText,
+    packBreakdownText: cascadeText,
+    fullText: `${cascadeText} (${baseText})`,
   };
 }
 

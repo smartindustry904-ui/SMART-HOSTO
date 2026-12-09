@@ -314,6 +314,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     selectedUnitLabel?: string;
     conversionFactor?: number;
     baseUnitLabel?: string;
+    displayConditionnementId?: string | null;
     batchNumber: string;
     expiryDate: string;
     purchaseCost?: number;
@@ -492,6 +493,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         await updateDoc(medRef, {
           stock: newStock,
           stock_actuel_base: newStock,
+          ...(data.displayConditionnementId !== undefined ? { affichage_conditionnement_id: data.displayConditionnementId } : {}),
           batchNumber: data.batchNumber,
           expiryDate: data.expiryDate,
           ...(data.purchaseCost !== undefined ? { prixAchat: data.purchaseCost } : {}),
@@ -3019,6 +3021,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                 seuilAlerte: med.seuil_alerte_base,
                 seuil_alerte_base: med.seuil_alerte_base,
                 minStock: med.seuil_alerte_base,
+                affichage_conditionnement_id: med.affichage_conditionnement_id ?? null,
                 conditionnements: med.conditionnements,
                 requiresPrescription: Boolean(med.requiresPrescription),
                 soumisOrdonnance: Boolean(med.requiresPrescription),

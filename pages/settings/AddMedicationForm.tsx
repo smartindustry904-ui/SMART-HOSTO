@@ -12,8 +12,10 @@ import {
   getProductDetailPrice,
   getProductAlertThreshold,
   pluralizeUnitFr,
+  recalculateConditionnementsHierarchy,
   subscribeFormesProduits,
   subscribeTypesConditionnement,
+  wouldCreateConditionnementCycle,
 } from '../../src/utils/pharmacyPackagingEngine';
 
 export interface MedicationFormSavePayload {
@@ -30,6 +32,7 @@ export interface MedicationFormSavePayload {
   seuilAlerte: number;
   seuil_alerte_base: number;
   requiresPrescription: boolean;
+  affichage_conditionnement_id?: string | null;
   conditionnements: ProduitConditionnement[];
 }
 
@@ -106,6 +109,9 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
   const [conditionnements, setConditionnements] = useState<ProduitConditionnement[]>(() =>
     initialData ? getProductConditionnements(initialData) : []
   );
+  const [affichageConditionnementId, setAffichageConditionnementId] = useState<string>(
+    initialData?.affichage_conditionnement_id || 'BASE'
+  );
 
   const selectedFamily = formData.family === 'Autre' ? formData.customFamily : formData.family;
   const detailPriceNum = parseFloat(formData.prix_vente_detail);
@@ -173,17 +179,24 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
 
     const qty = Math.max(1, Number(defaultType.quantite_defaut) || 10);
     const basePrice = Number.isFinite(detailPriceNum) && detailPriceNum >= 0 ? detailPriceNum : 0;
+    const newId = `cond_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-    setConditionnements((prev) => [
-      ...prev,
-      {
-        id: `cond_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        type_conditionnement_id: defaultType.id,
-        type_conditionnement_label: defaultType.nom,
-        quantite_unite_base: qty,
-        prix_vente_conditionnement: Math.round(qty * basePrice),
-      },
-    ]);
+    setConditionnements((prev) => {
+      const next = [
+        ...prev,
+        {
+          id: newId,
+          type_conditionnement_id: defaultType.id,
+          type_conditionnement_label: defaultType.nom,
+          parent_conditionnement_id: null,
+          quantite_par_parent: qty,
+          quantite_unite_base_totale: qty,
+          quantite_unite_base: qty,
+          prix_vente_conditionnement: Math.round(qty * basePrice),
+        },
+      ];
+      return recalculateConditionnementsHierarchy(next, basePrice, new Set([newId]));
+    });
   };
 
   const handleUpdateConditionnement = (
@@ -192,22 +205,34 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
     recomputePrice = false
   ) => {
     const basePrice = Number.isFinite(detailPriceNum) && detailPriceNum >= 0 ? detailPriceNum : 0;
-    setConditionnements((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        const next = { ...c, ...patch };
-        if (recomputePrice) {
-          next.prix_vente_conditionnement = Math.round(
-            Math.max(1, Number(next.quantite_unite_base) || 1) * basePrice
-          );
-        }
-        return next;
-      })
-    );
+    setConditionnements((prev) => {
+      // Prevent circular parent links
+      if (
+        patch.parent_conditionnement_id !== undefined &&
+        wouldCreateConditionnementCycle(prev, id, patch.parent_conditionnement_id)
+      ) {
+        return prev;
+      }
+      const next = prev.map((c) => (c.id === id ? { ...c, ...patch } : c));
+      return recalculateConditionnementsHierarchy(
+        next,
+        basePrice,
+        recomputePrice ? new Set([id]) : undefined
+      );
+    });
   };
 
   const handleRemoveConditionnement = (id: string) => {
-    setConditionnements((prev) => prev.filter((c) => c.id !== id));
+    const basePrice = Number.isFinite(detailPriceNum) && detailPriceNum >= 0 ? detailPriceNum : 0;
+    setConditionnements((prev) => {
+      const cleaned = prev
+        .filter((c) => c.id !== id)
+        .map((c) => (c.parent_conditionnement_id === id ? { ...c, parent_conditionnement_id: null } : c));
+      return recalculateConditionnementsHierarchy(cleaned, basePrice);
+    });
+    if (affichageConditionnementId === id) {
+      setAffichageConditionnementId('BASE');
+    }
   };
 
   const handleNext = () => {
@@ -235,9 +260,12 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
         seuilAlerte: thresholdNum,
         seuil_alerte_base: thresholdNum,
         requiresPrescription: formData.requiresPrescription,
-        conditionnements: conditionnements.map((c) => ({
+        affichage_conditionnement_id: affichageConditionnementId === 'BASE' ? null : affichageConditionnementId,
+        conditionnements: recalculateConditionnementsHierarchy(conditionnements, detailPriceNum).map((c) => ({
           ...c,
-          quantite_unite_base: Math.max(1, Math.floor(Number(c.quantite_unite_base) || 1)),
+          quantite_par_parent: Math.max(1, Math.floor(Number(c.quantite_par_parent ?? c.quantite_unite_base) || 1)),
+          quantite_unite_base_totale: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
+          quantite_unite_base: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
           prix_vente_conditionnement: Math.max(0, Number(c.prix_vente_conditionnement) || 0),
         })),
       });
@@ -470,96 +498,174 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
             ) : (
               <div className="space-y-2.5">
                 {conditionnements.map((cond) => {
-                  const standardTotal =
-                    (Number.isFinite(detailPriceNum) ? detailPriceNum : 0) *
-                    Math.max(1, Number(cond.quantite_unite_base) || 1);
+                  const totalBase = cond.quantite_unite_base_totale ?? cond.quantite_unite_base;
+                  const parentTier = cond.parent_conditionnement_id
+                    ? conditionnements.find((x) => x.id === cond.parent_conditionnement_id)
+                    : null;
+                  const parentUnitPrice = parentTier
+                    ? Number(parentTier.prix_vente_conditionnement) || 0
+                    : Number.isFinite(detailPriceNum)
+                    ? detailPriceNum
+                    : 0;
+                  const standardTotal = parentUnitPrice * Math.max(1, Number(cond.quantite_par_parent ?? cond.quantite_unite_base) || 1);
                   const savings = standardTotal - (Number(cond.prix_vente_conditionnement) || 0);
+                  const validParentChoices = conditionnements.filter(
+                    (other) => other.id !== cond.id && !wouldCreateConditionnementCycle(conditionnements, cond.id, other.id)
+                  );
 
                   return (
                     <div
                       key={cond.id}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-slate-900/80 border border-slate-700/70"
+                      className="p-3 rounded-xl bg-slate-900/80 border border-slate-700/70 space-y-2"
                     >
-                      <div className="sm:col-span-4">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Type Conditionnement
-                        </label>
-                        <select
-                          value={cond.type_conditionnement_id}
-                          onChange={(e) => {
-                            const matched = packTypeOptions.find((t) => t.id === e.target.value);
-                            handleUpdateConditionnement(
-                              cond.id,
-                              {
-                                type_conditionnement_id: e.target.value,
-                                type_conditionnement_label: matched?.nom || cond.type_conditionnement_label,
-                                quantite_unite_base: matched?.quantite_defaut || cond.quantite_unite_base,
-                              },
-                              true
-                            );
-                          }}
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-semibold text-white outline-none focus:border-blue-400"
-                        >
-                          {packTypeOptions.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.nom}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                            Conditionnement
+                          </label>
+                          <select
+                            value={cond.type_conditionnement_id}
+                            onChange={(e) => {
+                              const matched = packTypeOptions.find((t) => t.id === e.target.value);
+                              handleUpdateConditionnement(
+                                cond.id,
+                                {
+                                  type_conditionnement_id: e.target.value,
+                                  type_conditionnement_label: matched?.nom || cond.type_conditionnement_label,
+                                  quantite_par_parent: matched?.quantite_defaut || cond.quantite_par_parent || 10,
+                                },
+                                true
+                              );
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-semibold text-white outline-none focus:border-blue-400"
+                          >
+                            {packTypeOptions.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.nom}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                            Quantité
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={cond.quantite_par_parent ?? cond.quantite_unite_base}
+                            onChange={(e) =>
+                              handleUpdateConditionnement(
+                                cond.id,
+                                { quantite_par_parent: Math.max(1, parseInt(e.target.value, 10) || 1) },
+                                true
+                              )
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-white outline-none focus:border-blue-400"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                            Unité / Parent (Cascade)
+                          </label>
+                          <select
+                            value={cond.parent_conditionnement_id || ''}
+                            onChange={(e) =>
+                              handleUpdateConditionnement(
+                                cond.id,
+                                { parent_conditionnement_id: e.target.value || null },
+                                true
+                              )
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-semibold text-sky-200 outline-none focus:border-blue-400"
+                          >
+                            <option value="">
+                              Unité de base ({formData.unite_base_label || 'Unité'})
                             </option>
-                          ))}
-                        </select>
+                            {validParentChoices.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.type_conditionnement_label} ({p.quantite_unite_base_totale ?? p.quantite_unite_base}{' '}
+                                {pluralizeUnitFr(formData.unite_base_label, p.quantite_unite_base_totale ?? p.quantite_unite_base)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                            Prix Pack (CFA){' '}
+                            {savings > 0 && (
+                              <span className="text-emerald-400 ml-1">(-{savings.toLocaleString()} F)</span>
+                            )}
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={cond.prix_vente_conditionnement}
+                            onChange={(e) =>
+                              handleUpdateConditionnement(cond.id, {
+                                prix_vente_conditionnement: Math.max(0, parseFloat(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveConditionnement(cond.id)}
+                            title="Retirer"
+                            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="sm:col-span-3">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Contient ({pluralizeUnitFr(formData.unite_base_label, 2)})
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={cond.quantite_unite_base}
-                          onChange={(e) =>
-                            handleUpdateConditionnement(
-                              cond.id,
-                              { quantite_unite_base: Math.max(1, parseInt(e.target.value, 10) || 1) },
-                              true
-                            )
-                          }
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-white outline-none focus:border-blue-400"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-4">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Prix Pack (CFA){' '}
-                          {savings > 0 && (
-                            <span className="text-emerald-400 ml-1">(-{savings.toLocaleString()} F)</span>
-                          )}
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={cond.prix_vente_conditionnement}
-                          onChange={(e) =>
-                            handleUpdateConditionnement(cond.id, {
-                              prix_vente_conditionnement: Math.max(0, parseFloat(e.target.value) || 0),
-                            })
-                          }
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#0D1425] border border-slate-700 text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveConditionnement(cond.id)}
-                          title="Retirer"
-                          className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-800">
+                        <span className="text-slate-400">
+                          1 <strong className="text-white">{cond.type_conditionnement_label}</strong> ={' '}
+                          <strong className="text-sky-300">
+                            {cond.quantite_par_parent ?? cond.quantite_unite_base}{' '}
+                            {parentTier
+                              ? pluralizeUnitFr(parentTier.type_conditionnement_label, cond.quantite_par_parent ?? 1)
+                              : pluralizeUnitFr(formData.unite_base_label, cond.quantite_par_parent ?? 1)}
+                          </strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 font-extrabold">
+                          = {totalBase.toLocaleString()} {pluralizeUnitFr(formData.unite_base_label, totalBase)} au total
+                        </span>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Default Stock Display Packaging Selector */}
+            {conditionnements.length > 0 && (
+              <div className="pt-3 border-t border-slate-700/70">
+                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                  Conditionnement d&apos;affichage du stock par défaut (Pharmacie)
+                </label>
+                <select
+                  value={affichageConditionnementId}
+                  onChange={(e) => setAffichageConditionnementId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none focus:border-sky-400"
+                >
+                  <option value="BASE">
+                    Unité de base ({formData.unite_base_label || 'Unité'})
+                  </option>
+                  {conditionnements.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.type_conditionnement_label} ({c.quantite_unite_base_totale ?? c.quantite_unite_base}{' '}
+                      {pluralizeUnitFr(formData.unite_base_label, c.quantite_unite_base_totale ?? c.quantite_unite_base)})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           </div>

@@ -35,6 +35,20 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [selectedFamily, setSelectedFamily] = useState<string>('ALL');
+  const [stockDisplayUnit, setStockDisplayUnit] = useState<string>('DEFAULT');
+
+  // Collect distinct packaging display types configured across inventory for the interactive toolbar switcher
+  const availableDisplayTiers = React.useMemo(() => {
+    const map = new Map<string, string>();
+    inventory.forEach((item) => {
+      getProductConditionnements(item).forEach((c) => {
+        if (c.type_conditionnement_id && c.type_conditionnement_label) {
+          map.set(c.type_conditionnement_id, c.type_conditionnement_label);
+        }
+      });
+    });
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [inventory]);
 
   // Families
   const families = ['ALL', ...Array.from(new Set(inventory.map(i => i.family || 'Général')))];
@@ -88,6 +102,22 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
             ))}
           </select>
 
+          {/* INTERACTIVE STOCK DISPLAY PACKAGING SWITCHER */}
+          <select
+            value={stockDisplayUnit}
+            onChange={(e) => setStockDisplayUnit(e.target.value)}
+            title="Choisir le conditionnement d'affichage des quantités en stock"
+            className="px-3 py-2 bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-indigo-100/70"
+          >
+            <option value="DEFAULT">Afficher stock : Défaut produit</option>
+            <option value="BASE">Afficher stock : Unité de base</option>
+            {availableDisplayTiers.map((tier) => (
+              <option key={tier.id} value={tier.id}>
+                Afficher stock : {tier.label}
+              </option>
+            ))}
+          </select>
+
           {/* VIEW TOGGLE: GRID VS TABLE */}
           <div className="flex items-center bg-slate-200/70 p-1 rounded-xl border border-slate-300/60">
             <button
@@ -129,7 +159,10 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
               const baseStock = getProductBaseStock(item);
               const reserved = item.reservedStock || 0;
               const available = Math.max(0, baseStock - reserved);
-              const breakdown = formatHumanReadableStock({ ...item, stock_actuel_base: available, stock: available });
+              const breakdown = formatHumanReadableStock(
+                { ...item, stock_actuel_base: available, stock: available },
+                stockDisplayUnit
+              );
               const packs = getProductConditionnements(item);
               const baseLabel = getProductBaseUnitLabel(item);
               const detailPrice = getProductDetailPrice(item);
@@ -170,9 +203,9 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                     <h3 className="font-bold text-slate-900 text-sm leading-snug line-clamp-2 min-h-[38px] group-hover:text-blue-900 transition-colors">
                       {item.name}
                     </h3>
-                    {breakdown.packBreakdownText && (
-                      <p className="text-[11px] font-bold text-indigo-600 mt-0.5">
-                        ({breakdown.packBreakdownText})
+                    {breakdown.subLabelText && (
+                      <p className="text-[11px] font-bold text-slate-500 mt-0.5">
+                        Base : <span className="text-indigo-700">{breakdown.subLabelText}</span>
                       </p>
                     )}
 
@@ -254,7 +287,11 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                 const baseStock = getProductBaseStock(item);
                 const reserved = item.reservedStock || 0;
                 const available = Math.max(0, baseStock - reserved);
-                const breakdown = formatHumanReadableStock({ ...item, stock_actuel_base: available, stock: available });
+                const breakdown = formatHumanReadableStock(
+                  { ...item, stock_actuel_base: available, stock: available },
+                  stockDisplayUnit
+                );
+                const fullStockDisplay = formatHumanReadableStock(item, stockDisplayUnit);
                 const detailPrice = getProductDetailPrice(item);
                 const inCart = cart.find(c => c.id === item.id);
                 const isOutOfStock = breakdown.isOutOfStock;
@@ -274,7 +311,12 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
                       {detailPrice.toLocaleString()} F
                     </td>
                     <td className="py-3 px-4 text-center font-bold text-slate-700 font-mono text-[11px]">
-                      {formatHumanReadableStock(item).fullText}
+                      <div>{fullStockDisplay.primaryText}</div>
+                      {fullStockDisplay.subLabelText && (
+                        <div className="text-[10px] font-semibold text-slate-400">
+                          {fullStockDisplay.subLabelText}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-center">
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${

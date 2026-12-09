@@ -28,6 +28,11 @@ import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal
 import { UserProfileModal } from './components/profile/UserProfileModal';
 import LegalAgreementWizard from './components/legal/LegalAgreementWizard';
 import { getSavedLegalAcceptance, saveLegalAcceptance, LegalLang } from './src/content/legalDocuments';
+import {
+  hydrateTenantOfflineMirror,
+  initGlobalOfflineSyncListeners,
+  flushOfflineOutbox,
+} from './src/offline/offlineSyncEngine';
 import { Menu, LogOut, Bell, LayoutDashboard, CheckCircle2, AlertCircle, Info, X, AlertTriangle, CreditCard, ShieldAlert } from 'lucide-react';
 import { useSettings, useHospitalServices } from './hooks/useSettings';
 import { isModuleActiveAndAvailable, isUserAuthorizedForModule } from './src/config/modules';
@@ -138,6 +143,32 @@ const App: React.FC = () => {
     }
     return getActiveTenantId(user, establishment);
   }, [user, establishment, inspectingTenant]);
+
+  // True Offline-First Warm Hydration + Periodic Delta Sync + SW Module Bundle Precache
+  useEffect(() => {
+    initGlobalOfflineSyncListeners();
+    if (!user || !activeTenantId) return;
+
+    // Ask Service Worker to precache all built module bundles in background
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'PRECACHE_NOW' });
+    }
+
+    // Hydrate tenant IndexedDB mirror + flush any pending outbox mutations
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      flushOfflineOutbox().catch(() => {});
+      hydrateTenantOfflineMirror(activeTenantId).catch(() => {});
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (navigator.onLine) {
+        flushOfflineOutbox().catch(() => {});
+        hydrateTenantOfflineMirror(activeTenantId).catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [user?.id, activeTenantId]);
 
   const isUserSuperAdmin = (u: any): boolean => {
     if (!u) return false;

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Home, ArrowLeft, LucideIcon, Wifi, WifiOff } from 'lucide-react';
+import React from 'react';
+import { Home, ArrowLeft, LucideIcon, Wifi, WifiOff, RefreshCw } from 'lucide-react';
 import { Breadcrumbs, BreadcrumbItem } from './Breadcrumbs';
 import { Avatar } from './Avatar';
 import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
@@ -7,6 +7,7 @@ import { FestiveToggleButton } from '../festive/FestiveToggleButton';
 import { DesktopNotificationToggle } from './DesktopNotificationToggle';
 import { GuideToggleButton } from '../guide/GuideToggleButton';
 import { HospitalNotificationsBell } from './HospitalNotificationsBell';
+import { useOfflineSyncStatus } from '../../src/offline/offlineSyncEngine';
 
 export interface QuickStatItem {
   label: string;
@@ -45,20 +46,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
 }) => {
   const { isFestive } = useFestiveAmbiance();
   const isDark = theme === 'dark' || isFestive;
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  const { isOnline, pendingCount, isSyncing, triggerSyncNow } = useOfflineSyncStatus();
 
   return (
     <header 
@@ -165,36 +153,59 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
         )}
 
         {/* Live Offline-First Sync Status Pill */}
-        <div
+        <button
+          type="button"
+          onClick={() => {
+            if (isOnline && pendingCount > 0) triggerSyncNow();
+          }}
           title={
-            isOnline
-              ? 'Synchronisation temps réel active (Cache local + Cloud Firestore)'
-              : 'Mode Hors-Ligne actif : vos actions sont enregistrées en 0ms dans le cache local et synchronisées dès le retour du réseau'
+            isSyncing
+              ? 'Synchronisation des données locales et du cloud en cours...'
+              : isOnline
+              ? pendingCount > 0
+                ? `${pendingCount} action(s) en attente — cliquez pour synchroniser`
+                : 'En ligne — Synchronisation temps réel active (IndexedDB + Cloud Firestore)'
+              : `Mode Hors-Ligne actif${pendingCount > 0 ? ` (${pendingCount} action(s) en file d'attente)` : ''} : vos actions sont sauvegardées localement et synchronisées au retour du réseau`
           }
-          className={`hidden xl:inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium select-none ${
-            isOnline
+          className={`hidden sm:inline-flex shrink-0 items-center gap-1.5 !px-2.5 !py-1 !rounded-lg border text-[11px] font-semibold select-none ${
+            isSyncing
+              ? isDark
+                ? 'bg-sky-500/15 border-sky-400/30 text-sky-300'
+                : 'bg-sky-50 border-sky-200 text-sky-700'
+              : isOnline
               ? isDark
                 ? 'bg-emerald-500/12 border-emerald-400/25 text-emerald-300'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-700'
               : isDark
-              ? 'bg-amber-500/12 border-amber-400/25 text-amber-300'
-              : 'bg-amber-50 border-amber-200 text-amber-700'
-          }`}
+              ? 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+              : 'bg-amber-50 border-amber-300 text-amber-800'
+          } ${isOnline && pendingCount > 0 ? 'cursor-pointer' : 'cursor-default'}`}
         >
-          {isOnline ? (
+          {isSyncing ? (
             <>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <RefreshCw size={12} className="animate-spin" />
+              <span>Synchronisation...</span>
+            </>
+          ) : isOnline ? (
+            <>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <Wifi size={12} />
-              <span>Sync 0ms</span>
+              <span>
+                {pendingCount > 0 ? `En ligne (${pendingCount} en attente)` : 'En ligne'}
+              </span>
             </>
           ) : (
             <>
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
               <WifiOff size={12} />
-              <span>Hors-Ligne</span>
+              <span>
+                {pendingCount > 0
+                  ? `Hors-ligne (${pendingCount} action${pendingCount > 1 ? 's' : ''} en attente)`
+                  : 'Hors-ligne'}
+              </span>
             </>
           )}
-        </div>
+        </button>
 
         {/* Global Real-time Notifications Bell (WhatsApp RDV & Hospital Alerts) */}
         <HospitalNotificationsBell user={user} theme={theme} />

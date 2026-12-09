@@ -20,6 +20,10 @@ export function isChunkLoadError(error: unknown): boolean {
  * guarded by sessionStorage so it can never enter an infinite reload loop.
  */
 export function triggerSafeChunkReload(): boolean {
+  // Never force a hard reload when offline — it would destroy the active offline session!
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
   try {
     const lastReload = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || '0');
     const now = Date.now();
@@ -48,10 +52,16 @@ export function lazyWithRetry<T extends React.ComponentType<any>>(
       return mod;
     } catch (error) {
       if (isChunkLoadError(error)) {
-        const reloaded = triggerSafeChunkReload();
-        if (reloaded) {
-          // Keep Suspense fallback visible while browser reloads
-          return new Promise<{ default: T }>(() => {});
+        // Retry once after brief delay (allows Service Worker cache to resolve cleanly)
+        try {
+          await new Promise((r) => setTimeout(r, 250));
+          return await importer();
+        } catch {}
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          const reloaded = triggerSafeChunkReload();
+          if (reloaded) {
+            return new Promise<{ default: T }>(() => {});
+          }
         }
       }
       throw error;

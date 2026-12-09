@@ -31,6 +31,7 @@ interface RestockModalProps {
     selectedUnitLabel?: string;
     conversionFactor?: number;
     baseUnitLabel?: string;
+    displayConditionnementId?: string | null;
     batchNumber: string;
     expiryDate: string;
     purchaseCost?: number;
@@ -71,6 +72,7 @@ const RestockModal: React.FC<RestockModalProps> = ({
   // Form inputs
   const [quantity, setQuantity] = useState<string>('');
   const [selectedUnitKey, setSelectedUnitKey] = useState<string>('BASE');
+  const [setAsDefaultDisplay, setSetAsDefaultDisplay] = useState<boolean>(false);
   const [batchNumber, setBatchNumber] = useState<string>('');
   const [expiryDate, setExpiryDate] = useState<string>('');
   const [purchaseCost, setPurchaseCost] = useState<string>('');
@@ -234,6 +236,7 @@ const RestockModal: React.FC<RestockModalProps> = ({
         selectedUnitLabel: activeUnitOption.shortLabel,
         conversionFactor: activeUnitOption.quantiteUniteBase,
         baseUnitLabel: currentItem.unit,
+        ...(setAsDefaultDisplay ? { displayConditionnementId: selectedUnitKey === 'BASE' ? null : selectedUnitKey } : {}),
         batchNumber: batchNumber.trim().toUpperCase() || (itemType === 'CONSUMABLE' ? `LOT-${Date.now().toString().slice(-6)}` : ''),
         expiryDate: expiryDate || '',
         purchaseCost: purchaseCost ? parseFloat(purchaseCost) : 0,
@@ -447,9 +450,22 @@ const RestockModal: React.FC<RestockModalProps> = ({
                     : `+${addedBaseUnits} ${pluralizeUnitFr(currentItem.unit, addedBaseUnits)}`}
                 </span>
                 <span className="text-emerald-700">
-                  Nouveau stock : {formatHumanReadableStock({ ...(currentItem.raw || {}), stock_actuel_base: projectedStock, stock: projectedStock }).fullText}
+                  Nouveau stock : {formatHumanReadableStock({ ...(currentItem.raw || {}), stock_actuel_base: projectedStock, stock: projectedStock }, selectedUnitKey).fullText}
                 </span>
               </div>
+            )}
+            {unitOptions.length > 1 && (
+              <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={setAsDefaultDisplay}
+                  onChange={(e) => setSetAsDefaultDisplay(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+                />
+                <span>
+                  Définir « {activeUnitOption.shortLabel} » comme unité d&apos;affichage du stock par défaut pour ce produit
+                </span>
+              </label>
             )}
             {errors.quantity && <p className="text-xs text-rose-500 font-bold mt-1">{errors.quantity}</p>}
           </div>
