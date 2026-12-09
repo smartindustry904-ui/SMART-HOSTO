@@ -944,7 +944,14 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Conduite à Tenir / Conclusion</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-bold text-slate-600">Conduite à Tenir / Conclusion</label>
+                <VoiceDictationButton
+                  currentValue={followUpForm.conclusion}
+                  onTranscript={(txt) => setFollowUpForm(prev => ({ ...prev, conclusion: txt }))}
+                  fieldLabel="Conduite à Tenir / Conclusion"
+                />
+              </div>
               <textarea
                 rows={2}
                 placeholder="Plan d'action thérapeutique et diagnostic retenu..."
@@ -952,34 +959,6 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                 onChange={(e) => setFollowUpForm({ ...followUpForm, conclusion: e.target.value })}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
               />
-            </div>
-
-            {/* Note Vocale (Section 17 & 18) */}
-            <div className="space-y-2">
-              <VoiceNoteRecorder
-                onSaveVoiceNote={(audioUrl, durationSec, transcript) => {
-                  setAttachedVoiceNote({ audioUrl, durationSec, transcript });
-                  if (transcript && !followUpForm.clinicalExam) {
-                    setFollowUpForm(prev => ({ ...prev, clinicalExam: transcript }));
-                  }
-                }}
-                disabled={isSaving}
-              />
-              {attachedVoiceNote && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs text-emerald-800">
-                  <span className="flex items-center gap-2">
-                    <CheckCircle2 size={16} className="text-emerald-600" />
-                    Note vocale jointe à la rédaction ({attachedVoiceNote.durationSec}s)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedVoiceNote(null)}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              )}
             </div>
 
             <div className="flex justify-end">
@@ -1048,20 +1027,11 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                       </div>
                     )}
 
-                    {/* Voice Note Audio Player (Section 18) */}
-                    {fu.voiceNoteAudioUrl && (
-                      <div className="pt-2">
-                        <div className="flex items-center gap-2 text-xs font-bold text-rose-600 mb-1.5">
-                          <Volume2 size={14} />
-                          <span>Note vocale du praticien :</span>
-                        </div>
-                        <audio src={fu.voiceNoteAudioUrl} controls className="w-full h-9 rounded-xl" />
-                        {fu.voiceNoteTranscript && (
-                          <p className="text-[11px] text-slate-500 italic mt-1 bg-white p-2 rounded-lg border border-slate-100">
-                            Transcription : « {fu.voiceNoteTranscript} »
-                          </p>
-                        )}
-                      </div>
+                    {/* Text-only transcript display (no raw audio player) */}
+                    {fu.voiceNoteTranscript && (
+                      <p className="text-[11px] text-slate-600 italic mt-1 bg-white p-2.5 rounded-lg border border-slate-100">
+                        Note dictée : « {fu.voiceNoteTranscript} »
+                      </p>
                     )}
                   </div>
                 ))}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 import { 
   Stethoscope, 
   Calendar, 
@@ -1908,9 +1909,16 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Conclusion Générale & Plan d'Action
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Conclusion Générale &amp; Plan d'Action
+                      </label>
+                      <VoiceDictationButton
+                        currentValue={visitForm.actionPlan}
+                        onTranscript={(txt) => setVisitForm(prev => ({ ...prev, actionPlan: txt }))}
+                        fieldLabel="Conclusion CPN"
+                      />
+                    </div>
                     <textarea
                       rows={2}
                       value={visitForm.actionPlan}

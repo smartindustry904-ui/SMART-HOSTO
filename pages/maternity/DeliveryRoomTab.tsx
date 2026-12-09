@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 import { 
   Baby, 
   BedDouble, 
@@ -1367,7 +1368,14 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Note d'évolution</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block font-bold text-slate-700">Note d'évolution</label>
+                <VoiceDictationButton
+                  currentValue={monitoringForm.notes}
+                  onTranscript={(txt) => setMonitoringForm(prev => ({ ...prev, notes: txt }))}
+                  fieldLabel="Note d'évolution"
+                />
+              </div>
               <textarea
                 rows={2}
                 placeholder="Toucher vaginal, rupture des membranes, intensité contractions..."
@@ -1442,7 +1450,14 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Observations & Conseils</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block font-bold text-slate-700">Observations &amp; Conseils</label>
+                <VoiceDictationButton
+                  currentValue={dischargeForm.notes}
+                  onTranscript={(txt) => setDischargeForm(prev => ({ ...prev, notes: txt }))}
+                  fieldLabel="Observations & Conseils"
+                />
+              </div>
               <textarea
                 rows={2}
                 value={dischargeForm.notes}

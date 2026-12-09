@@ -19,6 +19,7 @@ import {
 import { VoiceNoteRecorder } from '../emergency/VoiceNoteRecorder';
 import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components/common/ClinicalFeedbackPanels';
 import { InpatientTrackingDashboard } from '../../components/inpatient/InpatientTrackingDashboard';
+import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 
 interface PatientBedWorkspaceProps {
   bed: Bed;
@@ -1398,18 +1399,15 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
                     Contenu de l'observation médicale
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowVoiceRecorder(!showVoiceRecorder)}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Mic size={14} />
-                    <span>{showVoiceRecorder ? 'Masquer dictée vocale' : 'Ajouter une note vocale'}</span>
-                  </button>
+                  <VoiceDictationButton
+                    currentValue={obsForm.content}
+                    onTranscript={(txt) => setObsForm(prev => ({ ...prev, content: txt }))}
+                    fieldLabel="Observation médicale"
+                  />
                 </div>
                 <textarea
                   rows={4}
@@ -1419,34 +1417,6 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                   className="w-full p-4 bg-white border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-bold text-slate-900 text-sm resize-none"
                 />
               </div>
-
-              {/* Voice Recorder Integration */}
-              {showVoiceRecorder && (
-                <div className="p-5 bg-white border border-indigo-200 rounded-2xl shadow-xs space-y-3">
-                  <h5 className="text-xs font-black text-indigo-900 uppercase tracking-wider flex items-center gap-2">
-                    <Mic size={15} className="text-indigo-600" />
-                    Enregistrement de la Note Vocale
-                  </h5>
-                  <VoiceNoteRecorder
-                    onSaveVoiceNote={(audioUrl, durationSec, transcript) => {
-                      setRecordedVoiceNote({ audioUrl, durationSec, transcript });
-                      if (transcript && !obsForm.content) {
-                        setObsForm(prev => ({ ...prev, content: transcript }));
-                      }
-                    }}
-                    onCancel={() => {
-                      setRecordedVoiceNote(null);
-                      setShowVoiceRecorder(false);
-                    }}
-                  />
-                  {recordedVoiceNote && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl flex items-center gap-2 text-xs font-bold">
-                      <CheckCircle2 size={16} className="text-emerald-600" />
-                      <span>Note vocale attachée ({recordedVoiceNote.durationSec}s).</span>
-                    </div>
-                  )}
-                </div>
-              )}
 
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
@@ -1494,19 +1464,11 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                     {obs.content}
                   </p>
 
-                  {/* Audio player if voice note exists */}
-                  {obs.voiceNoteAudioUrl && (
-                    <div className="pt-2">
-                      <div className="flex items-center gap-3 p-3 bg-slate-50 border border-slate-200 rounded-2xl w-full sm:w-auto inline-flex">
-                        <Volume2 size={16} className="text-indigo-600 shrink-0" />
-                        <audio controls src={obs.voiceNoteAudioUrl} className="h-8 max-w-xs" />
-                        {obs.voiceNoteDurationSec && (
-                          <span className="text-xs font-mono font-bold text-slate-400">
-                            {obs.voiceNoteDurationSec}s
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                  {/* Text-only transcript display (no raw audio player) */}
+                  {obs.voiceNoteTranscript && obs.voiceNoteTranscript !== obs.content && (
+                    <p className="text-xs text-slate-600 italic bg-slate-50 p-2.5 rounded-xl border border-slate-200 mt-1">
+                      Note dictée : « {obs.voiceNoteTranscript} »
+                    </p>
                   )}
                 </div>
               ))
