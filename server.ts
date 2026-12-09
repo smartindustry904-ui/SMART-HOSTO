@@ -6186,6 +6186,246 @@ ${JSON.stringify(snapshot || {}, null, 2)}`
   }
 });
 
+// 2b. Bilingual (FR + EN) Clinical Voice Dictation via NVIDIA Nemotron 3.5 Transcribe
+app.post(['/api/ai/transcribe', '/ai/transcribe'], async (req, res) => {
+  try {
+    const {
+      audioBase64,
+      mimeType = 'audio/wav',
+      format = 'wav',
+      lang = 'auto',
+      nvidiaApiKey: clientNvidiaKey,
+      geminiApiKey: clientGeminiKey,
+    } = req.body || {};
+
+    if (!audioBase64 || typeof audioBase64 !== 'string' || audioBase64.length < 100) {
+      return res.status(400).json({
+        success: false,
+        error: 'AUDIO_MISSING',
+        message: 'Aucun signal audio reçu pour la transcription.'
+      });
+    }
+
+    const config = await getWhatsAppConfig();
+    const nvidiaKey = String(clientNvidiaKey || config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
+    const geminiKey = String(clientGeminiKey || config.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+
+    if (!nvidiaKey && !geminiKey) {
+      return res.status(503).json({
+        success: false,
+        error: 'AI_KEY_MISSING',
+        message: 'Aucune clé NVIDIA ou Gemini configurée sur le serveur.'
+      });
+    }
+
+    const cleanBase64 = audioBase64.replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, '').trim();
+    const audioBuffer = Buffer.from(cleanBase64, 'base64');
+    const safeFormat = String(format || 'wav').toLowerCase().replace(/[^a-z0-9]/g, '') || 'wav';
+    const safeMime = String(mimeType || `audio/${safeFormat}`);
+    const attempts: string[] = [];
+
+    const bilingualInstruction =
+      'You are a bilingual French and English clinical medical transcriptionist. ' +
+      'Transcribe the spoken audio accurately in the exact language(s) spoken (French, English, or mixed French/English medical terms) without translating. ' +
+      'Output ONLY the clean punctuated transcript text, with no commentary, no labels, no quotes, and no markdown. ' +
+      'If there is only silence or noise with no intelligible speech, output an empty string.';
+
+    const cleanTranscript = (raw: string): string =>
+      String(raw || '')
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/^["'«»]+|["'«»]+$/g, '')
+        .replace(/^(Transcription|Transcript)\s*:\s*/i, '')
+        .trim();
+
+    // 1. Primary: NVIDIA NIM /v1/audio/transcriptions (Nemotron 3.5 Transcribe / Speech LLM)
+    if (nvidiaKey) {
+      const asrModels = [
+        process.env.NVIDIA_TRANSCRIBE_MODEL || '',
+        'nvidia/nemotron-3.5-transcribe',
+        'nvidia/NVIDIA-Nemotron-3.5-Transcribe',
+        'nvidia/nemotron-transcribe',
+        'nvidia/parakeet-tdt-0.6b-v2',
+        'openai/whisper-large-v3',
+      ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+
+      for (const model of asrModels) {
+        try {
+          const form = new FormData();
+          const blob = new Blob([audioBuffer], { type: safeMime });
+          form.append('file', blob, `dictation.${safeFormat}`);
+          form.append('model', model);
+          form.append('response_format', 'json');
+          form.append('temperature', '0');
+          form.append(
+            'prompt',
+            'Dictée médicale bilingue français et anglais. Transcrire fidèlement dans la langue parlée.'
+          );
+
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${nvidiaKey}`,
+              Accept: 'application/json',
+            },
+            body: form,
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (resp.ok) {
+            const data: any = await resp.json().catch(async () => ({ text: await resp.text() }));
+            const text = cleanTranscript(data?.text || data?.transcript || '');
+            return res.json({
+              success: true,
+              text,
+              engine: 'nvidia-nemotron-transcribe',
+              modelUsed: model,
+              lang,
+            });
+          }
+          const errSnippet = (await resp.text().catch(() => '')).slice(0, 140);
+          attempts.push(`asr:${model}:${resp.status}:${errSnippet}`);
+        } catch (err: any) {
+          attempts.push(`asr:${model}:err:${err?.message || 'timeout'}`);
+        }
+      }
+
+      // 2. Secondary: NVIDIA NIM /v1/chat/completions with input_audio (Speech LLM format)
+      const chatAudioModels = [
+        process.env.NVIDIA_TRANSCRIBE_MODEL || '',
+        'nvidia/nemotron-3.5-transcribe',
+        'nvidia/nemotron-transcribe',
+        'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+
+      for (const model of chatAudioModels) {
+        try {
+          const resp = await fetch(NVIDIA_NIM_CHAT_URL, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${nvidiaKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              model,
+              messages: [
+                { role: 'system', content: bilingualInstruction },
+                {
+                  role: 'user',
+                  content: [
+                    {
+                      type: 'text',
+                      text: 'Transcribe this clinical dictation verbatim in the exact language spoken (French and/or English).',
+                    },
+                    {
+                      type: 'input_audio',
+                      input_audio: {
+                        data: cleanBase64,
+                        format: safeFormat,
+                      },
+                    },
+                  ],
+                },
+              ],
+              temperature: 0.0,
+              max_tokens: 1024,
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (resp.ok) {
+            const data: any = await resp.json();
+            const rawContent =
+              data?.choices?.[0]?.message?.content ||
+              data?.transcription?.text ||
+              data?.text ||
+              '';
+            const text = cleanTranscript(
+              Array.isArray(rawContent)
+                ? rawContent.map((p: any) => p?.text || '').join(' ')
+                : String(rawContent)
+            );
+            return res.json({
+              success: true,
+              text,
+              engine: 'nvidia-nemotron-speech-llm',
+              modelUsed: model,
+              lang,
+            });
+          }
+          const errSnippet = (await resp.text().catch(() => '')).slice(0, 140);
+          attempts.push(`chat-audio:${model}:${resp.status}:${errSnippet}`);
+        } catch (err: any) {
+          attempts.push(`chat-audio:${model}:err:${err?.message || 'timeout'}`);
+        }
+      }
+    }
+
+    // 3. Fallback: Gemini 2.5 Flash multimodal audio transcription (native bilingual FR + EN)
+    if (geminiKey) {
+      try {
+        const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const resp = await fetch(geminiEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: bilingualInstruction }] },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: 'Transcribe this clinical dictation verbatim in the exact language spoken (French and/or English).',
+                  },
+                  {
+                    inline_data: {
+                      mime_type: safeMime,
+                      data: cleanBase64,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0.0 },
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const text = cleanTranscript(data?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+          return res.json({
+            success: true,
+            text,
+            engine: 'gemini-audio-fallback',
+            modelUsed: 'gemini-2.5-flash',
+            lang,
+          });
+        }
+        const errSnippet = (await resp.text().catch(() => '')).slice(0, 140);
+        attempts.push(`gemini:${resp.status}:${errSnippet}`);
+      } catch (err: any) {
+        attempts.push(`gemini:err:${err?.message || 'timeout'}`);
+      }
+    }
+
+    console.warn('[AI Transcribe] All speech engines failed:', attempts.join(' | '));
+    return res.status(502).json({
+      success: false,
+      error: 'TRANSCRIBE_UNAVAILABLE',
+      message: 'Le service de transcription IA est momentanément indisponible.',
+      attempts: attempts.slice(0, 6),
+    });
+  } catch (err: any) {
+    console.error('[AI Transcribe Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'TRANSCRIBE_ERROR',
+      message: err?.message || 'Erreur interne de transcription.',
+    });
+  }
+});
+
 // 3. Get & Save WhatsApp Agent Configuration
 app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
   try {

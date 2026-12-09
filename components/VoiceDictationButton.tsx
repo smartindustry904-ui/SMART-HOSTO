@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, Square, AlertCircle, X } from 'lucide-react';
+import { Mic, Square, AlertCircle, X, Loader2 } from 'lucide-react';
 import { useClinicalDictation } from '../hooks/useClinicalDictation';
 
 interface VoiceDictationButtonProps {
@@ -31,6 +31,8 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
 }) => {
   const {
     isRecording,
+    isTranscribing,
+    audioLevel,
     formattedTime,
     errorMessage,
     hasExistingText,
@@ -53,34 +55,47 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
     <div className={`inline-flex flex-col items-end gap-1 ${className}`}>
       <button
         type="button"
+        disabled={isTranscribing}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
           toggle();
         }}
         title={
-          isRecording
-            ? `Arrêter la dictée${fieldLabel ? ` (${fieldLabel})` : ''}`
+          isTranscribing
+            ? 'Transcription IA bilingue (FR/EN) en cours...'
+            : isRecording
+            ? `Arrêter et transcrire par IA (FR/EN)${fieldLabel ? ` (${fieldLabel})` : ''}`
             : hasExistingText
-            ? `Reprendre la dictée à la suite${fieldLabel ? ` (${fieldLabel})` : ''}`
-            : `Dicter${fieldLabel ? ` : ${fieldLabel}` : ''}`
+            ? `Reprendre la dictée IA (FR/EN) à la suite${fieldLabel ? ` (${fieldLabel})` : ''}`
+            : `Dicter en Français ou Anglais${fieldLabel ? ` : ${fieldLabel}` : ''}`
         }
-        className={`inline-flex items-center gap-1.5 rounded-xl font-bold border transition-all cursor-pointer select-none ${sizeClass} ${
-          isRecording
+        className={`inline-flex items-center gap-1.5 rounded-xl font-bold border transition-all cursor-pointer select-none disabled:opacity-60 ${sizeClass} ${
+          isTranscribing
+            ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+            : isRecording
             ? 'bg-rose-600 text-white border-rose-500 shadow-sm shadow-rose-500/25'
             : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-sky-300 dark:border-blue-400/30'
         }`}
       >
-        {isRecording ? (
+        {isTranscribing ? (
           <>
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <Loader2 size={12} className="animate-spin" />
+            <span>Transcription IA...</span>
+          </>
+        ) : isRecording ? (
+          <>
+            <span
+              className="w-2 h-2 rounded-full bg-white transition-transform duration-75"
+              style={{ transform: `scale(${0.85 + audioLevel * 0.7})` }}
+            />
             <Square size={11} className="fill-current" />
             <span>Dictée active... {formattedTime}</span>
           </>
         ) : (
           <>
             <Mic size={12} />
-            <span>{hasExistingText ? 'Reprendre la dictée' : 'Dicter'}</span>
+            <span>{hasExistingText ? 'Reprendre la dictée' : 'Dicter (FR/EN)'}</span>
           </>
         )}
       </button>
