@@ -692,6 +692,8 @@ export interface EstablishmentConfig {
   logo_base64?: string;
   thermalLogoMonochrome?: boolean;
   autoPrintOrientation?: boolean;
+  whatsappOrientationMode?: 'MANUAL' | 'AUTO';
+  whatsappReceiptMode?: 'MANUAL' | 'AUTO';
   language: 'FR' | 'EN';
   currency: 'XAF' | 'USD' | 'EUR';
   theme?: string;

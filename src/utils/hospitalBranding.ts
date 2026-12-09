@@ -19,6 +19,8 @@ export interface ResolvedHospitalBranding {
   monogram: string;
   thermalLogoMonochrome: boolean;
   autoPrintOrientation: boolean;
+  whatsappOrientationMode: 'MANUAL' | 'AUTO';
+  whatsappReceiptMode: 'MANUAL' | 'AUTO';
 }
 
 export function isImageLogo(raw?: string | null): boolean {
@@ -116,6 +118,8 @@ export async function saveHospitalBrandingOffline(
     logo_base64: rawLogo.startsWith('data:image/') ? rawLogo : establishment.logo_base64 || '',
     thermalLogoMonochrome: Boolean(establishment.thermalLogoMonochrome),
     autoPrintOrientation: Boolean(establishment.autoPrintOrientation),
+    whatsappOrientationMode: establishment.whatsappOrientationMode === 'AUTO' ? 'AUTO' : 'MANUAL',
+    whatsappReceiptMode: establishment.whatsappReceiptMode === 'AUTO' ? 'AUTO' : 'MANUAL',
     updated_at: new Date().toISOString(),
   };
 
@@ -191,6 +195,14 @@ export function resolveHospitalBranding(
     autoPrintOrientation: Boolean(
       establishment?.autoPrintOrientation ?? offlineCache?.autoPrintOrientation ?? false
     ),
+    whatsappOrientationMode:
+      (establishment?.whatsappOrientationMode ?? offlineCache?.whatsappOrientationMode) === 'AUTO'
+        ? 'AUTO'
+        : 'MANUAL',
+    whatsappReceiptMode:
+      (establishment?.whatsappReceiptMode ?? offlineCache?.whatsappReceiptMode) === 'AUTO'
+        ? 'AUTO'
+        : 'MANUAL',
   };
 }
 
@@ -235,6 +247,8 @@ export function useHospitalBranding(
     establishment?.invoiceFooter,
     establishment?.thermalLogoMonochrome,
     establishment?.autoPrintOrientation,
+    establishment?.whatsappOrientationMode,
+    establishment?.whatsappReceiptMode,
   ]);
 
   return resolveHospitalBranding(establishment, cached);

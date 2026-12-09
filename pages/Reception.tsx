@@ -19,7 +19,11 @@ import { useCustomRoles } from '../hooks/useCustomRoles';
 import { getUserModulePermissions, isUserAuthorizedForModule } from '../src/config/modules';
 import { Avatar } from '../components/common/Avatar';
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
-import { OrientationSlipModal, OrientationSlipData } from '../components/common/OrientationSlipModal';
+import {
+  OrientationSlipModal,
+  OrientationSlipData,
+  sendOrientationSlipAutoWhatsApp,
+} from '../components/common/OrientationSlipModal';
 import {
   openVisitCycle,
   appendDestinationToVisitCycle,
@@ -1115,6 +1119,8 @@ const Reception: React.FC<ReceptionProps> = ({
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [showProforma, setShowProforma] = useState(false);
   const [showOrientationSlip, setShowOrientationSlip] = useState(false);
+  const [openOrientationWhatsApp, setOpenOrientationWhatsApp] = useState(false);
+  const [orientationWaAutoSent, setOrientationWaAutoSent] = useState(false);
   const [orientationSlipData, setOrientationSlipData] = useState<OrientationSlipData | null>(null);
   const [autoPrintOrientation, setAutoPrintOrientation] = useState<boolean>(() => {
     try {
@@ -3115,6 +3121,8 @@ const Reception: React.FC<ReceptionProps> = ({
         queueNumber: nextQueueNum,
         serviceDestinataire: resolvedDestLabel,
         patientName: `${finalPatient.lastName || ''} ${finalPatient.firstName || ''}`.trim() || 'Patient',
+        patientId: finalPatient.id,
+        patientPhone: finalPatient.phone || '',
         dmeNumber: finalPatient.dmeNumber || finalPatient.id,
         partnerName: partnerDisplayName || undefined,
         partnerCardNumber: partnerCard || undefined,
@@ -3129,12 +3137,26 @@ const Reception: React.FC<ReceptionProps> = ({
       };
 
       setOrientationSlipData(slipPayload);
+      setOrientationWaAutoSent(false);
+      setOpenOrientationWhatsApp(false);
       setSelectedTxForProforma(createdRequest);
       setSelectedHistoryDate(todayStr);
       setStep('summary');
       setIsSaving(false);
       if (autoPrintOrientation) {
         setShowOrientationSlip(true);
+      }
+      if (establishment.whatsappOrientationMode === 'AUTO' && slipPayload.patientPhone) {
+        sendOrientationSlipAutoWhatsApp(slipPayload, establishment).then((ok) => {
+          if (ok) {
+            setOrientationWaAutoSent(true);
+            window.dispatchEvent(
+              new CustomEvent('app-notification', {
+                detail: `Bon d'Orientation envoyé automatiquement par WhatsApp à ${slipPayload.patientName}.`,
+              })
+            );
+          }
+        });
       }
 
       // Live trigger notifications toast immediately
@@ -3507,13 +3529,18 @@ const Reception: React.FC<ReceptionProps> = ({
 
   return (
     <div className={`h-screen md:h-[calc(100vh-8px)] flex flex-col overflow-hidden p-3 sm:p-5 font-sans ${theme === 'dark' ? 'bg-transparent text-zinc-100' : 'bg-transparent text-slate-900'}`}>
-      {/* MODAL BON D'ORIENTATION THERMIQUE 80mm (Distinct des Reçus de Caisse) */}
+      {/* MODAL BON D'ORIENTATION THERMIQUE 80mm (Distinct des Reçus de Caisse, avec WhatsApp intégré) */}
       {showOrientationSlip && orientationSlipData && (
         <OrientationSlipModal
           data={orientationSlipData}
           establishment={establishment}
-          autoPrint={autoPrintOrientation}
-          onClose={() => setShowOrientationSlip(false)}
+          autoPrint={autoPrintOrientation && !openOrientationWhatsApp}
+          initialOpenWhatsApp={openOrientationWhatsApp}
+          whatsappAutoSent={orientationWaAutoSent}
+          onClose={() => {
+            setShowOrientationSlip(false);
+            setOpenOrientationWhatsApp(false);
+          }}
         />
       )}
 
@@ -5154,19 +5181,22 @@ const Reception: React.FC<ReceptionProps> = ({
                 <div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-emerald-200 shadow-xs">
                   <CheckCircle2 size={28} />
                 </div>
-                <h2 className="text-lg sm:text-xl font-extrabold mb-1.5 tracking-tight text-slate-900">Orientation & Pro-forma Émise</h2>
+                <h2 className="text-lg sm:text-xl font-extrabold mb-1.5 tracking-tight text-slate-900">Bon d&apos;Orientation Émis</h2>
                 <p className="text-slate-500 text-xs sm:text-sm font-medium mb-6 max-w-md mx-auto">
-                  La Fiche d'Orientation a été générée. Le patient peut maintenant régler à la <strong>Caisse centrale</strong> puis se présenter aux <strong>Soins Infirmiers (Triage)</strong> pour la prise des constantes avant sa consultation.
+                  Le Bon d&apos;Orientation (80mm) est prêt. Remettez-le au patient pour son passage à la <strong>Caisse</strong> ou directement vers son <strong>Service Destinataire</strong>.
                 </p>
+                {orientationWaAutoSent && (
+                  <div className="mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                    <CheckCircle2 size={14} />
+                    <span>Bon d&apos;Orientation envoyé automatiquement sur WhatsApp</span>
+                  </div>
+                )}
                 <div className="flex flex-col sm:flex-row gap-3 justify-center max-w-xl mx-auto">
                    <button
                      type="button"
                      onClick={() => {
-                       if (orientationSlipData) {
-                         setShowOrientationSlip(true);
-                       } else {
-                         setShowProforma(true);
-                       }
+                       setOpenOrientationWhatsApp(false);
+                       setShowOrientationSlip(true);
                      }}
                      data-guide-title="Imprimer le Bon d'Orientation (80mm)"
                      data-guide-desc="Imprime le Bon d'Orientation thermique 80mm (sans montants financiers) à remettre au patient."
@@ -5174,17 +5204,16 @@ const Reception: React.FC<ReceptionProps> = ({
                    >
                      <Printer size={16} /> Imprimer le Bon (80mm)
                    </button>
-                   {selectedTxForProforma && (
-                     <button
-                       type="button"
-                       onClick={() => setShowProforma(true)}
-                       data-guide-title="Imprimer Pro-forma"
-                       data-guide-desc="Ouvre l'aperçu imprimable de la pro-forma détaillée."
-                       className="bg-slate-100 text-slate-800 border border-slate-200 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-slate-200 transition-all cursor-pointer"
-                     >
-                       <Printer size={15} /> Pro-forma
-                     </button>
-                   )}
+                   <button
+                     type="button"
+                     onClick={() => {
+                       setOpenOrientationWhatsApp(true);
+                       setShowOrientationSlip(true);
+                     }}
+                     className="bg-emerald-600 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-emerald-700 shadow-sm transition-all cursor-pointer"
+                   >
+                     <MessageSquare size={15} /> WhatsApp
+                   </button>
                    <button
                      type="button"
                      onClick={() => { setStep('search'); setAmountReceived(''); setNotebookAdded(false); setVisitMotif(null); }}

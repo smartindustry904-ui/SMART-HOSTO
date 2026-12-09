@@ -50,6 +50,8 @@ export interface OfflineHospitalBrandingRow {
   logo_base64?: string;
   thermalLogoMonochrome?: boolean;
   autoPrintOrientation?: boolean;
+  whatsappOrientationMode?: 'MANUAL' | 'AUTO';
+  whatsappReceiptMode?: 'MANUAL' | 'AUTO';
   updated_at: string;
 }
 

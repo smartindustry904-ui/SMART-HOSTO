@@ -2145,51 +2145,168 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                       </button>
                     </div>
 
-                    {/* Aperçu Live Côte à Côte : Ticket Thermique 80mm vs Facture A4 */}
+                    {/* Mode d'Envoi WhatsApp (Automatique vs Manuel) pour Bons & Reçus/Factures */}
+                    <div className="pt-4 border-t border-slate-200/80 space-y-3">
+                      <div>
+                        <span className="text-xs font-black text-slate-800 uppercase tracking-widest block">
+                          Envoi WhatsApp des Bons, Reçus &amp; Factures
+                        </span>
+                        <p className="text-[11px] text-slate-500 font-medium">
+                          Choisissez si les documents patients sont envoyés automatiquement par WhatsApp dès leur génération ou manuellement sur clic.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-black text-slate-900">Bons d&apos;Orientation (Accueil)</p>
+                            <p className="text-[10.5px] text-slate-500">Envoi du Bon 80mm PDF après enregistrement</p>
+                          </div>
+                          <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setEstablishment({ ...establishment, whatsappOrientationMode: 'MANUAL' })}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                                (establishment.whatsappOrientationMode || 'MANUAL') === 'MANUAL'
+                                  ? 'bg-slate-900 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Manuel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEstablishment({ ...establishment, whatsappOrientationMode: 'AUTO' })}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                                establishment.whatsappOrientationMode === 'AUTO'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Automatique
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-black text-slate-900">Tickets / Reçus Caisse &amp; Factures</p>
+                            <p className="text-[10.5px] text-slate-500">Envoi du Reçu/Facture PDF après encaissement</p>
+                          </div>
+                          <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setEstablishment({ ...establishment, whatsappReceiptMode: 'MANUAL' })}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                                (establishment.whatsappReceiptMode || 'MANUAL') === 'MANUAL'
+                                  ? 'bg-slate-900 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Manuel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEstablishment({ ...establishment, whatsappReceiptMode: 'AUTO' })}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                                establishment.whatsappReceiptMode === 'AUTO'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Automatique
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Aperçu Live Côte à Côte : Bon 80mm, Ticket Caisse 80mm & Facture A4 */}
                     <div className="pt-4 border-t border-slate-200/80 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-black text-slate-700 uppercase tracking-widest">
-                          Aperçu Live d'Impression (80mm &amp; A4)
+                          Aperçu Live d&apos;Impression (Bon 80mm, Reçu Caisse 80mm &amp; Facture A4)
                         </span>
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                           Synchronisé hors-ligne
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                         {/* Mini Preview 1: 80mm Thermal Bon d'Orientation */}
-                        <div className="lg:col-span-5 bg-slate-100 p-3 rounded-2xl border border-slate-200 flex flex-col items-center">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                            Ticket Thermique 80mm (Bon d'Orientation)
+                        <div className="xl:col-span-4 bg-slate-100 p-3 rounded-2xl border border-slate-200 flex flex-col items-center">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 text-center">
+                            1. Bon d&apos;Orientation (80mm)
                           </span>
-                          <div className="bg-white text-black font-mono text-[9px] w-[220px] p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-2">
+                          <div className="bg-white text-black font-mono text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border">
                             <PrintableHeader
                               branding={resolveHospitalBranding(establishment)}
                               variant="THERMAL_80MM"
                               compact
                             />
-                            <div className="bg-black text-white text-center py-1 px-1.5 font-sans font-black text-[9px] tracking-wider uppercase">
-                              BON D'ORIENTATION — ACCUEIL
+                            <div className="bg-black text-white text-center py-1 px-1 font-sans font-black text-[8.5px] tracking-wide uppercase leading-tight">
+                              BON D&apos;ORIENTATION — ACCUEIL
                             </div>
-                            <div className="border border-black text-center py-0.5 px-1 text-[7.5px] font-black uppercase">
+                            <div className="border border-black text-center py-0.5 px-1 text-[7px] font-black uppercase leading-tight">
                               TICKET DE PARCOURS — NE VAUT PAS REÇU
                             </div>
                             <div className="text-center py-1 border-y border-dashed border-black/50">
-                              <div className="text-[8px] uppercase">Service Destinataire</div>
-                              <div className="text-[11px] font-black font-sans">CONSULTATION • N° 04</div>
+                              <div className="text-[7.5px] uppercase">Service Destinataire</div>
+                              <div className="text-[10.5px] font-black font-sans">CONSULTATION • N° 04</div>
                             </div>
-                            <div className="text-center text-[8px] text-black/70 font-sans pt-0.5">
+                            <div className="text-center text-[7.5px] font-bold uppercase">[ À RÉGLER À LA CAISSE ]</div>
+                            <div className="text-center text-[7.5px] text-black/70 font-sans pt-0.5 leading-tight break-words">
                               {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
                             </div>
                           </div>
                         </div>
 
-                        {/* Mini Preview 2: A4 Facture Officielle */}
-                        <div className="lg:col-span-7 bg-slate-100 p-3 rounded-2xl border border-slate-200">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 block text-center">
-                            En-tête Facture A4 / Relevé Partenaire
+                        {/* Mini Preview 2: 80mm Thermal Reçu / Ticket Facture Caisse */}
+                        <div className="xl:col-span-4 bg-slate-100 p-3 rounded-2xl border border-slate-200 flex flex-col items-center">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 text-center">
+                            2. Ticket Facture / Reçu Caisse (80mm)
                           </span>
-                          <div className="bg-white text-slate-900 p-3.5 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                          <div className="bg-white text-black font-mono text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border">
+                            <PrintableHeader
+                              branding={resolveHospitalBranding(establishment)}
+                              variant="THERMAL_80MM"
+                              compact
+                            />
+                            <div className="bg-slate-100 border-y border-dashed border-black/60 text-center py-1 px-1">
+                              <div className="font-sans font-black text-[8.5px] uppercase tracking-wide">
+                                REÇU DE PAIEMENT — CAISSE
+                              </div>
+                              <div className="text-[7.5px] font-bold text-slate-600">N° REC-2026-0042</div>
+                            </div>
+                            <div className="space-y-0.5 text-[8px] border-b border-dashed border-black/50 pb-1">
+                              <div className="flex justify-between">
+                                <span>Consultation Gén.</span>
+                                <span className="font-black">5 000</span>
+                              </div>
+                              <div className="flex justify-between text-emerald-700 font-bold">
+                                <span>Partenaire (-20%)</span>
+                                <span>-1 000</span>
+                              </div>
+                              <div className="flex justify-between font-black text-[9px] pt-0.5 border-t border-dotted border-black/40">
+                                <span>TOTAL ENCAISSÉ</span>
+                                <span>4 000 {establishment.currency || 'XAF'}</span>
+                              </div>
+                            </div>
+                            <div className="text-[7.5px] flex justify-between text-slate-600">
+                              <span>Caissier(ère) :</span>
+                              <span className="font-bold text-black">Admin Caisse</span>
+                            </div>
+                            <div className="text-center text-[7.5px] text-black/70 font-sans pt-0.5 leading-tight break-words">
+                              {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Mini Preview 3: A4 Facture Officielle */}
+                        <div className="xl:col-span-4 bg-slate-100 p-3 rounded-2xl border border-slate-200">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 block text-center">
+                            3. Facture A4 / Relevé Partenaire
+                          </span>
+                          <div className="bg-white text-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 space-y-2.5 overflow-hidden">
                             <PrintableHeader
                               branding={resolveHospitalBranding(establishment)}
                               variant="A4"
@@ -2199,12 +2316,12 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                               documentRef="FAC-2026-0042"
                               documentDate="09/12/2026 • 10:15"
                             />
-                            <div className="grid grid-cols-4 gap-1 text-[8.5px] font-bold bg-slate-50 p-2 rounded-lg border border-slate-100 text-slate-600">
+                            <div className="grid grid-cols-4 gap-1 text-[8px] font-bold bg-slate-50 p-1.5 rounded-lg border border-slate-100 text-slate-600">
                               <span className="col-span-2">Désignation</span>
                               <span className="text-right">Avantage %</span>
                               <span className="text-right">Net à Payer</span>
                             </div>
-                            <div className="text-[8.5px] text-slate-500 text-center border-t border-slate-100 pt-2">
+                            <div className="text-[8px] text-slate-500 text-center border-t border-slate-100 pt-1.5 break-words">
                               {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
                             </div>
                           </div>

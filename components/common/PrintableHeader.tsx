@@ -34,42 +34,47 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
 
   if (variant === 'THERMAL_80MM') {
     return (
-      <div className={`text-center ${compact ? 'pb-1.5' : 'pb-2'} border-b border-dashed border-black/60`}>
-        <div className="flex justify-center mb-1.5">
+      <div className={`w-full max-w-full overflow-hidden text-center ${compact ? 'pb-1.5' : 'pb-2'} border-b border-dashed border-black/60`}>
+        <div className="flex justify-center mb-1">
           {branding.logoSrc ? (
             <img
               src={branding.logoSrc}
               alt={branding.name}
               style={thermalFilterStyle}
-              className={`${compact ? 'max-h-10 max-w-[44mm]' : 'max-h-14 max-w-[52mm]'} object-contain mx-auto`}
+              className={`${compact ? 'max-h-9 max-w-[38mm]' : 'max-h-11 max-w-[46mm]'} object-contain mx-auto`}
             />
           ) : (
-            <div className="w-10 h-10 mx-auto bg-black text-white rounded-lg flex items-center justify-center font-black text-xs font-sans tracking-tight">
+            <div className="w-9 h-9 mx-auto bg-black text-white rounded-lg flex items-center justify-center font-black text-xs font-sans tracking-tight">
               {branding.monogram}
             </div>
           )}
         </div>
-        <h2 className={`font-black uppercase tracking-wide font-sans text-black leading-tight ${compact ? 'text-[11px]' : 'text-[13px]'}`}>
+        <h2 className={`font-black uppercase tracking-tight font-sans text-black leading-tight break-words ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}>
           {branding.name}
         </h2>
         {branding.slogan && (
-          <p className="text-[9px] italic text-black/80 mt-0.5 font-sans leading-tight">
+          <p className="text-[8.5px] italic text-black/80 mt-0.5 font-sans leading-tight break-words">
             &laquo; {branding.slogan} &raquo;
           </p>
         )}
         {branding.address && (
-          <p className="text-[9.5px] text-black/85 mt-0.5 leading-snug">
+          <p className="text-[8.5px] text-black/85 mt-0.5 leading-tight break-words">
             {branding.address}
             {branding.city ? `, ${branding.city}` : ''}
           </p>
         )}
-        <div className="text-[9.5px] text-black/85 leading-snug">
-          {branding.phone && <span>Tél: {branding.phone}</span>}
-          {branding.phone && branding.email && <span> • </span>}
-          {branding.email && <span>{branding.email}</span>}
-        </div>
+        {branding.phone && (
+          <p className="text-[8.5px] text-black/85 leading-tight break-words">
+            Tél: {branding.phone}
+          </p>
+        )}
+        {branding.email && (
+          <p className="text-[8px] text-black/80 leading-tight break-all">
+            {branding.email}
+          </p>
+        )}
         {branding.taxId && (
-          <p className="text-[8.5px] font-bold text-black/75 mt-0.5 uppercase tracking-tight">
+          <p className="text-[7.5px] font-bold text-black/75 mt-0.5 uppercase tracking-tight leading-tight break-words">
             {branding.taxId}
           </p>
         )}

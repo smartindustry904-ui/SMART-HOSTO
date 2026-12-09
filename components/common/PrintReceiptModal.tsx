@@ -10,6 +10,8 @@ import { resolveHospitalBranding, useHospitalBranding } from '../../src/utils/ho
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+const autoSentReceiptIds = new Set<string>();
+
 const buildReceiptPdfDoc = (
   receipt: PrintableReceiptData,
   establishment: EstablishmentConfig,
@@ -254,6 +256,62 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   const [waSentSuccess, setWaSentSuccess] = useState(false);
   const [patientPhone, setPatientPhone] = useState(receipt.patientPhone || '');
 
+  // Automatic WhatsApp send for Caisse Receipts & Invoices when enabled in Paramètres
+  useEffect(() => {
+    if (branding.whatsappReceiptMode !== 'AUTO') return;
+    if (receipt.isPaid === false || receipt.type === 'TICKET_ADMISSION') return;
+    if (!receipt.id || autoSentReceiptIds.has(receipt.id)) return;
+
+    const rawPhone = String(receipt.patientPhone || '').replace(/[\s\-\(\)\.]/g, '').trim();
+    if (!rawPhone || rawPhone.length < 8) return;
+    const cleanPhone = /^[26][0-9]{8}$/.test(rawPhone) ? `237${rawPhone}` : rawPhone.replace(/^\+/, '');
+
+    autoSentReceiptIds.add(receipt.id);
+    (async () => {
+      try {
+        const pdfDoc = buildReceiptPdfDoc(receipt, establishment, currency);
+        const rawPdf = pdfDoc.output('datauristring');
+        const commaIdx = rawPdf.indexOf(',');
+        const pdfBase64 = commaIdx !== -1 ? rawPdf.slice(commaIdx + 1).trim() : rawPdf.trim();
+        const resp = await fetch(getApiUrl('/api/whatsapp/send-document'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: cleanPhone,
+            documentType: 'RECEIPT',
+            patientName: receipt.patientName,
+            patientId: receipt.patientId || receipt.dmeId,
+            title: receipt.title || 'Reçu de Paiement & Facture',
+            summaryLines: [
+              `Référence : ${receipt.id}`,
+              `Date : ${receipt.date} ${receipt.time || ''}`,
+              `Total réglé : ${(receipt.amountPaid || 0).toLocaleString('fr-FR')} ${currency}`,
+            ],
+            totalAmount: receipt.amountPaid,
+            currency,
+            pdfBase64,
+            pdfFilename: `Recu_${receipt.id}.pdf`,
+            staffName: receipt.operatorName,
+            staffRole: receipt.staffRoleLabel || receipt.operatorRole,
+          }),
+        });
+        if (resp.ok) {
+          const json = await resp.json().catch(() => ({}));
+          if (json?.success) {
+            setWaSentSuccess(true);
+            window.dispatchEvent(
+              new CustomEvent('app-notification', {
+                detail: `Reçu ${receipt.id} envoyé automatiquement par WhatsApp à ${receipt.patientName}.`,
+              })
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('[Auto-WhatsApp Receipt] skipped:', err);
+      }
+    })();
+  }, [branding.whatsappReceiptMode, receipt.id, receipt.patientPhone, receipt.isPaid, receipt.type]);
+
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -459,7 +517,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           {selectedFormat === 'THERMAL_80MM' && (
             <div 
               id="thermal-receipt"
-              className="bg-white p-4 sm:p-5 text-slate-900 font-mono text-xs w-full max-w-[72mm] space-y-3"
+              className="bg-white p-3 sm:p-4 text-slate-900 font-mono text-xs w-full max-w-[72mm] space-y-2.5 overflow-hidden box-border"
               style={{ width: '72mm', maxWidth: '100%', margin: '0 auto' }}
             >
               {/* Unified Hospital Branding Header (Logo + Name + Address + Phone + NIU) */}
