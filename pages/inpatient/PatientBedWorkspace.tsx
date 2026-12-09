@@ -165,6 +165,51 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   } | null>(null);
   const [isSavingObs, setIsSavingObs] = useState(false);
 
+  // Full formatted admission date & time (DD/MM/YYYY à HH:mm) resolved from bed or inpatient record
+  const resolvedAdmissionDisplay = React.useMemo(() => {
+    const rawIso =
+      (bed as any)?.admittedAt ||
+      (inpatientRecord as any)?.admittedAt ||
+      (inpatientRecord as any)?.date_admission ||
+      (inpatientRecord as any)?.createdAt ||
+      (bed as any)?.lastUpdated ||
+      '';
+    const rawDate = String(bed.admissionDate || inpatientRecord?.admissionDate || '').trim();
+    const rawTime = String(bed.admissionTime || inpatientRecord?.admissionTime || '').trim();
+
+    const formatFull = (d: Date) => {
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${dd}/${mm}/${yyyy} à ${hh}:${min}`;
+    };
+
+    // 1. Prefer full ISO / Firestore Timestamp if valid
+    if (rawIso) {
+      const parsed =
+        typeof rawIso === 'object' && typeof rawIso?.toDate === 'function'
+          ? rawIso.toDate()
+          : new Date(rawIso);
+      if (!isNaN(parsed.getTime())) {
+        return formatFull(parsed);
+      }
+    }
+
+    // 2. Parse explicit admissionDate (+ optional admissionTime)
+    if (rawDate) {
+      if (/^\d{4}-\d{2}-\d{2}/.test(rawDate)) {
+        const [y, m, d] = rawDate.slice(0, 10).split('-');
+        const datePart = `${d}/${m}/${y}`;
+        return rawTime ? `${datePart} à ${rawTime}` : datePart;
+      }
+      return rawTime ? `${rawDate} à ${rawTime}` : rawDate;
+    }
+
+    return 'Date non renseignée';
+  }, [bed, inpatientRecord]);
+
   // Listen to the active inpatient record for this patient & bed
   useEffect(() => {
     if (!bed.patientId) {
@@ -560,7 +605,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Date d'admission</span>
             <span className="font-bold text-slate-800 flex items-center gap-1.5 mt-0.5">
               <Calendar size={13} className="text-slate-400" />
-              {bed.admissionDate || 'N/A'} {bed.admissionTime ? `à ${bed.admissionTime}` : ''}
+              {resolvedAdmissionDisplay}
             </span>
           </div>
 
@@ -1506,8 +1551,8 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                   <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-black uppercase rounded-lg">
                     Admission
                   </span>
-                  <span className="text-xs font-mono font-bold text-slate-400">
-                    {bed.admissionDate} à {bed.admissionTime || '00:00'}
+                  <span className="text-xs font-mono font-bold text-slate-500">
+                    {resolvedAdmissionDisplay}
                   </span>
                 </div>
                 <h4 className="font-black text-slate-900 text-sm">
