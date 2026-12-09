@@ -1043,26 +1043,36 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     e.preventDefault();
     if (isSavingEstablishment) return;
     setIsSavingEstablishment(true);
-    try {
-      const activeHospitalId = String(
-        activeTenantId || establishment.hospital_id || establishment.tenantId || 'default'
-      );
-      const rawLogo = establishment.logo_base64 || establishment.logo_url || establishment.logo || '';
-      const payload = {
-        ...establishment,
-        hospital_id: activeHospitalId,
-        tenantId: activeHospitalId,
-        logo_base64: rawLogo.startsWith('data:image/') ? rawLogo : establishment.logo_base64 || '',
-        logo_url: rawLogo.startsWith('data:image/') || rawLogo.startsWith('http') ? rawLogo : establishment.logo_url || '',
-      };
+    const activeHospitalId = String(
+      activeTenantId || establishment.hospital_id || establishment.tenantId || 'default_hospital'
+    );
+    const tenantConfigKey =
+      activeHospitalId && activeHospitalId !== 'default_hospital' && activeHospitalId !== 'ALL'
+        ? `hospital_config_${activeHospitalId}`
+        : 'hospital_config';
+    const rawLogo = establishment.logo_base64 || establishment.logo_url || establishment.logo || '';
+    const payload: EstablishmentConfig & Record<string, any> = {
+      ...establishment,
+      clinicId: activeHospitalId,
+      hospital_id: activeHospitalId,
+      tenantId: activeHospitalId,
+      logo_base64: rawLogo.startsWith('data:image/') ? rawLogo : establishment.logo_base64 || '',
+      logo_url: rawLogo.startsWith('data:image/') || rawLogo.startsWith('http') ? rawLogo : establishment.logo_url || '',
+      updatedAt: new Date().toISOString(),
+    };
 
-      const q = query(collection(db, 'hospital_config'), limit(1));
-      const snap = await getDocs(q);
-      if (snap.empty) {
+    try {
+      const snap = await getDocs(collection(db, 'hospital_config'));
+      const matchedDoc =
+        snap.docs.find((d) => belongsToTenant(d.data(), activeHospitalId)) ||
+        (activeHospitalId === 'default_hospital' ? snap.docs[0] : undefined);
+
+      if (!matchedDoc) {
         await addDoc(collection(db, 'hospital_config'), sanitizeData(payload));
       } else {
-        await updateDoc(doc(db, 'hospital_config', snap.docs[0].id), sanitizeData(payload));
+        await updateDoc(doc(db, 'hospital_config', matchedDoc.id), sanitizeData(payload));
       }
+      localStorage.setItem(tenantConfigKey, JSON.stringify(payload));
       localStorage.setItem('hospital_config', JSON.stringify(payload));
       await saveHospitalBrandingOffline(activeHospitalId, payload);
       setEstablishment(payload);
@@ -1071,9 +1081,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     } catch (error) {
       console.error("Error saving establishment config:", error);
       try {
-        const activeHospitalId = String(activeTenantId || 'default');
-        localStorage.setItem('hospital_config', JSON.stringify(establishment));
-        await saveHospitalBrandingOffline(activeHospitalId, establishment);
+        localStorage.setItem(tenantConfigKey, JSON.stringify(payload));
+        localStorage.setItem('hospital_config', JSON.stringify(payload));
+        await saveHospitalBrandingOffline(activeHospitalId, payload);
+        setEstablishment(payload);
         window.dispatchEvent(new CustomEvent('settings-updated'));
         showMessage('success', 'Identité enregistrée localement (mode hors-ligne)');
       } catch {
@@ -1101,14 +1112,28 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         await updateDoc(doc(db, 'parametres_caisse', snapCaisse.docs[0].id), sanitizeData(caissePayload));
       }
 
-      const qConfig = query(collection(db, 'hospital_config'), limit(1));
-      const snapConfig = await getDocs(qConfig);
-      if (snapConfig.empty) {
-        await addDoc(collection(db, 'hospital_config'), sanitizeData(establishment));
+      const activeHospitalId = String(activeTenantId || 'default_hospital');
+      const tenantConfigKey =
+        activeHospitalId && activeHospitalId !== 'default_hospital' && activeHospitalId !== 'ALL'
+          ? `hospital_config_${activeHospitalId}`
+          : 'hospital_config';
+      const snapConfig = await getDocs(collection(db, 'hospital_config'));
+      const matchedConfigDoc =
+        snapConfig.docs.find((d) => belongsToTenant(d.data(), activeHospitalId)) ||
+        (activeHospitalId === 'default_hospital' ? snapConfig.docs[0] : undefined);
+      const stampedConfig = {
+        ...establishment,
+        clinicId: activeHospitalId,
+        hospital_id: activeHospitalId,
+        tenantId: activeHospitalId,
+      };
+      if (!matchedConfigDoc) {
+        await addDoc(collection(db, 'hospital_config'), sanitizeData(stampedConfig));
       } else {
-        await updateDoc(doc(db, 'hospital_config', snapConfig.docs[0].id), sanitizeData(establishment));
+        await updateDoc(doc(db, 'hospital_config', matchedConfigDoc.id), sanitizeData(stampedConfig));
       }
-      localStorage.setItem('hospital_config', JSON.stringify(establishment));
+      localStorage.setItem(tenantConfigKey, JSON.stringify(stampedConfig));
+      localStorage.setItem('hospital_config', JSON.stringify(stampedConfig));
       window.dispatchEvent(new CustomEvent('settings-updated'));
 
       showMessage('success', 'Paramètres de caisse et format de reçu enregistrés avec succès');
