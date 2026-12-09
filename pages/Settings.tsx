@@ -1,7 +1,11 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
+  getPrintFontCss,
   optimizeLogoToDataUrl,
+  PRINT_ACCENT_PRESETS,
+  PRINT_FONT_PRESETS,
+  PrintFontFamily,
   resolveHospitalBranding,
   saveHospitalBrandingOffline,
 } from '../src/utils/hospitalBranding';
@@ -14,6 +18,7 @@ import {
   Plus, 
   Trash2, 
   Save, 
+  Loader2,
   CheckCircle2, 
   AlertCircle,
   ChevronRight,
@@ -1032,8 +1037,12 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     return Math.min(100, Math.round((centerStaffCount / maxUsersAllowed) * 100));
   }, [centerStaffCount, maxUsersAllowed]);
 
+  const [isSavingEstablishment, setIsSavingEstablishment] = useState(false);
+
   const handleSaveEstablishment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingEstablishment) return;
+    setIsSavingEstablishment(true);
     try {
       const activeHospitalId = String(
         activeTenantId || establishment.hospital_id || establishment.tenantId || 'default'
@@ -1070,6 +1079,8 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
       } catch {
         showMessage('error', 'Erreur lors de l\'enregistrement');
       }
+    } finally {
+      setIsSavingEstablishment(false);
     }
   };
 
@@ -2220,6 +2231,94 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                       </div>
                     </div>
 
+                    {/* Personnalisation Couleur & Police des Reçus, Bons & Factures */}
+                    <div className="pt-4 border-t border-slate-200/80 space-y-4">
+                      <div>
+                        <span className="text-xs font-black text-slate-800 uppercase tracking-widest block">
+                          Couleur &amp; Police des Reçus, Bons &amp; Factures
+                        </span>
+                        <p className="text-[11px] text-slate-500 font-medium">
+                          Personnalisez la couleur d&apos;accentuation et la typographie appliquées sur vos tickets 80mm, reçus de caisse et factures A4/PDF.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {/* Couleur d'accentuation */}
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                          <label className="text-[11px] font-black text-slate-700 uppercase tracking-wider block">
+                            Couleur Principale des Documents
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {PRINT_ACCENT_PRESETS.map((preset) => {
+                              const isSelected = (establishment.printAccentColor || '#0f172a').toLowerCase() === preset.hex.toLowerCase();
+                              return (
+                                <button
+                                  key={preset.hex}
+                                  type="button"
+                                  onClick={() => setEstablishment({ ...establishment, printAccentColor: preset.hex })}
+                                  title={preset.label}
+                                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold transition-all cursor-pointer ${
+                                    isSelected
+                                      ? 'border-slate-900 bg-white shadow-xs ring-2 ring-slate-900/15'
+                                      : 'border-slate-200 bg-white/70 hover:bg-white'
+                                  }`}
+                                >
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full border border-black/10 shrink-0"
+                                    style={{ backgroundColor: preset.hex }}
+                                  />
+                                  <span className="text-slate-700">{preset.label}</span>
+                                </button>
+                              );
+                            })}
+                            <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-[10.5px] font-bold text-slate-700 cursor-pointer">
+                              <input
+                                type="color"
+                                value={establishment.printAccentColor || '#0f172a'}
+                                onChange={(e) => setEstablishment({ ...establishment, printAccentColor: e.target.value })}
+                                className="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0"
+                              />
+                              <span>Personnalisée</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Police de caractères */}
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                          <label className="text-[11px] font-black text-slate-700 uppercase tracking-wider block">
+                            Police d&apos;Impression (Tickets &amp; Factures)
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            {PRINT_FONT_PRESETS.map((fp) => {
+                              const active = (establishment.printFontFamily || 'MONO') === fp.id;
+                              return (
+                                <button
+                                  key={fp.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setEstablishment({ ...establishment, printFontFamily: fp.id as PrintFontFamily })
+                                  }
+                                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                                    active
+                                      ? 'border-blue-600 bg-blue-50/70 shadow-xs'
+                                      : 'border-slate-200 bg-white hover:border-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className="text-xs font-black text-slate-900 block truncate"
+                                    style={{ fontFamily: fp.css }}
+                                  >
+                                    {fp.label}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 block truncate">{fp.desc}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Aperçu Live Côte à Côte : Bon 80mm, Ticket Caisse 80mm & Facture A4 */}
                     <div className="pt-4 border-t border-slate-200/80 space-y-3">
                       <div className="flex items-center justify-between">
@@ -2237,24 +2336,36 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 text-center">
                             1. Bon d&apos;Orientation (80mm)
                           </span>
-                          <div className="bg-white text-black font-mono text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border">
+                          <div
+                            className="bg-white text-black text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border"
+                            style={{ fontFamily: getPrintFontCss(establishment.printFontFamily) }}
+                          >
                             <PrintableHeader
                               branding={resolveHospitalBranding(establishment)}
                               variant="THERMAL_80MM"
                               compact
                             />
-                            <div className="bg-black text-white text-center py-1 px-1 font-sans font-black text-[8.5px] tracking-wide uppercase leading-tight">
+                            <div
+                              className="text-white text-center py-1 px-1 font-black text-[8.5px] tracking-wide uppercase leading-tight"
+                              style={{ backgroundColor: establishment.printAccentColor || '#0f172a' }}
+                            >
                               BON D&apos;ORIENTATION — ACCUEIL
                             </div>
-                            <div className="border border-black text-center py-0.5 px-1 text-[7px] font-black uppercase leading-tight">
+                            <div
+                              className="border text-center py-0.5 px-1 text-[7px] font-black uppercase leading-tight"
+                              style={{
+                                borderColor: establishment.printAccentColor || '#0f172a',
+                                color: establishment.printAccentColor || '#0f172a',
+                              }}
+                            >
                               TICKET DE PARCOURS — NE VAUT PAS REÇU
                             </div>
                             <div className="text-center py-1 border-y border-dashed border-black/50">
                               <div className="text-[7.5px] uppercase">Service Destinataire</div>
-                              <div className="text-[10.5px] font-black font-sans">CONSULTATION • N° 04</div>
+                              <div className="text-[10.5px] font-black">CONSULTATION • N° 04</div>
                             </div>
                             <div className="text-center text-[7.5px] font-bold uppercase">[ À RÉGLER À LA CAISSE ]</div>
-                            <div className="text-center text-[7.5px] text-black/70 font-sans pt-0.5 leading-tight break-words">
+                            <div className="text-center text-[7.5px] text-black/70 pt-0.5 leading-tight break-words">
                               {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
                             </div>
                           </div>
@@ -2265,14 +2376,23 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 text-center">
                             2. Ticket Facture / Reçu Caisse (80mm)
                           </span>
-                          <div className="bg-white text-black font-mono text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border">
+                          <div
+                            className="bg-white text-black text-[8.5px] w-[220px] max-w-full p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-1.5 overflow-hidden box-border"
+                            style={{ fontFamily: getPrintFontCss(establishment.printFontFamily) }}
+                          >
                             <PrintableHeader
                               branding={resolveHospitalBranding(establishment)}
                               variant="THERMAL_80MM"
                               compact
                             />
-                            <div className="bg-slate-100 border-y border-dashed border-black/60 text-center py-1 px-1">
-                              <div className="font-sans font-black text-[8.5px] uppercase tracking-wide">
+                            <div
+                              className="bg-slate-100 border-y border-dashed text-center py-1 px-1"
+                              style={{ borderColor: establishment.printAccentColor || '#0f172a' }}
+                            >
+                              <div
+                                className="font-black text-[8.5px] uppercase tracking-wide"
+                                style={{ color: establishment.printAccentColor || '#0f172a' }}
+                              >
                                 REÇU DE PAIEMENT — CAISSE
                               </div>
                               <div className="text-[7.5px] font-bold text-slate-600">N° REC-2026-0042</div>
@@ -2295,7 +2415,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                               <span>Caissier(ère) :</span>
                               <span className="font-bold text-black">Admin Caisse</span>
                             </div>
-                            <div className="text-center text-[7.5px] text-black/70 font-sans pt-0.5 leading-tight break-words">
+                            <div className="text-center text-[7.5px] text-black/70 pt-0.5 leading-tight break-words">
                               {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
                             </div>
                           </div>
@@ -2306,7 +2426,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 block text-center">
                             3. Facture A4 / Relevé Partenaire
                           </span>
-                          <div className="bg-white text-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 space-y-2.5 overflow-hidden">
+                          <div
+                            className="bg-white text-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 space-y-2.5 overflow-hidden"
+                            style={{ fontFamily: getPrintFontCss(establishment.printFontFamily) }}
+                          >
                             <PrintableHeader
                               branding={resolveHospitalBranding(establishment)}
                               variant="A4"
@@ -2373,8 +2496,22 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                     </p>
                   </div>
                 </div>
-                <button type="submit" className="bg-slate-900 text-white px-8 py-4 rounded-2xl font-bold flex items-center gap-2 hover:bg-blue-600 transition-all">
-                  <Save size={20} /> Enregistrer les modifications
+                <button
+                  type="submit"
+                  disabled={isSavingEstablishment}
+                  className="bg-slate-900 text-white px-8 py-4 rounded-2xl font-bold flex items-center gap-2 hover:bg-blue-600 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isSavingEstablishment ? (
+                    <>
+                      <Loader2 size={20} className="animate-spin" />
+                      <span>Enregistrement...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save size={20} />
+                      <span>Enregistrer les modifications</span>
+                    </>
+                  )}
                 </button>
               </form>
             </div>

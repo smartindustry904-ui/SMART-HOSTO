@@ -694,6 +694,8 @@ export interface EstablishmentConfig {
   autoPrintOrientation?: boolean;
   whatsappOrientationMode?: 'MANUAL' | 'AUTO';
   whatsappReceiptMode?: 'MANUAL' | 'AUTO';
+  printAccentColor?: string;
+  printFontFamily?: 'MONO' | 'SANS' | 'SERIF' | 'MODERN';
   language: 'FR' | 'EN';
   currency: 'XAF' | 'USD' | 'EUR';
   theme?: string;

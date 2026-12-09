@@ -52,6 +52,8 @@ export interface OfflineHospitalBrandingRow {
   autoPrintOrientation?: boolean;
   whatsappOrientationMode?: 'MANUAL' | 'AUTO';
   whatsappReceiptMode?: 'MANUAL' | 'AUTO';
+  printAccentColor?: string;
+  printFontFamily?: 'MONO' | 'SANS' | 'SERIF' | 'MODERN';
   updated_at: string;
 }
 

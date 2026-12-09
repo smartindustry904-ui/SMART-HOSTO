@@ -6,7 +6,12 @@ import { printElementDirectly } from '../../src/utils/print';
 import { getApiUrl } from '../../src/utils/apiConfig';
 import { WhatsAppDocumentModal } from './WhatsAppDocumentModal';
 import { PrintableHeader } from './PrintableHeader';
-import { resolveHospitalBranding, useHospitalBranding } from '../../src/utils/hospitalBranding';
+import {
+  getPrintFontCss,
+  hexToRgbTuple,
+  resolveHospitalBranding,
+  useHospitalBranding,
+} from '../../src/utils/hospitalBranding';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -24,8 +29,9 @@ const buildReceiptPdfDoc = (
     format: 'a4'
   });
 
-  // 1. Establishment Header Banner (with Hospital Logo if uploaded)
-  doc.setFillColor(15, 23, 42); // slate-900
+  // 1. Establishment Header Banner (with Hospital Logo & Custom Print Accent Color)
+  const [accentR, accentG, accentB] = hexToRgbTuple(branding.printAccentColor);
+  doc.setFillColor(accentR, accentG, accentB);
   doc.rect(0, 0, 210, 28, 'F');
   let titleX = 15;
   if (branding.logoSrc && /^data:image\/(png|jpeg|jpg|webp)/i.test(branding.logoSrc)) {
@@ -517,15 +523,26 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           {selectedFormat === 'THERMAL_80MM' && (
             <div 
               id="thermal-receipt"
-              className="bg-white p-3 sm:p-4 text-slate-900 font-mono text-xs w-full max-w-[72mm] space-y-2.5 overflow-hidden box-border"
-              style={{ width: '72mm', maxWidth: '100%', margin: '0 auto' }}
+              className="bg-white p-3 sm:p-4 text-slate-900 text-xs w-full max-w-[72mm] space-y-2.5 overflow-hidden box-border"
+              style={{
+                width: '72mm',
+                maxWidth: '100%',
+                margin: '0 auto',
+                fontFamily: getPrintFontCss(branding.printFontFamily),
+              }}
             >
               {/* Unified Hospital Branding Header (Logo + Name + Address + Phone + NIU) */}
               <PrintableHeader branding={branding} variant="THERMAL_80MM" />
 
               {/* Receipt Title */}
-              <div className="text-center py-1.5 bg-slate-50 border-y border-dashed border-slate-400">
-                <p className="font-black text-xs uppercase tracking-wider text-slate-900">
+              <div
+                className="text-center py-1.5 bg-slate-50 border-y border-dashed"
+                style={{ borderColor: branding.printAccentColor || '#0f172a' }}
+              >
+                <p
+                  className="font-black text-xs uppercase tracking-wider"
+                  style={{ color: branding.printAccentColor || '#0f172a' }}
+                >
                   {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'TICKET D\'ADMISSION' : 'REÇU DE PAIEMENT — CAISSE')}
                 </p>
                 <p className="text-[9.5px] font-bold text-slate-600">N° {receipt.id}</p>
@@ -664,7 +681,8 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           {selectedFormat === 'A4' && (
             <div 
               id="a4-receipt"
-              className="bg-white p-6 sm:p-10 shadow-sm border border-slate-200 rounded-2xl text-slate-900 w-full max-w-full space-y-6 font-sans"
+              className="bg-white p-6 sm:p-10 shadow-sm border border-slate-200 rounded-2xl text-slate-900 w-full max-w-full space-y-6"
+              style={{ fontFamily: getPrintFontCss(branding.printFontFamily) }}
             >
               {/* A4 Official Hospital Header (Unified Logo Top-Left + Facility Registration Details) */}
               <PrintableHeader

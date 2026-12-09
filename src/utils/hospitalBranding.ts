@@ -2,6 +2,61 @@ import { useEffect, useState } from 'react';
 import { EstablishmentConfig } from '../../types';
 import { offlineDb, OfflineHospitalBrandingRow } from '../offline/offlineDb';
 
+export type PrintFontFamily = 'MONO' | 'SANS' | 'SERIF' | 'MODERN';
+
+export const PRINT_ACCENT_PRESETS: { label: string; hex: string }[] = [
+  { label: 'Noir Classique', hex: '#0f172a' },
+  { label: 'Bleu Clinique', hex: '#1d4ed8' },
+  { label: 'Vert Émeraude', hex: '#047857' },
+  { label: 'Indigo Royal', hex: '#4f46e5' },
+  { label: 'Bordeaux', hex: '#9f1239' },
+  { label: 'Teal Médical', hex: '#0f766e' },
+];
+
+export const PRINT_FONT_PRESETS: { id: PrintFontFamily; label: string; desc: string; css: string }[] = [
+  {
+    id: 'MONO',
+    label: 'Thermique Classique (Courier)',
+    desc: 'Style ticket caisse haute lisibilité',
+    css: "'Courier New', Courier, monospace",
+  },
+  {
+    id: 'SANS',
+    label: 'Moderne (Plus Jakarta Sans)',
+    desc: 'Épuré et contemporain',
+    css: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'MODERN',
+    label: 'Géométrique (Outfit)',
+    desc: 'Titres affirmés et nets',
+    css: "'Outfit', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'SERIF',
+    label: 'Officiel Classique (Georgia)',
+    desc: 'Style institutionnel & administratif',
+    css: "Georgia, 'Times New Roman', serif",
+  },
+];
+
+export function getPrintFontCss(font?: PrintFontFamily | string): string {
+  const match = PRINT_FONT_PRESETS.find((f) => f.id === font);
+  return match ? match.css : PRINT_FONT_PRESETS[0].css;
+}
+
+export function hexToRgbTuple(hex?: string): [number, number, number] {
+  const clean = String(hex || '#0f172a').replace('#', '').trim();
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return [15, 23, 42];
+}
+
 export interface ResolvedHospitalBranding {
   hospital_id: string;
   name: string;
@@ -21,6 +76,8 @@ export interface ResolvedHospitalBranding {
   autoPrintOrientation: boolean;
   whatsappOrientationMode: 'MANUAL' | 'AUTO';
   whatsappReceiptMode: 'MANUAL' | 'AUTO';
+  printAccentColor: string;
+  printFontFamily: PrintFontFamily;
 }
 
 export function isImageLogo(raw?: string | null): boolean {
@@ -120,6 +177,8 @@ export async function saveHospitalBrandingOffline(
     autoPrintOrientation: Boolean(establishment.autoPrintOrientation),
     whatsappOrientationMode: establishment.whatsappOrientationMode === 'AUTO' ? 'AUTO' : 'MANUAL',
     whatsappReceiptMode: establishment.whatsappReceiptMode === 'AUTO' ? 'AUTO' : 'MANUAL',
+    printAccentColor: String(establishment.printAccentColor || '#0f172a').trim(),
+    printFontFamily: (establishment.printFontFamily as PrintFontFamily) || 'MONO',
     updated_at: new Date().toISOString(),
   };
 
@@ -203,6 +262,12 @@ export function resolveHospitalBranding(
       (establishment?.whatsappReceiptMode ?? offlineCache?.whatsappReceiptMode) === 'AUTO'
         ? 'AUTO'
         : 'MANUAL',
+    printAccentColor: String(
+      establishment?.printAccentColor ?? offlineCache?.printAccentColor ?? '#0f172a'
+    ).trim(),
+    printFontFamily:
+      ((establishment?.printFontFamily ?? offlineCache?.printFontFamily) as PrintFontFamily) ||
+      'MONO',
   };
 }
 
@@ -249,6 +314,8 @@ export function useHospitalBranding(
     establishment?.autoPrintOrientation,
     establishment?.whatsappOrientationMode,
     establishment?.whatsappReceiptMode,
+    establishment?.printAccentColor,
+    establishment?.printFontFamily,
   ]);
 
   return resolveHospitalBranding(establishment, cached);

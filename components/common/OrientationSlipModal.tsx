@@ -5,6 +5,8 @@ import jsPDF from 'jspdf';
 import { EstablishmentConfig } from '../../types';
 import { printElementDirectly } from '../../src/utils/print';
 import {
+  getPrintFontCss,
+  hexToRgbTuple,
   ResolvedHospitalBranding,
   resolveHospitalBranding,
   useHospitalBranding,
@@ -100,8 +102,9 @@ export function buildOrientationSlipPdfBase64(
   }
 
   y += 1.5;
-  // Inverted Black Banner
-  doc.setFillColor(0, 0, 0);
+  // Inverted Banner using Hospital Print Accent Color
+  const [ar, ag, ab] = hexToRgbTuple(branding.printAccentColor);
+  doc.setFillColor(ar, ag, ab);
   doc.rect(4, y, 72, 7.5, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
@@ -338,19 +341,32 @@ export const OrientationSlipModal: React.FC<OrientationSlipModalProps> = ({
         <div className="flex-1 overflow-y-auto bg-slate-100 p-3 sm:p-4 flex justify-center items-start">
           <div
             id="thermal-orientation-slip"
-            className="bg-white text-black font-mono text-[10px] shadow-md border border-slate-200 p-2.5 space-y-2 box-border overflow-hidden"
-            style={{ width: '72mm', maxWidth: '100%' }}
+            className="bg-white text-black text-[10px] shadow-md border border-slate-200 p-2.5 space-y-2 box-border overflow-hidden"
+            style={{
+              width: '72mm',
+              maxWidth: '100%',
+              fontFamily: getPrintFontCss(branding.printFontFamily),
+            }}
           >
             {/* 1. Unified Hospital Branding Header */}
             <PrintableHeader branding={branding} variant="THERMAL_80MM" compact />
 
-            {/* 2. Inverted Dark Header Banner */}
-            <div className="bg-black text-white text-center py-1 px-1.5 font-sans font-black text-[10.5px] uppercase tracking-wide leading-tight break-words">
+            {/* 2. Inverted Header Banner */}
+            <div
+              className="text-white text-center py-1 px-1.5 font-black text-[10.5px] uppercase tracking-wide leading-tight break-words"
+              style={{ backgroundColor: branding.printAccentColor || '#0f172a' }}
+            >
               BON D&apos;ORIENTATION — ACCUEIL
             </div>
 
             {/* 3. Prominent Framed Non-Receipt Notice */}
-            <div className="border-2 border-black text-center py-0.5 px-1 font-sans font-black text-[8.5px] uppercase tracking-tight leading-tight break-words">
+            <div
+              className="border-2 text-center py-0.5 px-1 font-black text-[8.5px] uppercase tracking-tight leading-tight break-words"
+              style={{
+                borderColor: branding.printAccentColor || '#0f172a',
+                color: branding.printAccentColor || '#0f172a',
+              }}
+            >
               TICKET DE PARCOURS — NE VAUT PAS REÇU DE PAIEMENT
             </div>
 

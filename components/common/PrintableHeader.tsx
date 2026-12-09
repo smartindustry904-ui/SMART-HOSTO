@@ -1,6 +1,6 @@
 import React from 'react';
 import { Phone, Mail, MapPin, Globe } from 'lucide-react';
-import { ResolvedHospitalBranding } from '../../src/utils/hospitalBranding';
+import { getPrintFontCss, ResolvedHospitalBranding } from '../../src/utils/hospitalBranding';
 
 interface PrintableHeaderProps {
   branding: ResolvedHospitalBranding;
@@ -31,10 +31,15 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
     variant === 'THERMAL_80MM' && branding.thermalLogoMonochrome
       ? { filter: 'grayscale(100%) contrast(220%)' }
       : {};
+  const accentColor = branding.printAccentColor || '#0f172a';
+  const fontFamilyCss = getPrintFontCss(branding.printFontFamily);
 
   if (variant === 'THERMAL_80MM') {
     return (
-      <div className={`w-full max-w-full overflow-hidden text-center ${compact ? 'pb-1.5' : 'pb-2'} border-b border-dashed border-black/60`}>
+      <div
+        className={`w-full max-w-full overflow-hidden text-center ${compact ? 'pb-1.5' : 'pb-2'} border-b border-dashed`}
+        style={{ borderColor: accentColor, fontFamily: fontFamilyCss }}
+      >
         <div className="flex justify-center mb-1">
           {branding.logoSrc ? (
             <img
@@ -44,12 +49,18 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
               className={`${compact ? 'max-h-9 max-w-[38mm]' : 'max-h-11 max-w-[46mm]'} object-contain mx-auto`}
             />
           ) : (
-            <div className="w-9 h-9 mx-auto bg-black text-white rounded-lg flex items-center justify-center font-black text-xs font-sans tracking-tight">
+            <div
+              className="w-9 h-9 mx-auto text-white rounded-lg flex items-center justify-center font-black text-xs tracking-tight"
+              style={{ backgroundColor: accentColor }}
+            >
               {branding.monogram}
             </div>
           )}
         </div>
-        <h2 className={`font-black uppercase tracking-tight font-sans text-black leading-tight break-words ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}>
+        <h2
+          className={`font-black uppercase tracking-tight leading-tight break-words ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}
+          style={{ color: accentColor }}
+        >
           {branding.name}
         </h2>
         {branding.slogan && (
@@ -84,7 +95,10 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
 
   // A4 / A5 Official Header (Logo Top-Left + Facility Registration Details + Right Document Block)
   return (
-    <div className={`flex items-start justify-between border-b-2 border-slate-900 ${compact ? 'pb-3 gap-3' : 'pb-5 gap-6'}`}>
+    <div
+      className={`flex items-start justify-between border-b-2 ${compact ? 'pb-3 gap-3' : 'pb-5 gap-6'}`}
+      style={{ borderColor: accentColor, fontFamily: fontFamilyCss }}
+    >
       <div className="flex items-start gap-3.5 min-w-0">
         {branding.logoSrc ? (
           <div className={`${compact ? 'w-12 h-12 p-1' : 'w-16 h-16 p-1.5'} bg-white border border-slate-200 rounded-xl flex items-center justify-center shrink-0 overflow-hidden`}>
@@ -95,12 +109,18 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
             />
           </div>
         ) : (
-          <div className={`${compact ? 'w-12 h-12 text-sm' : 'w-16 h-16 text-xl'} bg-slate-900 text-white rounded-2xl flex items-center justify-center font-black tracking-tighter shrink-0`}>
+          <div
+            className={`${compact ? 'w-12 h-12 text-sm' : 'w-16 h-16 text-xl'} text-white rounded-2xl flex items-center justify-center font-black tracking-tighter shrink-0`}
+            style={{ backgroundColor: accentColor }}
+          >
             {branding.monogram}
           </div>
         )}
         <div className="min-w-0">
-          <h1 className={`${compact ? 'text-sm' : 'text-xl sm:text-2xl'} font-black uppercase tracking-tight text-slate-900 leading-tight`}>
+          <h1
+            className={`${compact ? 'text-sm' : 'text-xl sm:text-2xl'} font-black uppercase tracking-tight leading-tight`}
+            style={{ color: accentColor }}
+          >
             {branding.name}
           </h1>
           {branding.slogan && (
@@ -146,7 +166,10 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
       {(documentTitle || documentRef || documentDate) && (
         <div className="text-right shrink-0">
           {documentBadge && (
-            <span className={`inline-block ${compact ? 'px-2 py-0.5 text-[8px]' : 'px-3 py-1 text-[10px]'} bg-slate-900 text-white font-black uppercase tracking-widest rounded-lg mb-1.5`}>
+            <span
+              className={`inline-block ${compact ? 'px-2 py-0.5 text-[8px]' : 'px-3 py-1 text-[10px]'} text-white font-black uppercase tracking-widest rounded-lg mb-1.5`}
+              style={{ backgroundColor: accentColor }}
+            >
               {documentBadge}
             </span>
           )}
@@ -156,7 +179,10 @@ export const PrintableHeader: React.FC<PrintableHeaderProps> = ({
             </p>
           )}
           {documentRef && (
-            <p className={`${compact ? 'text-[9.5px]' : 'text-xs'} font-mono font-bold text-blue-600 mt-0.5`}>
+            <p
+              className={`${compact ? 'text-[9.5px]' : 'text-xs'} font-mono font-bold mt-0.5`}
+              style={{ color: accentColor }}
+            >
               N° {documentRef}
             </p>
           )}
