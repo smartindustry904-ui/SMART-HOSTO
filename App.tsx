@@ -33,6 +33,7 @@ import {
   initGlobalOfflineSyncListeners,
   flushOfflineOutbox,
 } from './src/offline/offlineSyncEngine';
+import { OPEN_INPATIENT_FILE_EVENT } from './src/utils/patientAtomicity';
 import { Menu, LogOut, Bell, LayoutDashboard, CheckCircle2, AlertCircle, Info, X, AlertTriangle, CreditCard, ShieldAlert } from 'lucide-react';
 import { useSettings, useHospitalServices } from './hooks/useSettings';
 import { isModuleActiveAndAvailable, isUserAuthorizedForModule } from './src/config/modules';
@@ -169,6 +170,16 @@ const App: React.FC = () => {
 
     return () => window.clearInterval(intervalId);
   }, [user?.id, activeTenantId]);
+
+  // Cross-Module Direct Route: Consultation > Hospi -> Hospitalisation Patient File
+  useEffect(() => {
+    const handleOpenInpatientFile = () => {
+      setActiveInpatientTab('patient_bed');
+      setCurrentModule(Role.INPATIENT);
+    };
+    window.addEventListener(OPEN_INPATIENT_FILE_EVENT, handleOpenInpatientFile);
+    return () => window.removeEventListener(OPEN_INPATIENT_FILE_EVENT, handleOpenInpatientFile);
+  }, []);
 
   const isUserSuperAdmin = (u: any): boolean => {
     if (!u) return false;

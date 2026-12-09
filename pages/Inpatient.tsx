@@ -19,6 +19,11 @@ import { StayHistoryTab } from './inpatient/StayHistoryTab';
 import { BedAdmissionModal } from './inpatient/BedAdmissionModal';
 import { BedDischargeModal } from './inpatient/BedDischargeModal';
 import { useSettings } from '../hooks/useSettings';
+import {
+  OPEN_INPATIENT_FILE_EVENT,
+  OPEN_INPATIENT_STORAGE_KEY,
+  reconcileHospitalisationSplitBrain,
+} from '../src/utils/patientAtomicity';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { isBedLibre, isBedOccupe } from '../src/utils/hospitalisation';
 
@@ -81,6 +86,47 @@ const Inpatient: React.FC<InpatientProps> = ({
 
   const [isDischargeModalOpen, setIsDischargeModalOpen] = useState(false);
   const [bedForDischarge, setBedForDischarge] = useState<Bed | null>(null);
+
+  // Reconcile any split-brain inpatient records on mount so counts match Consultation 1:1
+  useEffect(() => {
+    if (activeTenantId) {
+      reconcileHospitalisationSplitBrain(activeTenantId).catch(() => {});
+    }
+  }, [activeTenantId]);
+
+  // Direct Deep-Link Handler: open specific patient's active bed workspace when routed from Consultation > Hospi
+  useEffect(() => {
+    const tryOpenPendingTarget = () => {
+      try {
+        const raw = sessionStorage.getItem(OPEN_INPATIENT_STORAGE_KEY);
+        if (!raw || beds.length === 0) return;
+        const target = JSON.parse(raw) as {
+          visite_id?: string;
+          patientId?: string;
+          bedId?: string;
+          recordId?: string;
+        };
+        const matchedBed = beds.find(
+          (b) =>
+            isBedOccupe(b.status) &&
+            ((target.bedId && b.id === target.bedId) ||
+              (target.visite_id && (b as any).visite_id === target.visite_id) ||
+              (target.patientId && (b.currentPatientId === target.patientId || (b as any).patientId === target.patientId)))
+        );
+        if (matchedBed) {
+          sessionStorage.removeItem(OPEN_INPATIENT_STORAGE_KEY);
+          setActiveBedForWorkspace(matchedBed);
+          handleTabChange('patient_bed');
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    };
+
+    tryOpenPendingTarget();
+    window.addEventListener(OPEN_INPATIENT_FILE_EVENT, tryOpenPendingTarget);
+    return () => window.removeEventListener(OPEN_INPATIENT_FILE_EVENT, tryOpenPendingTarget);
+  }, [beds]);
 
   // Listen to Beds
   useEffect(() => {

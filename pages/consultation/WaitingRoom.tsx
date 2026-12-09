@@ -10,6 +10,7 @@ interface WaitingRoomProps {
   hospitalizedQueue?: any[];
   paymentRequests?: any[];
   onStartConsultation: (patient: any) => void;
+  onOpenInpatientFile?: (patient: any) => void;
   onCancelPatient?: (patient: any, reason: string) => void;
   onReorientPatient?: (patient: any, targetService: string) => void;
   onResumeConsultation?: (patient: any) => void;
@@ -25,6 +26,7 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
   hospitalizedQueue = [],
   paymentRequests = [],
   onStartConsultation,
+  onOpenInpatientFile,
   onCancelPatient,
   onReorientPatient,
   onResumeConsultation,
@@ -478,41 +480,50 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
                     </div>
                   </div>
 
-                  <h3 className="text-lg font-black mb-1 text-slate-900 truncate tracking-tight">{p.lastName} {p.firstName}</h3>
-                  <p className="text-xs text-slate-500 font-medium mb-3.5">{p.age} ans • {p.gender === 'M' ? 'Masculin' : 'Féminin'}</p>
-
-                  <div className="bg-slate-50/90 rounded-2xl p-3 mb-3.5 border border-slate-100 shadow-2xs">
-                    <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Motif d'hospitalisation</p>
-                    <p className="text-xs font-bold text-slate-700 mb-2 truncate">{p.motif}</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="bg-blue-50 text-blue-600 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border border-blue-100">
-                        Admis: {p.time}
+                  <h3 className="text-lg font-black mb-1 text-slate-900 truncate tracking-tight">
+                    {p.patientName || `${p.lastName || ''} ${p.firstName || ''}`.trim()}
+                  </h3>
+                  <p className="text-xs text-slate-600 font-semibold mb-3 flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">
+                      <BedDouble size={11} /> {p.locationLabel || `${p.roomName || 'Chambre'} — ${p.bedName || 'Lit'}`}
+                    </span>
+                    {p.roomStandard && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+                        {p.roomStandard}
                       </span>
-                    </div>
-                  </div>
+                    )}
+                  </p>
 
-                  <div className="grid grid-cols-3 gap-2 mb-4">
-                    <div className="bg-slate-50/90 p-2 rounded-xl text-center border border-slate-100 shadow-2xs">
-                      <p className="text-[8px] font-black text-slate-400 uppercase">T°</p>
-                      <p className="text-xs font-black text-rose-600">{p.vitals?.temp || '--'}°C</p>
+                  <div className="bg-slate-50/90 rounded-2xl p-3 mb-3.5 border border-slate-200/80 shadow-2xs space-y-2">
+                    <div>
+                      <p className="text-[9px] font-black text-slate-400 uppercase mb-0.5">Date &amp; heure d&apos;hospitalisation</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-lg text-[10px] font-black border border-blue-200">
+                          {p.formattedAdmissionDate || `Admis : ${p.time || '--:--'}`}
+                        </span>
+                        {p.durationLabel && (
+                          <span className="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-lg text-[10px] font-black border border-emerald-200">
+                            Séjour : {p.durationLabel}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="bg-slate-50/90 p-2 rounded-xl text-center border border-slate-100 shadow-2xs">
-                      <p className="text-[8px] font-black text-slate-400 uppercase">TA</p>
-                      <p className="text-xs font-black text-slate-900">{p.vitals?.bp || '--'}</p>
-                    </div>
-                    <div className="bg-slate-50/90 p-2 rounded-xl text-center border border-slate-100 shadow-2xs">
-                      <p className="text-[8px] font-black text-slate-400 uppercase">Pouls</p>
-                      <p className="text-xs font-black text-emerald-600">{p.vitals?.pulse || '--'} bpm</p>
+                    <div className="pt-1.5 border-t border-slate-200/70">
+                      <p className="text-[9px] font-black text-slate-400 uppercase mb-0.5">Motif &amp; Médecin traitant</p>
+                      <p className="text-xs font-bold text-slate-800 truncate">{p.motif || 'Hospitalisation'}</p>
+                      <p className="text-[11px] font-semibold text-slate-500 truncate mt-0.5">
+                        Médecin : <strong className="text-slate-700">{p.attendingDoctor || 'Médecin traitant'}</strong>
+                      </p>
                     </div>
                   </div>
                 </div>
 
                 <div className="pt-3.5 border-t border-slate-100">
                   <button 
-                    onClick={() => onStartConsultation(p)}
-                    className="w-full bg-slate-900 text-white px-4 py-3 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-blue-600 transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-blue-600/25 cursor-pointer"
+                    onClick={() => (onOpenInpatientFile ? onOpenInpatientFile(p) : onStartConsultation(p))}
+                    className="w-full bg-blue-600 text-white px-4 py-3 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-blue-700 transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-blue-600/25 cursor-pointer"
                   >
-                    Visite médicale <ChevronRight size={14} />
+                    Ouvrir le dossier / Suivi Hospi <ChevronRight size={14} />
                   </button>
                 </div>
               </div>

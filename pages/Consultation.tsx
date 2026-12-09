@@ -38,6 +38,12 @@ import {
 import { findActiveVisitForPatient, flagActiveVisitForUrgences } from '../src/utils/visitCycle';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { getApiUrl } from '../src/utils/apiConfig';
+import {
+  atomicSyncPatientTransferToHospitalisation,
+  navigateToInpatientPatientFile,
+  reconcileHospitalisationSplitBrain,
+  subscribeUnifiedActiveHospitalisations,
+} from '../src/utils/patientAtomicity';
 
 interface ConsultationProps {
   user?: UserType;
@@ -353,62 +359,14 @@ const Consultation: React.FC<ConsultationProps> = ({
     return () => unsubscribe();
   }, [activeTenantId]);
 
-  // Listen to hospitalized patients from Inpatient module (Strict multi-tenant isolation)
+  // Unified Hospitalised Patients Source (100% identical to Hospitalisation module — eliminates 5-vs-1 split-brain!)
   useEffect(() => {
-    const q = query(collection(db, 'inpatient_records'), where('status', '==', 'admitted'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs
-        .filter(doc => belongsToTenant(doc.data(), activeTenantId))
-        .map(doc => {
-          const data = doc.data();
-          return {
-            ...data,
-            id: data.patientId || doc.id,
-            lastName: data.patientName?.split(' ')[0] || 'Patient',
-            firstName: data.patientName?.split(' ').slice(1).join(' ') || '',
-            sourceModule: 'Inpatient',
-            hospitalizedOrigin: 'Hospitalisation',
-            priority: data.priority === 'Haute' ? 'critique' : (data.priority === 'Moyenne' ? 'urgent' : 'normal'),
-            time: data.admissionDate ? new Date(data.admissionDate).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--:--',
-            motif: data.motif || 'Suivi Hospitalisation',
-            status: 'waiting' // Treat as waiting for doctor visit
-          };
-        });
-      setHospitalizedPatients(prev => {
-        const otherHosp = prev.filter(p => p.sourceModule !== 'Inpatient');
-        return [...otherHosp, ...list];
-      });
+    if (!activeTenantId) return;
+    reconcileHospitalisationSplitBrain(activeTenantId).catch(() => {});
+    const unsubUnified = subscribeUnifiedActiveHospitalisations(activeTenantId, (records) => {
+      setHospitalizedPatients(records);
     });
-    return () => unsubscribe();
-  }, [activeTenantId]);
-
-  // Listen to hospitalized patients from Maternity module (Strict multi-tenant isolation)
-  useEffect(() => {
-    const q = query(collection(db, 'maternity_admissions'), where('status', '==', 'ADMITTED'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs
-        .filter(doc => belongsToTenant(doc.data(), activeTenantId))
-        .map(doc => {
-          const data = doc.data();
-          return {
-            ...data,
-            id: data.patientId || doc.id,
-            lastName: data.patientName?.split(' ')[0] || 'Patiente',
-            firstName: data.patientName?.split(' ').slice(1).join(' ') || '',
-            sourceModule: 'Maternity',
-            hospitalizedOrigin: 'Maternité',
-            priority: 'normal',
-            time: data.admittedAt ? new Date(data.admittedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--:--',
-            motif: data.stage || 'Suivi Maternité',
-            status: 'waiting'
-          };
-        });
-      setHospitalizedPatients(prev => {
-        const otherHosp = prev.filter(p => p.sourceModule !== 'Maternity');
-        return [...otherHosp, ...list];
-      });
-    });
-    return () => unsubscribe();
+    return () => unsubUnified();
   }, [activeTenantId]);
 
   // Listen to active patient's appointments
@@ -2467,6 +2425,19 @@ const Consultation: React.FC<ConsultationProps> = ({
 
       await batch.commit();
 
+      // Atomic Patient-Location State Machine: update visite.service_actuel = 'HOSPITALISATION' & clear Consultation queue
+      await atomicSyncPatientTransferToHospitalisation({
+        tenantId: activeTenantId,
+        visite_id: (activePatient as any).visite_id,
+        patientId: activePatient.id,
+        patientName: `${activePatient.lastName} ${activePatient.firstName}`.trim(),
+        bedId: directAdmissionForm.bedId,
+        roomName: selectedRoomObj?.name,
+        bedName: selectedBedObj?.name,
+        user,
+        establishment,
+      });
+
       setShowDirectAdmissionModal(false);
       setIsCurrentlyHospitalized(true);
 
@@ -2717,8 +2688,17 @@ const Consultation: React.FC<ConsultationProps> = ({
     return p.status === 'waiting';
   });
 
+  // Strict Patient Atomicity: exclude patients currently occupying an active Hospitalisation bed
+  const hospitalizedPatientIds = new Set(
+    (hospitalizedPatients || [])
+      .flatMap((h: any) => [h.patientId, h.dmeId, h.id].filter(Boolean))
+      .map((x: any) => String(x))
+  );
+
   const uniqueWaitingMap = new Map<string, any>();
   rawWaiting.forEach(p => {
+    const pIds = [p.patientId, p.dmeId, p.id].filter(Boolean).map((x: any) => String(x));
+    if (pIds.some(pid => hospitalizedPatientIds.has(pid))) return;
     const key = p.queueDocId || p.id;
     if (key && !uniqueWaitingMap.has(key)) {
       uniqueWaitingMap.set(key, p);
@@ -2896,6 +2876,14 @@ const Consultation: React.FC<ConsultationProps> = ({
               hospitalizedQueue={hospitalizedPatients}
               paymentRequests={paymentRequests}
               onStartConsultation={handleStartConsultation} 
+              onOpenInpatientFile={(p) =>
+                navigateToInpatientPatientFile({
+                  visite_id: p.visite_id,
+                  patientId: p.patientId || p.id,
+                  bedId: p.bedId,
+                  recordId: p.inpatientRecordId || p.id,
+                })
+              }
               onCancelPatient={handleCancelPatient}
               onReorientPatient={handleReorientPatient}
               onResumeConsultation={(p) => {

@@ -14,6 +14,7 @@ import { EstablishmentConfig, PaymentRequest, User } from '../../types';
 import { belongsToTenant, getActiveTenantId, stampTenantData } from './tenant';
 
 export type VisitCycleStatus = 'ACTIF' | 'CLOTURE';
+export type VisitLocationStage = 'ACCUEIL' | 'CONSULTATION' | 'URGENCES' | 'HOSPITALISATION' | 'MATERNITE' | 'SORTI';
 
 export interface VisitDestination {
   service: string;
@@ -33,6 +34,9 @@ export interface VisitCycle {
   dmeId?: string;
   patientName: string;
   status: VisitCycleStatus;
+  service_actuel?: VisitLocationStage;
+  current_stage?: VisitLocationStage;
+  locationBadge?: string;
   openedAt: string;
   openedDate: string;
   openedTime: string;
@@ -257,12 +261,54 @@ export async function closeVisitCycle(params: {
       ) {
         await updateDoc(doc(db, 'visites', d.id), {
           status: 'CLOTURE',
+          service_actuel: 'SORTI',
+          current_stage: 'SORTI',
           closedAt: nowIso,
           closedBy: params.closedBy || 'Sortie Admin',
           dischargeId: params.dischargeId || '',
         });
         closedIds.push(d.id);
       }
+    }
+  }
+
+  // Atomic Discharge Sync: close any active inpatient_records & free occupied beds for the discharged patient
+  if (cleanIds.length > 0) {
+    try {
+      const [recSnap, bedsSnap] = await Promise.all([
+        getDocs(collection(db, 'inpatient_records')),
+        getDocs(collection(db, 'beds')),
+      ]);
+      for (const rDoc of recSnap.docs) {
+        const r = rDoc.data() as any;
+        if (activeTenant && !belongsToTenant(r, activeTenant)) continue;
+        const st = String(r.statut || r.status || '').toUpperCase();
+        if ((st === 'ADMITTED' || st === 'EN_COURS') && (cleanIds.includes(r.patientId) || (r.dmeId && cleanIds.includes(r.dmeId)))) {
+          await updateDoc(doc(db, 'inpatient_records', rDoc.id), {
+            status: 'discharged',
+            statut: 'TERMINE',
+            date_sortie: nowIso,
+            dischargedBy: params.closedBy || 'Sortie Admin',
+          });
+        }
+      }
+      for (const bDoc of bedsSnap.docs) {
+        const b = bDoc.data() as any;
+        if (activeTenant && !belongsToTenant(b, activeTenant)) continue;
+        const pId = b.currentPatientId || b.patientId;
+        if (pId && cleanIds.includes(pId)) {
+          await updateDoc(doc(db, 'beds', bDoc.id), {
+            status: 'LIBRE',
+            currentPatientId: null,
+            currentPatientName: null,
+            currentRecordId: null,
+            visite_id: null,
+            updatedAt: nowIso,
+          });
+        }
+      }
+    } catch {
+      // Non-blocking fallback
     }
   }
 
