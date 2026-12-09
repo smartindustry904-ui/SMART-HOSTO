@@ -1482,11 +1482,18 @@ async function synthesizeSpeechAudio(
   return null;
 }
 
-function withFastTimeout<T>(promise: Promise<T>, ms = 1800): Promise<T> {
+function withFastTimeout<T>(promise: Promise<T>, ms = 4500): Promise<T> {
+  // Enforce a safe cold-start floor so Cloud Run cold starts never trigger false Firestore timeouts
+  const effectiveMs = Math.max(ms, 4500);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('firestore_timeout')), ms))
-  ]);
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('firestore_timeout')), effectiveMs);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 export function normalizePhone(phone: string): string {
@@ -5493,16 +5500,38 @@ app.get(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
 });
 
 // 2. Meta WhatsApp Cloud API Incoming Messages Webhook (POST)
-app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
-  try {
-    const body = req.body;
-    if (body?.object !== 'whatsapp_business_account') {
-      return res.status(404).json({ error: 'NOT_WHATSAPP_EVENT' });
+// In-memory webhook message ID deduplicator (prevents duplicate AI replies on Meta retries)
+const processedWebhookMsgIds = new Map<string, number>();
+function markWebhookMessageProcessed(msgId?: string): boolean {
+  if (!msgId) return true;
+  const now = Date.now();
+  if (processedWebhookMsgIds.size > 400) {
+    for (const [k, ts] of processedWebhookMsgIds.entries()) {
+      if (now - ts > 10 * 60 * 1000) processedWebhookMsgIds.delete(k);
     }
+  }
+  if (processedWebhookMsgIds.has(msgId)) return false;
+  processedWebhookMsgIds.set(msgId, now);
+  return true;
+}
 
-    // Acknowledge receipt immediately to Meta Cloud API
-    res.status(200).send('EVENT_RECEIVED');
+app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
+  const body = req.body;
+  if (body?.object !== 'whatsapp_business_account') {
+    return res.status(404).json({ error: 'NOT_WHATSAPP_EVENT' });
+  }
 
+  // IMPORTANT FOR CLOUD RUN: Keep the HTTP response open while processing so Cloud Run
+  // keeps 100% CPU allocated (preventing post-response CPU throttling & Firestore timeouts).
+  // Safety flush at 17s guarantees Meta always receives 200 OK well inside its 20s timeout.
+  const ackMeta = () => {
+    if (!res.headersSent) {
+      res.status(200).send('EVENT_RECEIVED');
+    }
+  };
+  const safetyAckTimer = setTimeout(ackMeta, 17000);
+
+  try {
     const config = await getWhatsAppConfig();
     if (!config.enabled) return;
 
@@ -5609,6 +5638,10 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
         }
 
         for (const msg of messages) {
+          if (msg?.id && !markWebhookMessageProcessed(String(msg.id))) {
+            console.log(`[WhatsApp Webhook] Skipping already-processed message ${msg.id}`);
+            continue;
+          }
           const fromPhone = String(msg.from || '');
           const contactName = contacts[0]?.profile?.name || 'Personnel';
           let textBody = '';
@@ -5950,6 +5983,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
     }
   } catch (err) {
     console.error('Error processing WhatsApp webhook:', err);
+  } finally {
+    clearTimeout(safetyAckTimer);
+    ackMeta();
   }
 });
 
