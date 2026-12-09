@@ -33,6 +33,26 @@ export interface OfflineSyncMeta {
   updated_at: string;
 }
 
+export interface OfflineHospitalBrandingRow {
+  hospital_id: string;
+  name: string;
+  slogan?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  taxId?: string;
+  city?: string;
+  country?: string;
+  website?: string;
+  bankInfo?: string;
+  invoiceFooter?: string;
+  logo_url?: string;
+  logo_base64?: string;
+  thermalLogoMonochrome?: boolean;
+  autoPrintOrientation?: boolean;
+  updated_at: string;
+}
+
 export class SmartHostoOfflineDB extends Dexie {
   patients!: Table<OfflineEntityRow, string>;
   visites!: Table<OfflineEntityRow, string>;
@@ -47,6 +67,7 @@ export class SmartHostoOfflineDB extends Dexie {
   soins_planning!: Table<OfflineEntityRow, string>;
   labo_demandes!: Table<OfflineEntityRow, string>;
   user_permissions!: Table<OfflineEntityRow, string>;
+  hospital_branding!: Table<OfflineHospitalBrandingRow, string>;
   offline_outbox!: Table<OfflineOutboxRecord, number>;
   sync_meta!: Table<OfflineSyncMeta, string>;
 
@@ -68,6 +89,9 @@ export class SmartHostoOfflineDB extends Dexie {
       user_permissions: '&pk, id, hospital_id, source_collection, updated_at',
       offline_outbox: '++seq, &mutation_id, hospital_id, status, created_at',
       sync_meta: '&key, updated_at',
+    });
+    this.version(2).stores({
+      hospital_branding: '&hospital_id, updated_at',
     });
   }
 }

@@ -34,6 +34,7 @@ import {
   flushOfflineOutbox,
 } from './src/offline/offlineSyncEngine';
 import { OPEN_INPATIENT_FILE_EVENT } from './src/utils/patientAtomicity';
+import { saveHospitalBrandingOffline } from './src/utils/hospitalBranding';
 import { Menu, LogOut, Bell, LayoutDashboard, CheckCircle2, AlertCircle, Info, X, AlertTriangle, CreditCard, ShieldAlert } from 'lucide-react';
 import { useSettings, useHospitalServices } from './hooks/useSettings';
 import { isModuleActiveAndAvailable, isUserAuthorizedForModule } from './src/config/modules';
@@ -149,6 +150,11 @@ const App: React.FC = () => {
   useEffect(() => {
     initGlobalOfflineSyncListeners();
     if (!user || !activeTenantId) return;
+
+    // Sync hospital branding (logo_base64, metadata, footer) into IndexedDB for offline printing
+    if (establishment?.name) {
+      saveHospitalBrandingOffline(activeTenantId, establishment);
+    }
 
     // Ask Service Worker to precache all built module bundles in background
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {

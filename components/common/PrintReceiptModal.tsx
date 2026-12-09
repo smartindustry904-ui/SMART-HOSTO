@@ -5,6 +5,8 @@ import { EstablishmentConfig } from '../../types';
 import { printElementDirectly } from '../../src/utils/print';
 import { getApiUrl } from '../../src/utils/apiConfig';
 import { WhatsAppDocumentModal } from './WhatsAppDocumentModal';
+import { PrintableHeader } from './PrintableHeader';
+import { resolveHospitalBranding, useHospitalBranding } from '../../src/utils/hospitalBranding';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -13,25 +15,53 @@ const buildReceiptPdfDoc = (
   establishment: EstablishmentConfig,
   currency: string
 ): jsPDF => {
+  const branding = resolveHospitalBranding(establishment);
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4'
   });
 
-  // 1. Establishment Header Banner
+  // 1. Establishment Header Banner (with Hospital Logo if uploaded)
   doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(0, 0, 210, 24, 'F');
+  doc.rect(0, 0, 210, 28, 'F');
+  let titleX = 15;
+  if (branding.logoSrc && /^data:image\/(png|jpeg|jpg|webp)/i.test(branding.logoSrc)) {
+    try {
+      const fmt = /jpeg|jpg/i.test(branding.logoSrc) ? 'JPEG' : 'PNG';
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(14, 5, 18, 18, 2, 2, 'F');
+      doc.addImage(branding.logoSrc, fmt, 15.5, 6.5, 15, 15);
+      titleX = 36;
+    } catch {
+      // Fallback to text-only header if image format unsupported by jsPDF
+    }
+  }
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(establishment?.name || 'SMART-HOSTO SIH', 15, 16);
+  doc.setFontSize(13.5);
+  doc.text(branding.name || 'SMART-HOSTO SIH', titleX, 13);
+  if (branding.slogan) {
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(203, 213, 225);
+    doc.text(branding.slogan.slice(0, 65), titleX, 18.5);
+  }
+  if (branding.taxId) {
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(148, 163, 184);
+    doc.text(branding.taxId.slice(0, 65), titleX, 23.5);
+  }
 
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(203, 213, 225); // slate-300
-  doc.text(`Tél: ${establishment?.phone || '+237 600 000 000'}`, 140, 11);
-  doc.text(establishment?.address || 'Hôpital Général', 140, 16);
+  doc.text(`Tél: ${branding.phone || '+237 600 000 000'}`, 196, 11, { align: 'right' });
+  doc.text((branding.address || 'Hôpital Général').slice(0, 46), 196, 16.5, { align: 'right' });
+  if (branding.email) {
+    doc.text(branding.email.slice(0, 46), 196, 22, { align: 'right' });
+  }
 
   // 2. Receipt Title & Reference
   doc.setTextColor(15, 23, 42);
@@ -121,11 +151,12 @@ const buildReceiptPdfDoc = (
     doc.text(`${receipt.changeGiven.toLocaleString('fr-FR')} ${currency}`, 190, finalY + 24, { align: 'right' });
   }
 
-  // 6. Security & Legal notice
+  // 6. Security & Custom Hospital Footer
   doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(branding.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.', 15, 278);
   doc.setTextColor(148, 163, 184);
-  doc.text('Ce reçu constitue une preuve officielle de paiement certifiée et enregistrée dans le système SMART-HOSTO.', 15, 280);
-  doc.text('En cas de réclamation, veuillez présenter ce document au bureau de facturation.', 15, 285);
+  doc.text('Ce reçu constitue une preuve officielle de paiement certifiée et enregistrée dans le système SMART-HOSTO.', 15, 283);
 
   return doc;
 };
@@ -188,6 +219,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
 }) => {
   const defaultFormat = initialFormat || establishment.receiptFormat || 'THERMAL_80MM';
   const [selectedFormat, setSelectedFormat] = useState<'THERMAL_80MM' | 'A4'>(defaultFormat);
+  const branding = useHospitalBranding(establishment);
 
   const currency = establishment.currency || 'FCFA';
 
@@ -427,31 +459,18 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           {selectedFormat === 'THERMAL_80MM' && (
             <div 
               id="thermal-receipt"
-              className="bg-white p-4 sm:p-5 text-slate-900 font-mono text-xs w-full max-w-[80mm] space-y-3"
-              style={{ width: '80mm', maxWidth: '100%', margin: '0 auto' }}
+              className="bg-white p-4 sm:p-5 text-slate-900 font-mono text-xs w-full max-w-[72mm] space-y-3"
+              style={{ width: '72mm', maxWidth: '100%', margin: '0 auto' }}
             >
-              {/* Header */}
-              <div className="text-center pb-2 border-b border-dashed border-slate-300">
-                <div className="w-10 h-10 mx-auto mb-1 bg-slate-900 text-white rounded-xl flex items-center justify-center font-black text-xs font-sans">
-                  {establishment.logo || 'SH'}
-                </div>
-                <h2 className="font-black text-sm uppercase tracking-wide font-sans">{establishment.name}</h2>
-                <p className="text-[10px] text-slate-600">{establishment.address}</p>
-                <p className="text-[10px] text-slate-600">Tél: {establishment.phone}</p>
-                {establishment.slogan && (
-                  <p className="text-[9px] italic text-slate-500 mt-1 font-sans">"{establishment.slogan}"</p>
-                )}
-                {establishment.taxId && (
-                  <p className="text-[8px] text-slate-400 mt-0.5">{establishment.taxId}</p>
-                )}
-              </div>
+              {/* Unified Hospital Branding Header (Logo + Name + Address + Phone + NIU) */}
+              <PrintableHeader branding={branding} variant="THERMAL_80MM" />
 
               {/* Receipt Title */}
-              <div className="text-center py-1 bg-slate-50 border-y border-dashed border-slate-300">
-                <p className="font-black text-xs uppercase tracking-wider">
-                  {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'TICKET D\'ADMISSION' : 'REÇU DE CAISSE')}
+              <div className="text-center py-1.5 bg-slate-50 border-y border-dashed border-slate-400">
+                <p className="font-black text-xs uppercase tracking-wider text-slate-900">
+                  {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'TICKET D\'ADMISSION' : 'REÇU DE PAIEMENT — CAISSE')}
                 </p>
-                <p className="text-[9.5px] font-bold text-slate-500">N° {receipt.id}</p>
+                <p className="text-[9.5px] font-bold text-slate-600">N° {receipt.id}</p>
               </div>
 
               {/* Patient & Date Meta */}
@@ -575,7 +594,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                 <p className="font-bold uppercase tracking-wider text-slate-700">
                   {receipt.isPaid !== false ? '✓ ACQUITTÉ & CERTIFIÉ' : 'EN ATTENTE DE RÈGLEMENT'}
                 </p>
-                <p>{receipt.footer || establishment.invoiceFooter || 'Merci pour votre confiance.'}</p>
+                <p>{receipt.footer || branding.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}</p>
                 <p className="text-[8px] text-slate-400 font-mono">Imprimé via SmartHosto SIH • {new Date().toLocaleTimeString('fr-FR')}</p>
               </div>
             </div>
@@ -589,35 +608,20 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               id="a4-receipt"
               className="bg-white p-6 sm:p-10 shadow-sm border border-slate-200 rounded-2xl text-slate-900 w-full max-w-full space-y-6 font-sans"
             >
-              {/* A4 Official Hospital Header */}
-              <div className="flex items-start justify-between border-b-2 border-slate-900 pb-6 gap-6">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-slate-900 text-white rounded-2xl flex items-center justify-center font-black text-xl tracking-tighter shrink-0 shadow-sm">
-                    {establishment.logo || 'SH'}
-                  </div>
-                  <div>
-                    <h1 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-900">
-                      {establishment.name}
-                    </h1>
-                    <p className="text-xs font-semibold text-slate-600 mt-0.5">{establishment.address}</p>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
-                      <span className="flex items-center gap-1"><Phone size={12} /> {establishment.phone}</span>
-                      {establishment.email && <span className="flex items-center gap-1"><Mail size={12} /> {establishment.email}</span>}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <span className="inline-block px-3 py-1 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded-lg mb-2">
-                    DOCUMENT OFFICIEL
-                  </span>
-                  <p className="text-lg font-black text-slate-900">
-                    {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'FICHE D\'ORIENTATION & ADMISSION' : 'REÇU DE PAIEMENT & FACTURE')}
-                  </p>
-                  <p className="text-xs font-mono font-bold text-blue-600 mt-0.5">N° {receipt.id}</p>
-                  <p className="text-xs text-slate-500 font-medium">{receipt.date} {receipt.time ? `• ${receipt.time}` : ''}</p>
-                </div>
-              </div>
+              {/* A4 Official Hospital Header (Unified Logo Top-Left + Facility Registration Details) */}
+              <PrintableHeader
+                branding={branding}
+                variant="A4"
+                documentBadge="DOCUMENT OFFICIEL"
+                documentTitle={
+                  receipt.title ||
+                  (receipt.type === 'TICKET_ADMISSION'
+                    ? "FICHE D'ORIENTATION & ADMISSION"
+                    : 'REÇU DE PAIEMENT & FACTURE')
+                }
+                documentRef={receipt.id}
+                documentDate={`${receipt.date}${receipt.time ? ` • ${receipt.time}` : ''}`}
+              />
 
               {/* Bilateral Information Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

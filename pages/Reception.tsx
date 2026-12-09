@@ -19,6 +19,7 @@ import { useCustomRoles } from '../hooks/useCustomRoles';
 import { getUserModulePermissions, isUserAuthorizedForModule } from '../src/config/modules';
 import { Avatar } from '../components/common/Avatar';
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
+import { OrientationSlipModal, OrientationSlipData } from '../components/common/OrientationSlipModal';
 import {
   openVisitCycle,
   appendDestinationToVisitCycle,
@@ -1113,6 +1114,15 @@ const Reception: React.FC<ReceptionProps> = ({
   const [showUpsell, setShowUpsell] = useState(false);
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [showProforma, setShowProforma] = useState(false);
+  const [showOrientationSlip, setShowOrientationSlip] = useState(false);
+  const [orientationSlipData, setOrientationSlipData] = useState<OrientationSlipData | null>(null);
+  const [autoPrintOrientation, setAutoPrintOrientation] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('smarthosto_auto_print_orientation');
+      if (saved !== null) return saved === '1';
+    } catch {}
+    return Boolean(establishment.autoPrintOrientation);
+  });
   const [selectedTxForProforma, setSelectedTxForProforma] = useState<any>(null);
   const [showLabExamForm, setShowLabExamForm] = useState(false);
   const [isLabExamEnabled, setIsLabExamEnabled] = useState(false);
@@ -3069,11 +3079,63 @@ const Reception: React.FC<ReceptionProps> = ({
         setGlobalWaitingQueue(prev => [queueEntry, ...prev.filter(q => q.id !== queueEntry.id)]);
       }
 
-      // Set selectedTxForProforma for the summary screen ticket view
+      // Set selectedTxForProforma & build distinct 80mm Bon d'Orientation (non-financial)
+      const nowAdm = new Date();
+      const dd = String(nowAdm.getDate()).padStart(2, '0');
+      const mm = String(nowAdm.getMonth() + 1).padStart(2, '0');
+      const yyyy = nowAdm.getFullYear();
+      const hh = String(nowAdm.getHours()).padStart(2, '0');
+      const min = String(nowAdm.getMinutes()).padStart(2, '0');
+      const nextQueueNum = String((todaysRequests?.length || 0) + 1).padStart(2, '0');
+      const resolvedDestLabel = isMaternityService
+        ? 'MATERNITÉ'
+        : isSoinRecourse
+        ? 'SOINS INFIRMIERS'
+        : isLabRecourse
+        ? 'LABORATOIRE'
+        : /urgence/i.test(String(targetService || ''))
+        ? 'URGENCES'
+        : String(targetService || 'CONSULTATION').toUpperCase();
+
+      const partnerDisplayName =
+        (finalPatient as any)?.partenaire_nom ||
+        (createdRequest as any)?.partenaire_nom ||
+        (createdRequest as any)?.insuranceName ||
+        '';
+      const partnerCard =
+        (finalPatient as any)?.partenaire_matricule ||
+        (createdRequest as any)?.partenaire_matricule ||
+        '';
+      const partnerCovered =
+        Boolean(partnerDisplayName) &&
+        ((createdRequest as any)?.mode_avantage === 'PRISE_EN_CHARGE' || Number(totalToPay) <= 0);
+
+      const slipPayload: OrientationSlipData = {
+        visiteId: visitDocRef.id,
+        queueNumber: nextQueueNum,
+        serviceDestinataire: resolvedDestLabel,
+        patientName: `${finalPatient.lastName || ''} ${finalPatient.firstName || ''}`.trim() || 'Patient',
+        dmeNumber: finalPatient.dmeNumber || finalPatient.id,
+        partnerName: partnerDisplayName || undefined,
+        partnerCardNumber: partnerCard || undefined,
+        admissionDateTime: `${dd}/${mm}/${yyyy} à ${hh}:${min}`,
+        agentAccueil: user?.name || user?.username || 'Agent Accueil',
+        billingStatusTag: partnerCovered
+          ? 'COUVERT_PARTENAIRE'
+          : Number(totalToPay) <= 0
+          ? 'ACQUITTE_OU_GRATUIT'
+          : 'A_REGLER_CAISSE',
+        motifLabel: selectedMotif?.label || (typeof visitMotif === 'string' ? visitMotif : undefined),
+      };
+
+      setOrientationSlipData(slipPayload);
       setSelectedTxForProforma(createdRequest);
       setSelectedHistoryDate(todayStr);
       setStep('summary');
       setIsSaving(false);
+      if (autoPrintOrientation) {
+        setShowOrientationSlip(true);
+      }
 
       // Live trigger notifications toast immediately
       const toastMsg = isMaternityService
@@ -3445,6 +3507,16 @@ const Reception: React.FC<ReceptionProps> = ({
 
   return (
     <div className={`h-screen md:h-[calc(100vh-8px)] flex flex-col overflow-hidden p-3 sm:p-5 font-sans ${theme === 'dark' ? 'bg-transparent text-zinc-100' : 'bg-transparent text-slate-900'}`}>
+      {/* MODAL BON D'ORIENTATION THERMIQUE 80mm (Distinct des Reçus de Caisse) */}
+      {showOrientationSlip && orientationSlipData && (
+        <OrientationSlipModal
+          data={orientationSlipData}
+          establishment={establishment}
+          autoPrint={autoPrintOrientation}
+          onClose={() => setShowOrientationSlip(false)}
+        />
+      )}
+
       {/* MODAL PRO-FORMA / TICKET D'ADMISSION IMPRIMABLE (Dual format: Supermarché 80mm & A4 Standard) */}
       {showProforma && selectedTxForProforma && (
         <PrintReceiptModal
@@ -5086,16 +5158,35 @@ const Reception: React.FC<ReceptionProps> = ({
                 <p className="text-slate-500 text-xs sm:text-sm font-medium mb-6 max-w-md mx-auto">
                   La Fiche d'Orientation a été générée. Le patient peut maintenant régler à la <strong>Caisse centrale</strong> puis se présenter aux <strong>Soins Infirmiers (Triage)</strong> pour la prise des constantes avant sa consultation.
                 </p>
-                <div className="flex flex-col sm:flex-row gap-3 justify-center max-w-md mx-auto">
+                <div className="flex flex-col sm:flex-row gap-3 justify-center max-w-xl mx-auto">
                    <button
-                     onClick={() => setShowProforma(true)}
-                     data-guide-title="Imprimer Pro-forma"
-                     data-guide-desc="Ouvre l'aperçu imprimable de la Fiche d'Orientation et pro-forma à remettre au patient pour son passage en Caisse."
-                     className="flex-1 bg-slate-900 text-white py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm hover:bg-slate-800 transition-all cursor-pointer"
+                     type="button"
+                     onClick={() => {
+                       if (orientationSlipData) {
+                         setShowOrientationSlip(true);
+                       } else {
+                         setShowProforma(true);
+                       }
+                     }}
+                     data-guide-title="Imprimer le Bon d'Orientation (80mm)"
+                     data-guide-desc="Imprime le Bon d'Orientation thermique 80mm (sans montants financiers) à remettre au patient."
+                     className="flex-1 bg-slate-900 text-white py-3 px-4 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm hover:bg-slate-800 transition-all cursor-pointer"
                    >
-                     <Printer size={16} /> Imprimer Pro-forma
+                     <Printer size={16} /> Imprimer le Bon (80mm)
                    </button>
+                   {selectedTxForProforma && (
+                     <button
+                       type="button"
+                       onClick={() => setShowProforma(true)}
+                       data-guide-title="Imprimer Pro-forma"
+                       data-guide-desc="Ouvre l'aperçu imprimable de la pro-forma détaillée."
+                       className="bg-slate-100 text-slate-800 border border-slate-200 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-slate-200 transition-all cursor-pointer"
+                     >
+                       <Printer size={15} /> Pro-forma
+                     </button>
+                   )}
                    <button
+                     type="button"
                      onClick={() => { setStep('search'); setAmountReceived(''); setNotebookAdded(false); setVisitMotif(null); }}
                      data-guide-title="Admettre un Nouveau Patient"
                      data-guide-desc="Réinitialise le parcours d'admission pour enregistrer et orienter le patient suivant."
@@ -5103,6 +5194,23 @@ const Reception: React.FC<ReceptionProps> = ({
                    >
                      Nouveau Patient
                    </button>
+                </div>
+                <div className="mt-4 flex justify-center">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={autoPrintOrientation}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAutoPrintOrientation(checked);
+                        try {
+                          localStorage.setItem('smarthosto_auto_print_orientation', checked ? '1' : '0');
+                        } catch {}
+                      }}
+                      className="w-3.5 h-3.5 rounded accent-slate-900"
+                    />
+                    <span>Impression automatique du Bon (80mm) après chaque admission</span>
+                  </label>
                 </div>
               </div>
             )}

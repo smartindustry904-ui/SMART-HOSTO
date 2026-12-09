@@ -688,6 +688,10 @@ export interface EstablishmentConfig {
   address: string;
   phone: string;
   logo?: string;
+  logo_url?: string;
+  logo_base64?: string;
+  thermalLogoMonochrome?: boolean;
+  autoPrintOrientation?: boolean;
   language: 'FR' | 'EN';
   currency: 'XAF' | 'USD' | 'EUR';
   theme?: string;

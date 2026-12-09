@@ -1,5 +1,11 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import {
+  optimizeLogoToDataUrl,
+  resolveHospitalBranding,
+  saveHospitalBrandingOffline,
+} from '../src/utils/hospitalBranding';
+import { PrintableHeader } from '../components/common/PrintableHeader';
 import { 
   Users, 
   Hospital, 
@@ -1029,19 +1035,41 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const handleSaveEstablishment = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const activeHospitalId = String(
+        activeTenantId || establishment.hospital_id || establishment.tenantId || 'default'
+      );
+      const rawLogo = establishment.logo_base64 || establishment.logo_url || establishment.logo || '';
+      const payload = {
+        ...establishment,
+        hospital_id: activeHospitalId,
+        tenantId: activeHospitalId,
+        logo_base64: rawLogo.startsWith('data:image/') ? rawLogo : establishment.logo_base64 || '',
+        logo_url: rawLogo.startsWith('data:image/') || rawLogo.startsWith('http') ? rawLogo : establishment.logo_url || '',
+      };
+
       const q = query(collection(db, 'hospital_config'), limit(1));
       const snap = await getDocs(q);
       if (snap.empty) {
-        await addDoc(collection(db, 'hospital_config'), sanitizeData(establishment));
+        await addDoc(collection(db, 'hospital_config'), sanitizeData(payload));
       } else {
-        await updateDoc(doc(db, 'hospital_config', snap.docs[0].id), sanitizeData(establishment));
+        await updateDoc(doc(db, 'hospital_config', snap.docs[0].id), sanitizeData(payload));
       }
-      localStorage.setItem('hospital_config', JSON.stringify(establishment));
+      localStorage.setItem('hospital_config', JSON.stringify(payload));
+      await saveHospitalBrandingOffline(activeHospitalId, payload);
+      setEstablishment(payload);
       window.dispatchEvent(new CustomEvent('settings-updated'));
-      showMessage('success', 'Configuration de l\'établissement enregistrée');
+      showMessage('success', 'Identité & paramètres d\'impression enregistrés (synchronisés hors-ligne)');
     } catch (error) {
       console.error("Error saving establishment config:", error);
-      showMessage('error', 'Erreur lors de l\'enregistrement');
+      try {
+        const activeHospitalId = String(activeTenantId || 'default');
+        localStorage.setItem('hospital_config', JSON.stringify(establishment));
+        await saveHospitalBrandingOffline(activeHospitalId, establishment);
+        window.dispatchEvent(new CustomEvent('settings-updated'));
+        showMessage('success', 'Identité enregistrée localement (mode hors-ligne)');
+      } catch {
+        showMessage('error', 'Erreur lors de l\'enregistrement');
+      }
     }
   };
 
@@ -1799,7 +1827,12 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
           {activeTab === 'establishment' && (
             <div className="space-y-8">
-              <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Configuration de l'Établissement</h2>
+              <div>
+                <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Identité de l'Établissement &amp; Impression</h2>
+                <p className="text-xs font-medium text-slate-500 mt-1">
+                  Personnalisez le logo, l'en-tête officiel et le pied de page appliqués automatiquement aux Bons d'Orientation (80mm), Reçus de Caisse et Factures A4 (y compris hors-ligne).
+                </p>
+              </div>
               <form onSubmit={handleSaveEstablishment} className="space-y-6">
                 <div className="grid grid-cols-2 gap-6">
                   <div className="space-y-2">
@@ -1888,38 +1921,107 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                       onChange={e => setEstablishment({...establishment, country: e.target.value})}
                     />
                   </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest text-center block">Logo de l'Hôpital</label>
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-24 h-24 rounded-2xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shadow-sm">
-                        {establishment.logo ? (
-                          <img src={establishment.logo} alt="Logo" className="w-full h-full object-contain p-2" />
-                        ) : (
-                          <Hospital className="text-slate-300" size={40} />
-                        )}
+                  <div className="col-span-2 space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <div className="w-24 h-24 rounded-2xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shadow-sm shrink-0">
+                          {resolveHospitalBranding(establishment).logoSrc ? (
+                            <img
+                              src={resolveHospitalBranding(establishment).logoSrc}
+                              alt="Logo"
+                              style={establishment.thermalLogoMonochrome ? { filter: 'grayscale(100%) contrast(200%)' } : undefined}
+                              className="w-full h-full object-contain p-2"
+                            />
+                          ) : (
+                            <Hospital className="text-slate-300" size={40} />
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-xs font-black text-slate-700 uppercase tracking-widest block">
+                            Logo Officiel de l'Hôpital (PNG, JPG, WebP, SVG)
+                          </label>
+                          <p className="text-[11px] text-slate-500 font-medium max-w-md">
+                            Redimensionné automatiquement et stocké hors-ligne dans IndexedDB pour un rendu net sur rouleau thermique 80mm et facture A4.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                              id="establishment-logo-upload"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                try {
+                                  const optimized = await optimizeLogoToDataUrl(file, 320);
+                                  setEstablishment({
+                                    ...establishment,
+                                    logo: optimized,
+                                    logo_base64: optimized,
+                                    logo_url: optimized,
+                                  });
+                                  showMessage('success', 'Logo optimisé et prêt à être enregistré.');
+                                } catch (err: any) {
+                                  showMessage('error', err?.message || 'Erreur de chargement du logo.');
+                                }
+                              }}
+                            />
+                            <label
+                              htmlFor="establishment-logo-upload"
+                              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-widest cursor-pointer transition-all"
+                            >
+                              {resolveHospitalBranding(establishment).logoSrc ? 'Changer le logo' : 'Charger un logo'}
+                            </label>
+                            {resolveHospitalBranding(establishment).logoSrc && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEstablishment({
+                                    ...establishment,
+                                    logo: 'SH',
+                                    logo_base64: '',
+                                    logo_url: '',
+                                  })
+                                }
+                                className="px-3 py-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-xl text-[10px] font-black uppercase tracking-widest cursor-pointer transition-all"
+                              >
+                                Supprimer
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <input 
-                        type="file" 
-                        accept="image/*"
-                        id="establishment-logo-upload"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              setEstablishment({...establishment, logo: reader.result as string});
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
-                      />
-                      <label 
-                        htmlFor="establishment-logo-upload"
-                        className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black uppercase tracking-widest cursor-pointer transition-all border border-slate-200"
-                      >
-                        {establishment.logo ? 'Changer le logo' : 'Charger un logo'}
-                      </label>
+
+                      <div className="space-y-2.5 min-w-[240px]">
+                        <label className="flex items-center gap-2.5 cursor-pointer select-none p-2.5 rounded-xl bg-white border border-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(establishment.thermalLogoMonochrome)}
+                            onChange={(e) =>
+                              setEstablishment({ ...establishment, thermalLogoMonochrome: e.target.checked })
+                            }
+                            className="w-4 h-4 rounded accent-slate-900"
+                          />
+                          <div>
+                            <span className="text-xs font-black text-slate-800 block">Filtre Monochrome Thermique</span>
+                            <span className="text-[10px] text-slate-500 block">Haut contraste N&amp;B pour imprimante 80mm</span>
+                          </div>
+                        </label>
+                        <label className="flex items-center gap-2.5 cursor-pointer select-none p-2.5 rounded-xl bg-white border border-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(establishment.autoPrintOrientation)}
+                            onChange={(e) =>
+                              setEstablishment({ ...establishment, autoPrintOrientation: e.target.checked })
+                            }
+                            className="w-4 h-4 rounded accent-blue-600"
+                          />
+                          <div>
+                            <span className="text-xs font-black text-slate-800 block">Auto-impression Bon (Accueil)</span>
+                            <span className="text-[10px] text-slate-500 block">Ouvre le Bon d'Orientation 80mm après admission</span>
+                          </div>
+                        </label>
+                      </div>
                     </div>
                   </div>
 
@@ -2041,6 +2143,73 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           Idéal pour les imprimantes de bureau. Présentation officielle avec en-tête hospitalier, tableau complet des prestations, cadre pour cachet et signatures.
                         </p>
                       </button>
+                    </div>
+
+                    {/* Aperçu Live Côte à Côte : Ticket Thermique 80mm vs Facture A4 */}
+                    <div className="pt-4 border-t border-slate-200/80 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-slate-700 uppercase tracking-widest">
+                          Aperçu Live d'Impression (80mm &amp; A4)
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          Synchronisé hors-ligne
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                        {/* Mini Preview 1: 80mm Thermal Bon d'Orientation */}
+                        <div className="lg:col-span-5 bg-slate-100 p-3 rounded-2xl border border-slate-200 flex flex-col items-center">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
+                            Ticket Thermique 80mm (Bon d'Orientation)
+                          </span>
+                          <div className="bg-white text-black font-mono text-[9px] w-[220px] p-2.5 rounded-lg shadow-sm border border-slate-200 space-y-2">
+                            <PrintableHeader
+                              branding={resolveHospitalBranding(establishment)}
+                              variant="THERMAL_80MM"
+                              compact
+                            />
+                            <div className="bg-black text-white text-center py-1 px-1.5 font-sans font-black text-[9px] tracking-wider uppercase">
+                              BON D'ORIENTATION — ACCUEIL
+                            </div>
+                            <div className="border border-black text-center py-0.5 px-1 text-[7.5px] font-black uppercase">
+                              TICKET DE PARCOURS — NE VAUT PAS REÇU
+                            </div>
+                            <div className="text-center py-1 border-y border-dashed border-black/50">
+                              <div className="text-[8px] uppercase">Service Destinataire</div>
+                              <div className="text-[11px] font-black font-sans">CONSULTATION • N° 04</div>
+                            </div>
+                            <div className="text-center text-[8px] text-black/70 font-sans pt-0.5">
+                              {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Mini Preview 2: A4 Facture Officielle */}
+                        <div className="lg:col-span-7 bg-slate-100 p-3 rounded-2xl border border-slate-200">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 block text-center">
+                            En-tête Facture A4 / Relevé Partenaire
+                          </span>
+                          <div className="bg-white text-slate-900 p-3.5 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                            <PrintableHeader
+                              branding={resolveHospitalBranding(establishment)}
+                              variant="A4"
+                              compact
+                              documentBadge="FACTURE OFFICIELLE"
+                              documentTitle="FACTURE & REÇU"
+                              documentRef="FAC-2026-0042"
+                              documentDate="09/12/2026 • 10:15"
+                            />
+                            <div className="grid grid-cols-4 gap-1 text-[8.5px] font-bold bg-slate-50 p-2 rounded-lg border border-slate-100 text-slate-600">
+                              <span className="col-span-2">Désignation</span>
+                              <span className="text-right">Avantage %</span>
+                              <span className="text-right">Net à Payer</span>
+                            </div>
+                            <div className="text-[8.5px] text-slate-500 text-center border-t border-slate-100 pt-2">
+                              {establishment.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   

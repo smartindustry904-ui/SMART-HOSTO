@@ -63,32 +63,37 @@ export const printElementDirectly = (
     }
   });
 
-  // Dedicated clean page rules
+  // Dedicated clean page rules (80mm thermal roll: 2mm page margin, 72mm printable content width)
   const thermalStyles = `
     @page {
       size: 80mm auto !important;
-      margin: 0 !important;
+      margin: 2mm !important;
     }
     html, body {
-      width: 80mm !important;
-      max-width: 80mm !important;
-      margin: 0 !important;
+      width: 76mm !important;
+      max-width: 76mm !important;
+      margin: 0 auto !important;
       padding: 0 !important;
       background: #ffffff !important;
       color: #000000 !important;
       font-family: 'Courier New', Courier, monospace !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
+      overflow-x: hidden !important;
     }
-    #thermal-receipt {
-      width: 76mm !important;
-      max-width: 76mm !important;
+    #thermal-receipt,
+    #thermal-orientation-slip {
+      width: 72mm !important;
+      max-width: 72mm !important;
       margin: 0 auto !important;
-      padding: 2mm 1mm !important;
+      padding: 1mm 0 !important;
       border: none !important;
       box-shadow: none !important;
       background: #ffffff !important;
       color: #000000 !important;
+      box-sizing: border-box !important;
+      overflow-wrap: break-word !important;
+      word-break: break-word !important;
     }
     .no-print {
       display: none !important;
