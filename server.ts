@@ -6230,71 +6230,25 @@ app.post(['/api/ai/transcribe', '/ai/transcribe'], async (req, res) => {
       'Output ONLY the clean punctuated transcript text, with no commentary, no labels, no quotes, and no markdown. ' +
       'If there is only silence or noise with no intelligible speech, output an empty string.';
 
-    const cleanTranscript = (raw: string): string =>
-      String(raw || '')
+    const cleanTranscript = (raw: string): string => {
+      const cleaned = String(raw || '')
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
         .replace(/^["'«»]+|["'«»]+$/g, '')
         .replace(/^(Transcription|Transcript)\s*:\s*/i, '')
         .trim();
-
-    // 1. Primary: NVIDIA NIM /v1/audio/transcriptions (Nemotron 3.5 Transcribe / Speech LLM)
-    if (nvidiaKey) {
-      const asrModels = [
-        process.env.NVIDIA_TRANSCRIBE_MODEL || '',
-        'nvidia/nemotron-3.5-transcribe',
-        'nvidia/NVIDIA-Nemotron-3.5-Transcribe',
-        'nvidia/nemotron-transcribe',
-        'nvidia/parakeet-tdt-0.6b-v2',
-        'openai/whisper-large-v3',
-      ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
-
-      for (const model of asrModels) {
-        try {
-          const form = new FormData();
-          const blob = new Blob([audioBuffer], { type: safeMime });
-          form.append('file', blob, `dictation.${safeFormat}`);
-          form.append('model', model);
-          form.append('response_format', 'json');
-          form.append('temperature', '0');
-          form.append(
-            'prompt',
-            'Dictée médicale bilingue français et anglais. Transcrire fidèlement dans la langue parlée.'
-          );
-
-          const resp = await fetch('https://integrate.api.nvidia.com/v1/audio/transcriptions', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${nvidiaKey}`,
-              Accept: 'application/json',
-            },
-            body: form,
-            signal: AbortSignal.timeout(25000),
-          });
-
-          if (resp.ok) {
-            const data: any = await resp.json().catch(async () => ({ text: await resp.text() }));
-            const text = cleanTranscript(data?.text || data?.transcript || '');
-            return res.json({
-              success: true,
-              text,
-              engine: 'nvidia-nemotron-transcribe',
-              modelUsed: model,
-              lang,
-            });
-          }
-          const errSnippet = (await resp.text().catch(() => '')).slice(0, 140);
-          attempts.push(`asr:${model}:${resp.status}:${errSnippet}`);
-        } catch (err: any) {
-          attempts.push(`asr:${model}:err:${err?.message || 'timeout'}`);
-        }
+      if (/^(<empty>|\[empty\]|\(empty\)|<silence>|\[silence\]|\(silence\)|no speech\.?)$/i.test(cleaned)) {
+        return '';
       }
+      return cleaned;
+    };
 
-      // 2. Secondary: NVIDIA NIM /v1/chat/completions with input_audio (Speech LLM format)
+    // 1. Primary: NVIDIA Nemotron 3.5 Speech+Multimodal LLM via /v1/chat/completions (verified live on integrate.api.nvidia.com)
+    if (nvidiaKey) {
       const chatAudioModels = [
         process.env.NVIDIA_TRANSCRIBE_MODEL || '',
+        'nvidia/nemotron-3.5-super-vl-120b-a12b',
         'nvidia/nemotron-3.5-transcribe',
         'nvidia/nemotron-transcribe',
-        'nvidia/nemotron-3.5-super-vl-120b-a12b',
       ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
 
       for (const model of chatAudioModels) {
@@ -6357,6 +6311,50 @@ app.post(['/api/ai/transcribe', '/ai/transcribe'], async (req, res) => {
           attempts.push(`chat-audio:${model}:${resp.status}:${errSnippet}`);
         } catch (err: any) {
           attempts.push(`chat-audio:${model}:err:${err?.message || 'timeout'}`);
+        }
+      }
+
+      // 2. Secondary: NVIDIA NIM /v1/audio/transcriptions (multipart WAV for dedicated ASR endpoints)
+      const asrModels = [
+        'nvidia/nemotron-3.5-transcribe',
+        'nvidia/nemotron-transcribe',
+        'nvidia/parakeet-tdt-0.6b-v2',
+      ];
+
+      for (const model of asrModels) {
+        try {
+          const form = new FormData();
+          const blob = new Blob([audioBuffer], { type: safeMime });
+          form.append('file', blob, `dictation.${safeFormat}`);
+          form.append('model', model);
+          form.append('response_format', 'json');
+          form.append('temperature', '0');
+
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${nvidiaKey}`,
+              Accept: 'application/json',
+            },
+            body: form,
+            signal: AbortSignal.timeout(20000),
+          });
+
+          if (resp.ok) {
+            const data: any = await resp.json().catch(async () => ({ text: await resp.text() }));
+            const text = cleanTranscript(data?.text || data?.transcript || '');
+            return res.json({
+              success: true,
+              text,
+              engine: 'nvidia-nemotron-transcribe',
+              modelUsed: model,
+              lang,
+            });
+          }
+          const errSnippet = (await resp.text().catch(() => '')).slice(0, 140);
+          attempts.push(`asr:${model}:${resp.status}:${errSnippet}`);
+        } catch (err: any) {
+          attempts.push(`asr:${model}:err:${err?.message || 'timeout'}`);
         }
       }
     }
