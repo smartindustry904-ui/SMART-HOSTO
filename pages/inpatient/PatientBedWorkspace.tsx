@@ -526,34 +526,33 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-3 duration-300">
+    <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
       
-      {/* Top Header Card */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-100">
-          
-          {/* Patient permanent identity */}
-          <div className="flex items-start sm:items-center gap-4">
+      {/* Compact Single-Strip Patient Header */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Patient identity + inline stay metadata */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={onBackToBeds}
-              className="p-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl transition-colors cursor-pointer shrink-0"
+              className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors cursor-pointer shrink-0"
               title="Retour aux lits"
             >
-              <ArrowLeft size={20} />
+              <ArrowLeft size={16} />
             </button>
-            <div className="w-14 h-14 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl flex items-center justify-center font-black text-xl shadow-lg shadow-blue-500/20 shrink-0">
+            <div className="w-9 h-9 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-xl flex items-center justify-center font-black text-sm shrink-0">
               {bed.patientName?.charAt(0) || 'P'}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">
                   {bed.patientName || 'Patient Hospitalisé'}
                 </h1>
-                <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-xl text-xs font-black uppercase tracking-wider">
+                <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-md text-[10px] font-black uppercase tracking-wider shrink-0">
                   Lit Occupé
                 </span>
                 {bed.priority && (
-                  <span className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider shrink-0 ${
                     bed.priority === 'Critique' ? 'bg-rose-100 text-rose-700' :
                     bed.priority === 'Urgent' ? 'bg-amber-100 text-amber-700' :
                     'bg-slate-100 text-slate-700'
@@ -562,168 +561,139 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-xs font-bold text-slate-500 font-mono mt-1 flex flex-wrap items-center gap-3">
-                <span>Dossier: <strong className="text-slate-800">{bed.patientDossier || bed.patientId}</strong></span>
-                <span>•</span>
-                <span>Âge: <strong className="text-slate-800">{bed.patientAge ? `${bed.patientAge} ans` : 'N/A'}</strong></span>
-                <span>•</span>
-                <span>Sexe: <strong className="text-slate-800">{bed.patientGender || 'M'}</strong></span>
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500 mt-0.5">
+                <span className="font-mono text-slate-700 font-bold">#{bed.patientDossier || bed.patientId}</span>
+                <span>{bed.patientAge ? `${bed.patientAge} ans` : 'Âge N/A'} • {bed.patientGender || 'M'}</span>
+                <span className="text-blue-700 font-extrabold inline-flex items-center gap-1">
+                  <BedDouble size={12} /> {bed.name} ({room?.name || 'Chambre'})
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-700">
+                  <Calendar size={11} className="text-slate-400" /> {resolvedAdmissionDisplay}
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-600">
+                  <Stethoscope size={11} className="text-slate-400" /> {bed.service || 'Médecine Générale'} ({bed.admissionDoctor || 'Dr Référent'})
+                </span>
+                {bed.admissionReason && (
+                  <span className="italic text-slate-500 truncate max-w-[220px]" title={bed.admissionReason}>
+                    Motif : {bed.admissionReason}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-3 self-end lg:self-auto">
+          {/* Compact Action Buttons */}
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <button
               onClick={handlePrintStayReport}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
             >
-              <Printer size={15} />
-              <span>Imprimer Séjour</span>
+              <Printer size={13} />
+              <span>Imprimer</span>
             </button>
             <button
               onClick={onOpenDischargeModal}
-              className="flex items-center gap-2 px-5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-2xl font-black text-xs uppercase tracking-wider transition-all border border-rose-200 cursor-pointer shadow-xs"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all border border-rose-200 cursor-pointer"
             >
-              <LogOut size={15} />
+              <LogOut size={13} />
               <span>Libérer le Lit</span>
             </button>
           </div>
         </div>
-
-        {/* Admission Info Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 text-xs">
-          <div>
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Lit & Chambre</span>
-            <span className="font-extrabold text-blue-700 text-sm flex items-center gap-1.5 mt-0.5">
-              <BedDouble size={14} />
-              {bed.name} • {room?.name || 'Chambre'}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Date d'admission</span>
-            <span className="font-bold text-slate-800 flex items-center gap-1.5 mt-0.5">
-              <Calendar size={13} className="text-slate-400" />
-              {resolvedAdmissionDisplay}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Service / Origine</span>
-            <span className="font-bold text-slate-800 mt-0.5 block truncate">
-              {bed.service || 'Médecine Générale'} ({bed.admissionOrigin || 'Consultation'})
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Médecin Référent</span>
-            <span className="font-bold text-slate-800 flex items-center gap-1.5 mt-0.5">
-              <Stethoscope size={13} className="text-slate-400" />
-              {bed.admissionDoctor || 'Non renseigné'}
-            </span>
-          </div>
-        </div>
-
-        {bed.admissionReason && (
-          <div className="mt-4 p-3 bg-slate-50 border border-slate-100 rounded-2xl text-xs text-slate-700 flex items-start gap-2">
-            <span className="font-black uppercase tracking-wider text-[10px] text-slate-400 shrink-0 mt-0.5">Diagnostic / Motif :</span>
-            <span className="font-medium italic">{bed.admissionReason}</span>
-          </div>
-        )}
       </div>
 
-      {/* Navigation Sub-Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
+      {/* Compact Navigation Sub-Tabs */}
+      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
         <button
           onClick={() => setActiveSection('suivi')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'suivi'
-              ? 'bg-slate-900 text-white shadow-md shadow-slate-900/20'
+              ? 'bg-slate-900 text-white shadow-xs'
               : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Clock size={16} />
-          <span>Fiche de Suivi (Timeline)</span>
+          <Clock size={13} />
+          <span>Suivi (Timeline)</span>
         </button>
 
         <button
           onClick={() => setActiveSection('vitals')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'vitals'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              ? 'bg-blue-600 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Activity size={16} />
+          <Activity size={13} />
           <span>Paramètres ({inpatientRecord?.vitals?.length || 0})</span>
         </button>
 
         <button
           onClick={() => setActiveSection('cares')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'cares'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              ? 'bg-blue-600 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Heart size={16} />
+          <Heart size={13} />
           <span>Soins ({inpatientRecord?.cares?.length || 0})</span>
         </button>
 
         <button
           onClick={() => setActiveSection('observations')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'observations'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              ? 'bg-blue-600 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <FileText size={16} />
-          <span>Visites & Observations ({inpatientRecord?.observations?.length || 0})</span>
+          <FileText size={13} />
+          <span>Observations ({inpatientRecord?.observations?.length || 0})</span>
         </button>
 
         <button
           onClick={() => setActiveSection('prescribe')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'prescribe'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
+              ? 'bg-indigo-600 text-white shadow-xs'
               : 'bg-white text-indigo-700 hover:bg-indigo-50 border border-indigo-200'
           }`}
         >
-          <Stethoscope size={16} />
-          <span>Prescrire (Labo / Pharma)</span>
+          <Stethoscope size={13} />
+          <span>Prescrire</span>
         </button>
 
         <button
           onClick={() => setActiveSection('lab_results')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'lab_results'
-              ? 'bg-purple-600 text-white shadow-md shadow-purple-500/20'
+              ? 'bg-purple-600 text-white shadow-xs'
               : 'bg-white text-purple-700 hover:bg-purple-50 border border-purple-200'
           }`}
         >
-          <Beaker size={16} />
-          <span>Résultats Labo & Soins</span>
+          <Beaker size={13} />
+          <span>Résultats Labo &amp; Soins</span>
         </button>
 
         <button
           onClick={() => setActiveSection('history')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
             activeSection === 'history'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              ? 'bg-blue-600 text-white shadow-xs'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Clock size={16} />
-          <span>Historique Global du Séjour</span>
+          <Clock size={13} />
+          <span>Historique</span>
         </button>
       </div>
 
       {/* SECTION 0: FICHE DE SUIVI UNIFIÉE (TIMELINE CROSS-MODULE) */}
       {activeSection === 'suivi' && (
-        <div className="space-y-5">
+        <div className="space-y-3">
           <InpatientTrackingDashboard
+            hidePatientHeader
             stay={{
               id: inpatientRecord?.id || bed.admissionId || bed.id,
               hospitalisation_id: inpatientRecord?.id || bed.admissionId || '',

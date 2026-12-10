@@ -76,6 +76,7 @@ interface TimelineFeedItem {
 interface InpatientTrackingDashboardProps {
   stay: InpatientStaySummary;
   readOnly?: boolean;
+  hidePatientHeader?: boolean;
   currentUser?: UserType;
   onClose?: () => void;
   onAddVitalClick?: () => void;
@@ -107,6 +108,7 @@ const formatDateTimeParts = (ms: number, fallbackDate?: string, fallbackTime?: s
 export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProps> = ({
   stay,
   readOnly = false,
+  hidePatientHeader = false,
   currentUser,
   onClose,
   onAddVitalClick,
@@ -800,157 +802,146 @@ export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProp
   };
 
   return (
-    <div className="w-full space-y-5">
-      {/* Full-Width Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-3xl p-5 sm:p-6 shadow-xl border border-slate-700/60">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-1 rounded-lg bg-blue-500/20 border border-blue-400/30 text-blue-200 text-[10px] font-black uppercase tracking-wider">
-                Fiche de Suivi d&apos;Hospitalisation
+    <div className="w-full space-y-3">
+      {/* Compact Standalone Header (ONLY rendered when NOT embedded inside PatientBedWorkspace) */}
+      {!hidePatientHeader && (
+        <div className="bg-slate-900 text-white rounded-2xl px-4 py-2.5 shadow-sm border border-slate-700/60">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+              <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/30 text-blue-200 text-[10px] font-black uppercase tracking-wider">
+                Fiche de Suivi
               </span>
               {readOnly && (
-                <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
-                  <Lock size={11} /> Archive Médicale (Lecture seule)
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                  <Lock size={10} /> Archive
                 </span>
               )}
-              {mergedStay.visite_id && (
-                <span className="px-2 py-0.5 rounded-md bg-white/10 text-slate-300 text-[10px] font-mono">
-                  Cycle: {mergedStay.visite_id.slice(-6).toUpperCase()}
-                </span>
-              )}
-            </div>
-
-            <h2 className="text-xl sm:text-2xl font-black tracking-tight">
-              {mergedStay.patientName}
-              <span className="ml-2 text-xs font-mono text-slate-400 font-bold">
+              <span className="text-sm sm:text-base font-black tracking-tight">
+                {mergedStay.patientName}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400 font-bold">
                 #{mergedStay.patientId}
               </span>
-            </h2>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300 font-semibold">
-              <span className="flex items-center gap-1.5">
-                <BedDouble size={14} className="text-blue-400" />
+              <span className="text-[11px] text-slate-300 font-semibold flex items-center gap-1">
+                <BedDouble size={12} className="text-blue-400" />
                 {mergedStay.roomName || 'Chambre'} — {mergedStay.bedName || 'Lit'}
               </span>
-              <span className="flex items-center gap-1.5">
-                <Calendar size={14} className="text-emerald-400" />
-                Entrée : {mergedStay.admissionDate ? new Date(mergedStay.admissionDate).toLocaleDateString('fr-FR') : '-'}
+              <span className="text-[11px] text-slate-300 font-semibold flex items-center gap-1">
+                <Calendar size={12} className="text-emerald-400" />
+                {mergedStay.admissionDate ? new Date(mergedStay.admissionDate).toLocaleDateString('fr-FR') : '-'}
                 {mergedStay.dischargeDate && (
-                  <> • Sortie : {new Date(mergedStay.dischargeDate).toLocaleDateString('fr-FR')}</>
+                  <> → {new Date(mergedStay.dischargeDate).toLocaleDateString('fr-FR')}</>
                 )}
               </span>
-              <span className="flex items-center gap-1.5">
-                <Stethoscope size={14} className="text-purple-400" />
-                Médecin : {mergedStay.doctorName || 'Médecin traitant'}
+              <span className="text-[11px] text-slate-300 font-semibold flex items-center gap-1">
+                <Stethoscope size={12} className="text-purple-400" />
+                {mergedStay.doctorName || 'Médecin traitant'}
               </span>
             </div>
-
-            {mergedStay.reason && (
-              <p className="text-xs text-slate-300">
-                Motif d&apos;admission : <strong className="text-white">{mergedStay.reason}</strong>
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!readOnly && (
-              <>
-                {onAddVitalClick && (
-                  <button
-                    onClick={onAddVitalClick}
-                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <HeartPulse size={14} /> + Constantes
-                  </button>
-                )}
-                {onAddCareClick && (
-                  <button
-                    onClick={onAddCareClick}
-                    className="px-3 py-2 rounded-xl bg-rose-500/80 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <Syringe size={14} /> + Prescrire un soin
-                  </button>
-                )}
-                {onAddNoteClick && (
-                  <button
-                    onClick={onAddNoteClick}
-                    className="px-3 py-2 rounded-xl bg-purple-500/80 hover:bg-purple-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <Plus size={14} /> + Ajouter une note
-                  </button>
-                )}
-                {onPrescribeLabClick && (
-                  <button
-                    onClick={onPrescribeLabClick}
-                    className="px-3 py-2 rounded-xl bg-blue-500/80 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <Beaker size={14} /> + Labo
-                  </button>
-                )}
-                {onPrescribeMedClick && (
-                  <button
-                    onClick={onPrescribeMedClick}
-                    className="px-3 py-2 rounded-xl bg-emerald-500/80 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <Pill size={14} /> + Pharmacie
-                  </button>
-                )}
-              </>
-            )}
             {onClose && (
               <button
                 onClick={onClose}
-                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0"
                 title="Fermer"
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             )}
           </div>
         </div>
-      </div>
+      )}
 
-      {/* View Toggle: Vue Chronologique vs Vue par Catégorie */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-fit">
+      {/* Single Compact Action + View Toggle Toolbar (Maximizes Main Timeline Space) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200 shadow-2xs">
+        <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl w-fit">
           <button
             type="button"
             onClick={() => setViewMode('chronologique')}
-            className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'chronologique'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Clock size={14} />
-            Vue Chronologique ({timelineItems.length})
+            <Clock size={12} />
+            Chronologique ({timelineItems.length})
           </button>
           <button
             type="button"
             onClick={() => setViewMode('categorie')}
-            className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'categorie'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Layers size={14} />
-            Vue par Catégorie
+            <Layers size={12} />
+            Par Catégorie
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-          <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
+        {/* Inline Quick Clinical Actions */}
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onAddVitalClick && (
+              <button
+                type="button"
+                onClick={onAddVitalClick}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <HeartPulse size={12} /> + Constantes
+              </button>
+            )}
+            {onAddCareClick && (
+              <button
+                type="button"
+                onClick={onAddCareClick}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <Syringe size={12} /> + Soin
+              </button>
+            )}
+            {onAddNoteClick && (
+              <button
+                type="button"
+                onClick={onAddNoteClick}
+                className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <Plus size={12} /> + Note
+              </button>
+            )}
+            {onPrescribeLabClick && (
+              <button
+                type="button"
+                onClick={onPrescribeLabClick}
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <Beaker size={12} /> + Labo
+              </button>
+            )}
+            {onPrescribeMedClick && (
+              <button
+                type="button"
+                onClick={onPrescribeMedClick}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <Pill size={12} /> + Pharmacie
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold">
+          <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
             Soins ({counts.SOINS})
           </span>
-          <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
             Labo ({counts.LABO})
           </span>
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Pharmacie ({counts.PHARMA})
+          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+            Pharma ({counts.PHARMA})
           </span>
-          <span className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-200">
+          <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">
             Visites ({counts.VISITE})
           </span>
         </div>

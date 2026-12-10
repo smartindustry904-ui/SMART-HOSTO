@@ -320,44 +320,30 @@ export const NurseTriageWorkspace: React.FC<NurseTriageWorkspaceProps> = ({
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       
-      {/* Header Banner */}
-      <div className="bg-slate-900 text-white p-8 rounded-[40px] shadow-xl relative overflow-hidden">
-        <div className="absolute -right-16 -top-16 w-60 h-60 rounded-full bg-teal-500/10 blur-3xl"></div>
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-          <div className="flex items-center gap-4">
-            <div className="p-4 bg-teal-500/20 text-teal-400 rounded-3xl border border-teal-500/30">
-              <Stethoscope size={32} />
-            </div>
-            <div>
-              <div className="flex items-center gap-3">
-                <span className="text-[10px] font-black uppercase tracking-[0.25em] text-teal-400">Pôle Soins Infirmiers</span>
-                <span className="bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse">
-                  Salle de Triage Active
-                </span>
-              </div>
-              <h2 className="text-2xl md:text-3xl font-extrabold mt-1 tracking-tight">Espace Triage & Prise de Constantes</h2>
-            </div>
+      {/* Compact Header Strip */}
+      <div className="bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 bg-teal-500/20 text-teal-400 rounded-xl border border-teal-500/30 shrink-0">
+            <Stethoscope size={18} />
           </div>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 className="text-sm sm:text-base font-black tracking-tight">Triage &amp; Prise de Constantes</h2>
+            <span className="bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+              {waitingTriageList.length} en attente
+            </span>
+          </div>
+        </div>
 
-          <div className="flex items-center gap-4 bg-white/5 border border-white/10 p-4 rounded-3xl backdrop-blur-md">
-            <div className="text-right">
-              <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">En attente de Triage</p>
-              <p className="text-3xl font-black text-amber-400">{waitingTriageList.length}</p>
-            </div>
-            <div className="h-10 w-px bg-white/10"></div>
-            <div className="text-right">
-              <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Poste Infirmier</p>
-              <p className="text-sm font-extrabold text-slate-200 truncate max-w-[140px]">{user?.name || 'Infirmier de garde'}</p>
-            </div>
-          </div>
+        <div className="flex items-center gap-2 text-xs text-slate-300 font-bold">
+          <span>Poste : <strong className="text-white">{user?.name || 'Infirmier de garde'}</strong></span>
         </div>
       </div>
 
       {/* Main Workspace Grid */}
       {!activePatient ? (
-        <div className="bg-white rounded-[40px] border border-slate-200 shadow-sm p-8 space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-6">
             <div>
               <h3 className="text-xl font-extrabold text-slate-900 flex items-center gap-2.5">

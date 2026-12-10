@@ -168,40 +168,31 @@ export const AccountingDashboardTab: React.FC<AccountingDashboardTabProps> = ({
   }, [transactions]);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       
-      {/* Top Automated Audit Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border border-slate-700/60 rounded-3xl p-6 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 w-96 h-full bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 rounded-full text-xs font-bold">
-              <ShieldCheck size={14} /> Synchronisation Comptable Live
-            </div>
-            <h2 className="text-xl md:text-2xl font-black tracking-tight text-white mt-1">
-              Tableau de Bord Financier Hospitalier
-            </h2>
-            <p className="text-xs text-slate-300 font-medium max-w-2xl">
-              Agrégation en temps réel des encaissements de caisse, du poste clients (créances et avances) et des dettes fournisseurs adossées aux réapprovisionnements.
-            </p>
-          </div>
+      {/* Compact Financial Header Strip */}
+      <div className="bg-slate-900 border border-slate-700/60 rounded-2xl px-4 py-2.5 text-white shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <h2 className="text-sm sm:text-base font-black tracking-tight text-white">
+            Tableau de Bord Financier
+          </h2>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 rounded-full text-[10px] font-bold">
+            <ShieldCheck size={11} /> Live
+          </span>
+        </div>
 
-          <div className="flex items-center gap-3">
-            <div className="bg-slate-800/80 border border-slate-700 p-3 rounded-2xl text-right">
-              <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Sessions Validées</span>
-              <span className="font-mono font-black text-emerald-400 text-base">{closedSessions.length} clôtures</span>
-            </div>
-            <div className="bg-slate-800/80 border border-slate-700 p-3 rounded-2xl text-right">
-              <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Opérations Caisse</span>
-              <span className="font-mono font-black text-blue-400 text-base">{transactions.length} reçus</span>
-            </div>
-          </div>
+        <div className="flex items-center gap-2 text-[11px]">
+          <span className="bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-xl font-bold text-slate-300">
+            Clôtures : <strong className="font-mono text-emerald-400">{closedSessions.length}</strong>
+          </span>
+          <span className="bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-xl font-bold text-slate-300">
+            Reçus : <strong className="font-mono text-blue-400">{transactions.length}</strong>
+          </span>
         </div>
       </div>
 
       {/* 4 CORE KPI CARDS - Strictly Real Data */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         
         {/* Card 1: Chiffre d'Affaires Encaissé */}
         <div 

@@ -1090,40 +1090,35 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
               </p>
             </div>
           </div>
-          {/* Header Banner */}
-          <div className="bg-slate-900 text-white p-6 md:p-8 rounded-[36px] shadow-xl relative overflow-hidden">
-            <div className="absolute -right-16 -top-16 w-60 h-60 rounded-full bg-teal-500/10 blur-3xl"></div>
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-              <div className="flex items-center gap-4">
-                <div className="p-4 bg-teal-500/20 text-teal-400 rounded-3xl border border-teal-500/30">
-                  <Stethoscope size={32} />
-                </div>
-                <div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-[10px] font-black uppercase tracking-[0.25em] text-teal-400">Salle de Triage Active</span>
-                    <span className="bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse">
-                      {waitingTriageList.length} en attente
-                    </span>
-                  </div>
-                  <h2 className="text-2xl md:text-3xl font-extrabold mt-1 tracking-tight">Prise de Constantes & Évaluation</h2>
-                  <p className="text-xs text-slate-400 font-medium mt-0.5">Saisissez les paramètres physiologiques et transférez le patient au médecin de consultation.</p>
+          {/* Compact Triage Header Strip */}
+          <div className="bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 bg-teal-500/20 text-teal-400 rounded-xl border border-teal-500/30 shrink-0">
+                <Stethoscope size={18} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm sm:text-base font-black tracking-tight">Prise de Constantes &amp; Évaluation</h2>
+                  <span className="bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+                    {waitingTriageList.length} en attente
+                  </span>
                 </div>
               </div>
-
-              {activePatient && (
-                <button
-                  onClick={() => setActivePatient(null)}
-                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all flex items-center gap-2"
-                >
-                  <X size={14} />
-                  <span>Changer de patient</span>
-                </button>
-              )}
             </div>
+
+            {activePatient && (
+              <button
+                onClick={() => setActivePatient(null)}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <X size={13} />
+                <span>Changer de patient</span>
+              </button>
+            )}
           </div>
 
           {/* Patient Selection & Vitals Workspace */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
             
             {/* Left Column: Waiting Queue */}
             <div className="bg-white p-6 rounded-[32px] border border-slate-200 shadow-xs space-y-4">
