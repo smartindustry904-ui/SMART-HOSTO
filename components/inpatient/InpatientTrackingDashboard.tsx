@@ -851,81 +851,81 @@ export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProp
         </div>
       )}
 
-      {/* Single Compact Action + View Toggle Toolbar (Maximizes Main Timeline Space) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl w-fit">
+      {/* Subordinate Child Toolbar (Light Segmented Control + Quick Actions — Distinct from Parent Underline Tabs) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 px-3 py-1.5 rounded-xl border border-slate-200/80">
+        <div className="flex items-center gap-0.5 bg-slate-200/70 p-0.5 rounded-lg w-fit">
           <button
             type="button"
             onClick={() => setViewMode('chronologique')}
-            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'chronologique'
-                ? 'bg-slate-900 text-white shadow-xs'
+                ? 'bg-white text-slate-900 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Clock size={12} />
+            <Clock size={11} />
             Chronologique ({timelineItems.length})
           </button>
           <button
             type="button"
             onClick={() => setViewMode('categorie')}
-            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'categorie'
-                ? 'bg-slate-900 text-white shadow-xs'
+                ? 'bg-white text-slate-900 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Layers size={12} />
+            <Layers size={11} />
             Par Catégorie
           </button>
         </div>
 
-        {/* Inline Quick Clinical Actions */}
+        {/* Inline Quick Clinical Actions (Compact Tinted Pills) */}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-1.5">
             {onAddVitalClick && (
               <button
                 type="button"
                 onClick={onAddVitalClick}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all"
               >
-                <HeartPulse size={12} /> + Constantes
+                <HeartPulse size={11} /> + Constantes
               </button>
             )}
             {onAddCareClick && (
               <button
                 type="button"
                 onClick={onAddCareClick}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all"
               >
-                <Syringe size={12} /> + Soin
+                <Syringe size={11} /> + Soin
               </button>
             )}
             {onAddNoteClick && (
               <button
                 type="button"
                 onClick={onAddNoteClick}
-                className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all"
               >
-                <Plus size={12} /> + Note
+                <Plus size={11} /> + Note
               </button>
             )}
             {onPrescribeLabClick && (
               <button
                 type="button"
                 onClick={onPrescribeLabClick}
-                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all"
               >
-                <Beaker size={12} /> + Labo
+                <Beaker size={11} /> + Labo
               </button>
             )}
             {onPrescribeMedClick && (
               <button
                 type="button"
                 onClick={onPrescribeMedClick}
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all"
               >
-                <Pill size={12} /> + Pharmacie
+                <Pill size={11} /> + Pharmacie
               </button>
             )}
           </div>

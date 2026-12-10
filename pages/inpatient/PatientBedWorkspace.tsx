@@ -3,15 +3,18 @@ import {
   ArrowLeft, BedDouble, Activity, Heart, Thermometer, 
   Stethoscope, Plus, CheckCircle2, Clock, Calendar, 
   User, AlertCircle, FileText, Check, Mic, Volume2, 
-  Printer, LogOut, ShieldAlert, Sparkles, Droplet, Eye, Beaker, Pill
+  Printer, LogOut, ShieldAlert, Sparkles, Droplet, Eye, Beaker, Pill, Search, X, Loader2
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import { 
-  doc, onSnapshot, updateDoc, setDoc, 
+  doc, onSnapshot, updateDoc, setDoc, getDoc,
   collection, query, where, getDocs, writeBatch 
 } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 import { CARE_FREQUENCY_OPTIONS, CareFrequencyCode, generateCareScheduleTasks } from '../../src/utils/hospitalisation';
+import { offlineDb } from '../../src/offline/offlineDb';
+import { enqueueOfflineMutation } from '../../src/offline/offlineSyncEngine';
+import { computePartnerPricing, fetchActivePartnersAndRules } from '../../src/utils/partenairesEngine';
 import { 
   Bed, Room, InpatientRecord, InpatientVitalSign, 
   InpatientCare, InpatientObservation, User as UserType 
@@ -47,6 +50,11 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
 
   const [labActsList, setLabActsList] = useState<any[]>([]);
   const [careActsList, setCareActsList] = useState<any[]>([]);
+  const [careSearchQuery, setCareSearchQuery] = useState('');
+  const [activePartnerContext, setActivePartnerContext] = useState<{
+    partner: any;
+    rules: any[];
+  } | null>(null);
   const [patientNursingTasks, setPatientNursingTasks] = useState<any[]>([]);
   const [pharmaMedsList, setPharmaMedsList] = useState<any[]>([]);
   const [selectedLabActId, setSelectedLabActId] = useState('');
@@ -60,20 +68,135 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   const [medQty, setMedQty] = useState('1');
   const [isSendingMed, setIsSendingMed] = useState(false);
 
+  const isStrictlyNursingCareAct = React.useCallback((a: any): boolean => {
+    const cat = String(a.category || a.categorie || '').toLowerCase();
+    const type = String(a.type || '').toLowerCase();
+    const srv = String(a.servicePrincipal || a.serviceId || '').toLowerCase();
+    const name = String(a.name || a.nom || '').toLowerCase();
+    // Explicitly exclude all pharmacy medications & consumables
+    if (
+      /medicament|médicament|pharmacie|comprim[eé]|g[eé]lule|sirop|bo[iî]te|plaquette|ampoule|pommade|flacon/.test(
+        `${cat} ${type} ${srv}`
+      ) ||
+      a.isMedication === true ||
+      cat === 'medicament' ||
+      cat === 'médicament' ||
+      cat === 'pharmacie'
+    ) {
+      return false;
+    }
+    return (
+      cat === 'soin' ||
+      cat === 'soins' ||
+      srv === 'soins_infirmiers' ||
+      srv === 'srv-infirmier' ||
+      /soin|pansement|injection|perfusion|suture|sondage|n[eé]bulisation|lavage|ablation/.test(
+        `${cat} ${type} ${name}`
+      )
+    );
+  }, []);
+
   useEffect(() => {
+    // 1. Offline-first hydration from Dexie IndexedDB so searchable catalog works offline
+    offlineDb.referentiels
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((rows) => {
+        const acts = rows
+          .filter((r) => r.source_collection === 'medical_acts')
+          .map((r) => ({ id: r.id, ...r.data }));
+        if (acts.length > 0) {
+          setCareActsList((prev) => (prev.length > 0 ? prev : acts.filter(isStrictlyNursingCareAct)));
+          setLabActsList((prev) =>
+            prev.length > 0
+              ? prev
+              : acts.filter(
+                  (a: any) =>
+                    a.type === 'examen' ||
+                    a.servicePrincipal === 'laboratoire' ||
+                    /labo|analyse/i.test(a.category || a.categorie || '')
+                )
+          );
+        }
+      })
+      .catch(() => {});
+
     const unsubActs = onSnapshot(collection(db, 'medical_acts'), (snap) => {
-      const allActs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const allActs = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
         .filter((a: any) => belongsToTenant(a, activeTenantId));
-      setLabActsList(allActs.filter((a: any) => a.type === 'examen' || a.servicePrincipal === 'laboratoire' || /labo|analyse/i.test(a.category || a.categorie || '')));
-      setCareActsList(allActs.filter((a: any) => a.category === 'soin' || a.category === 'soins' || a.servicePrincipal === 'soins_infirmiers' || /soin|pansement|injection|perfusion/i.test(a.category || a.categorie || a.type || a.name || '')));
+      setLabActsList(
+        allActs.filter(
+          (a: any) =>
+            a.type === 'examen' ||
+            a.servicePrincipal === 'laboratoire' ||
+            /labo|analyse/i.test(a.category || a.categorie || '')
+        )
+      );
+      setCareActsList(allActs.filter(isStrictlyNursingCareAct));
     });
     const unsubMeds = onSnapshot(collection(db, 'pharmacy_inventory'), (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
         .filter((m: any) => belongsToTenant(m, activeTenantId));
       setPharmaMedsList(list);
     });
-    return () => { unsubActs(); unsubMeds(); };
-  }, [activeTenantId]);
+    return () => {
+      unsubActs();
+      unsubMeds();
+    };
+  }, [activeTenantId, isStrictlyNursingCareAct]);
+
+  // Resolve active Partenaire convention for this hospitalized patient / visite_id
+  useEffect(() => {
+    let active = true;
+    const pid = bed.patientId || inpatientRecord?.patientId;
+    const vid = (inpatientRecord as any)?.visite_id || (bed as any)?.visite_id;
+    if (!pid && !vid) return;
+
+    (async () => {
+      try {
+        let partnerId = '';
+        if (vid) {
+          const vSnap = await getDoc(doc(db, 'visites', vid)).catch(() => null);
+          if (vSnap?.exists()) {
+            partnerId = String((vSnap.data() as any)?.partenaire_id || '');
+          }
+        }
+        if (!partnerId && pid) {
+          const pSnap = await getDoc(doc(db, 'patients', pid)).catch(() => null);
+          if (pSnap?.exists()) {
+            partnerId = String((pSnap.data() as any)?.partenaire_id || '');
+          }
+        }
+        if (!partnerId) {
+          if (active) setActivePartnerContext(null);
+          return;
+        }
+        const { partners, rules } = await fetchActivePartnersAndRules(activeTenantId);
+        const found = partners.find((p) => p.id === partnerId);
+        if (active && found) {
+          setActivePartnerContext({ partner: found, rules });
+        }
+      } catch {
+        // Offline or no partner
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [activeTenantId, bed.patientId, (bed as any)?.visite_id, inpatientRecord?.patientId, (inpatientRecord as any)?.visite_id]);
+
+  const filteredCareActs = React.useMemo(() => {
+    const q = careSearchQuery.trim().toLowerCase();
+    if (!q) return careActsList;
+    return careActsList.filter((act) => {
+      const name = String(act.name || act.nom || '').toLowerCase();
+      const code = String(act.codeInterne || act.code || act.id || '').toLowerCase();
+      return name.includes(q) || code.includes(q);
+    });
+  }, [careActsList, careSearchQuery]);
 
   // Real-time chronological nursing tasks for this patient
   useEffect(() => {
@@ -306,14 +429,17 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
     }
   };
 
-  // Handler: Add Chronological Care Schedule
+  // Handler: Add Chronological Care Schedule (Catalog-only Soins, no custom free-text)
   const handleSaveCare = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inpatientRecord) return;
+    if (!inpatientRecord || isSavingCare) return;
     const selectedAct = careActsList.find(a => a.id === careForm.actId);
-    const actName = selectedAct ? (selectedAct.name || selectedAct.nom) : careForm.type;
+    if (!selectedAct) {
+      setCareStartError('Veuillez sélectionner un soin du référentiel hospitalier dans la liste.');
+      return;
+    }
+    const actName = String(selectedAct.name || selectedAct.nom || 'Soin Infirmier');
     const descText = careForm.description.trim() || actName;
-    if (!descText) return;
 
     const { date: startDate, error: startErr } = resolveCareStartDate(careForm.startMode, careForm.customStartDateTime);
     if (startErr || !startDate) {
@@ -325,24 +451,38 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
     setIsSavingCare(true);
     try {
       const now = new Date();
-      const unitPrice = Number(selectedAct?.price ?? selectedAct?.prixBase ?? 0);
+      const unitPrice = Number(selectedAct.price ?? selectedAct.prixBase ?? 0);
       const slots = generateCareScheduleTasks(careForm.frequency, careForm.durationDays, startDate);
-      const totalCareCost = unitPrice * slots.length;
+      const grossCareCost = unitPrice * slots.length;
+      const partnerPricing = activePartnerContext
+        ? computePartnerPricing({
+            prixUnitaireInitial: unitPrice,
+            quantite: slots.length,
+            partner: activePartnerContext.partner,
+            rules: activePartnerContext.rules,
+            moduleCode: 'SOINS_INFIRMIERS',
+            acteId: selectedAct.id,
+          })
+        : null;
+      const netCareCost = partnerPricing ? partnerPricing.net_a_payer_patient : grossCareCost;
+      const totalCareCost = netCareCost;
       const freqMeta = CARE_FREQUENCY_OPTIONS.find(f => f.code === careForm.frequency);
 
       const batch = writeBatch(db);
       const prRef = totalCareCost > 0 ? doc(collection(db, 'payment_requests')) : null;
       const prescriptionGroupId = prRef ? prRef.id : `grp_${Date.now()}`;
+      const createdNursingPayloads: Array<{ id: string; data: any }> = [];
 
       // 1. Generate individual time-stamped nursing_acts tasks
       slots.forEach((slot) => {
         const nursingActRef = doc(collection(db, 'nursing_acts'));
-        batch.set(nursingActRef, sanitizeData(stampTenantData({
+        const nursingData = sanitizeData(stampTenantData({
           id: nursingActRef.id,
           patientId: bed.patientId || inpatientRecord.patientId,
           patientDme: bed.patientDossier || bed.patientId || '',
           patientName: bed.patientName || inpatientRecord.patientName || 'Patient Hospitalisé',
-          actId: selectedAct?.id || '',
+          actId: selectedAct.id,
+          actCode: selectedAct.codeInterne || selectedAct.code || '',
           actName: `${actName}${careForm.description.trim() ? ` — ${careForm.description.trim()}` : ''}`,
           actType: `${actName}${careForm.description.trim() ? ` : ${careForm.description.trim()}` : ''}`,
           careName: descText,
@@ -355,6 +495,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
           scheduledAt: slot.scheduledAt,
           unitPrice,
           price: unitPrice,
+          linkedConsumables: selectedAct.linkedConsumables || selectedAct.consommables || [],
           source: 'HOSPITALISATION',
           origin: 'HOSPITALISATION',
           hospitalisation_id: inpatientRecord.id,
@@ -366,42 +507,60 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
           bedId: bed.id,
           status: 'EN ATTENTE',
           priority: bed.priority === 'Critique' ? 'CRITICAL' : bed.priority === 'Urgent' ? 'HIGH' : 'NORMAL',
-          paymentStatus: unitPrice > 0 ? 'PENDING' : 'PAID',
-          isPaid: unitPrice <= 0,
+          paymentStatus: totalCareCost > 0 ? 'PENDING' : 'PAID',
+          isPaid: totalCareCost <= 0,
           paymentRequestId: prRef ? prRef.id : '',
           prescriptionGroupId,
           billedAtPrescription: Boolean(prRef),
           prescribedBy: currentUser?.name || 'Médecin Hospitalisation',
           prescribedById: currentUser?.id || '',
           createdAt: now.toISOString()
-        }, currentUser)));
+        }, currentUser));
+        createdNursingPayloads.push({ id: nursingActRef.id, data: nursingData });
+        batch.set(nursingActRef, nursingData);
       });
 
-      if (prRef && totalCareCost > 0) {
-        batch.set(prRef, sanitizeData(stampTenantData({
-          id: prRef.id,
-          patientId: bed.patientId || inpatientRecord.patientId,
-          patientDme: bed.patientDossier || bed.patientId || '',
-          patientName: bed.patientName || inpatientRecord.patientName || 'Patient Hospitalisé',
-          requestingService: 'Hospitalisation',
-          sourceModule: 'Inpatient',
-          type: 'SOIN',
-          visite_id: (inpatientRecord as any).visite_id || (bed as any).visite_id || '',
-          hospitalisation_id: inpatientRecord.id,
-          items: [{
-            id: selectedAct?.id || prRef.id,
-            name: `${actName} (${slots.length}x)`,
-            quantity: slots.length,
-            unitPrice,
-            totalPrice: totalCareCost
-          }],
-          totalAmount: totalCareCost,
-          amountPaid: 0,
-          status: 'PENDING',
-          createdAt: now.toISOString(),
-          createdBy: currentUser?.name || 'Hospitalisation',
-          createdById: currentUser?.id || ''
-        }, currentUser)));
+      const prData = prRef && totalCareCost > 0
+        ? sanitizeData(stampTenantData({
+            id: prRef.id,
+            patientId: bed.patientId || inpatientRecord.patientId,
+            patientDme: bed.patientDossier || bed.patientId || '',
+            patientName: bed.patientName || inpatientRecord.patientName || 'Patient Hospitalisé',
+            requestingService: `Hospitalisation — ${room?.name || (bed as any).roomName || 'Chambre'} / ${bed.name}`,
+            sourceModule: 'Inpatient',
+            type: 'SOIN',
+            visite_id: (inpatientRecord as any).visite_id || (bed as any).visite_id || '',
+            hospitalisation_id: inpatientRecord.id,
+            roomName: room?.name || (bed as any).roomName || '',
+            bedName: bed.name,
+            locationBadge,
+            items: [{
+              id: selectedAct.id,
+              name: `${actName} (${slots.length}x)`,
+              quantity: slots.length,
+              unitPrice,
+              totalPrice: totalCareCost,
+              prix_unitaire_initial: unitPrice,
+              taux_avantage_applique: partnerPricing?.taux_avantage_applique || 0,
+              montant_avantage: partnerPricing?.montant_avantage || 0,
+              net_a_payer_patient: totalCareCost,
+            }],
+            subtotal: grossCareCost,
+            partenaire_id: activePartnerContext?.partner?.id || '',
+            partenaire_nom: activePartnerContext?.partner?.nom || '',
+            taux_avantage_applique: partnerPricing?.taux_avantage_applique || 0,
+            montant_avantage: partnerPricing?.montant_avantage || 0,
+            totalAmount: totalCareCost,
+            amountPaid: 0,
+            status: 'PENDING',
+            createdAt: now.toISOString(),
+            createdBy: currentUser?.name || 'Hospitalisation',
+            createdById: currentUser?.id || ''
+          }, currentUser))
+        : null;
+
+      if (prRef && prData) {
+        batch.set(prRef, prData);
       }
 
       // 2. Append summary + careCharges to inpatient_records
@@ -425,22 +584,52 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
         lastUpdated: now.toISOString()
       }));
 
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (commitErr) {
+        // Offline-First Fallback: queue all mutations in Dexie offline_outbox
+        for (const n of createdNursingPayloads) {
+          await enqueueOfflineMutation({
+            hospital_id: activeTenantId,
+            user_id: currentUser?.id || 'system',
+            entity: 'soins_planning',
+            collectionName: 'nursing_acts',
+            docId: n.id,
+            action: 'SET',
+            payload: n.data,
+          });
+        }
+        if (prRef && prData) {
+          await enqueueOfflineMutation({
+            hospital_id: activeTenantId,
+            user_id: currentUser?.id || 'system',
+            entity: 'factures',
+            collectionName: 'payment_requests',
+            docId: prRef.id,
+            action: 'SET',
+            payload: prData,
+          });
+        }
+        console.warn('Queued inpatient care prescription to offline outbox:', commitErr);
+      }
 
       setCareForm({
         actId: '',
-        type: 'Injection',
+        type: '',
         description: '',
         frequency: 'Q6H',
         durationDays: 1,
+        startMode: 'NOW',
+        customStartDateTime: '',
         observation: '',
         status: 'Prévu'
       });
+      setCareSearchQuery('');
       setShowCareForm(false);
 
       window.dispatchEvent(new CustomEvent('app-notification', {
         detail: {
-          message: `${slots.length} tâche(s) de soin planifiée(s) chronologiquement et envoyée(s) aux Soins Infirmiers.`,
+          message: `${slots.length} tâche(s) de soin planifiée(s) et ajoutée(s) à la Facture Générale d'Hospitalisation en Caisse.`,
           type: 'success'
         }
       }));
@@ -600,93 +789,37 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Compact Navigation Sub-Tabs */}
-      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveSection('suivi')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'suivi'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Clock size={13} />
-          <span>Suivi (Timeline)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('vitals')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'vitals'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Activity size={13} />
-          <span>Paramètres ({inpatientRecord?.vitals?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('cares')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'cares'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Heart size={13} />
-          <span>Soins ({inpatientRecord?.cares?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('observations')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'observations'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <FileText size={13} />
-          <span>Observations ({inpatientRecord?.observations?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('prescribe')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'prescribe'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-white text-indigo-700 hover:bg-indigo-50 border border-indigo-200'
-          }`}
-        >
-          <Stethoscope size={13} />
-          <span>Prescrire</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('lab_results')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'lab_results'
-              ? 'bg-purple-600 text-white shadow-xs'
-              : 'bg-white text-purple-700 hover:bg-purple-50 border border-purple-200'
-          }`}
-        >
-          <Beaker size={13} />
-          <span>Résultats Labo &amp; Soins</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSection('history')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
-            activeSection === 'history'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Clock size={13} />
-          <span>Historique</span>
-        </button>
+        {/* Parent Navigation Tabs (Sleek Attached Underline Style — Distinct from Child Toolbars) */}
+        <div className="flex items-center gap-1 border-t border-slate-100 mt-2.5 pt-1 -mb-2.5 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'suivi' as const, label: 'Suivi (Timeline)', icon: Clock, activeCls: 'border-blue-600 text-blue-700 bg-blue-50/50' },
+            { id: 'vitals' as const, label: `Paramètres (${inpatientRecord?.vitals?.length || 0})`, icon: Activity, activeCls: 'border-blue-600 text-blue-700 bg-blue-50/50' },
+            { id: 'cares' as const, label: `Soins (${inpatientRecord?.cares?.length || 0})`, icon: Heart, activeCls: 'border-rose-600 text-rose-700 bg-rose-50/50' },
+            { id: 'observations' as const, label: `Observations (${inpatientRecord?.observations?.length || 0})`, icon: FileText, activeCls: 'border-blue-600 text-blue-700 bg-blue-50/50' },
+            { id: 'prescribe' as const, label: 'Prescrire', icon: Stethoscope, activeCls: 'border-indigo-600 text-indigo-700 bg-indigo-50/50' },
+            { id: 'lab_results' as const, label: 'Résultats Labo & Soins', icon: Beaker, activeCls: 'border-purple-600 text-purple-700 bg-purple-50/50' },
+            { id: 'history' as const, label: 'Historique', icon: Clock, activeCls: 'border-slate-700 text-slate-900 bg-slate-100/70' },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 text-[11px] font-black uppercase tracking-wider border-b-2 rounded-t-lg transition-all cursor-pointer shrink-0 ${
+                  isActive
+                    ? tab.activeCls
+                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                <Icon size={13} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* SECTION 0: FICHE DE SUIVI UNIFIÉE (TIMELINE CROSS-MODULE) */}
@@ -1033,51 +1166,122 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
 
           {/* New Chronological Care Form */}
           {showCareForm && (
-            <form onSubmit={handleSaveCare} className="bg-slate-50 border border-slate-200 rounded-3xl p-6 sm:p-8 space-y-5 animate-in slide-in-from-top-2">
+            <form onSubmit={handleSaveCare} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 animate-in slide-in-from-top-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                  Prescription Chronologique de Soins Infirmiers
-                </h4>
-                <span className="px-3 py-1 bg-indigo-100 text-indigo-800 rounded-xl text-[11px] font-black">
-                  {generateCareScheduleTasks(careForm.frequency, careForm.durationDays).length} tâche(s) générée(s)
-                  {(() => {
-                    const act = careActsList.find(a => a.id === careForm.actId);
-                    const p = Number(act?.price ?? act?.prixBase ?? 0);
-                    const count = generateCareScheduleTasks(careForm.frequency, careForm.durationDays).length;
-                    return p > 0 ? ` • Total : ${(p * count).toLocaleString()} FCFA` : '';
-                  })()}
-                </span>
+                <div>
+                  <h4 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                    Prescrire un Soin Infirmier (Référentiel Officiel)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Sélectionnez un soin infirmier du catalogue (les médicaments se prescrivent dans l&apos;onglet Prescrire).
+                  </p>
+                </div>
+                {(() => {
+                  const act = careActsList.find(a => a.id === careForm.actId);
+                  const p = Number(act?.price ?? act?.prixBase ?? 0);
+                  const count = generateCareScheduleTasks(careForm.frequency, careForm.durationDays).length;
+                  const gross = p * count;
+                  const partnerPricing =
+                    act && activePartnerContext
+                      ? computePartnerPricing({
+                          prixUnitaireInitial: p,
+                          quantite: count,
+                          partner: activePartnerContext.partner,
+                          rules: activePartnerContext.rules,
+                          moduleCode: 'SOINS_INFIRMIERS',
+                          acteId: act.id,
+                        })
+                      : null;
+                  const net = partnerPricing ? partnerPricing.net_a_payer_patient : gross;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2.5 py-1 bg-indigo-100 text-indigo-800 rounded-xl text-[11px] font-black">
+                        {count} étape{count > 1 ? 's' : ''}
+                        {gross > 0 ? ` • ${net.toLocaleString('fr-FR')} FCFA` : ''}
+                      </span>
+                      {partnerPricing && partnerPricing.taux_avantage_applique > 0 && (
+                        <span className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded-xl text-[10.5px] font-black">
+                          {activePartnerContext?.partner?.nom} (-{partnerPricing.taux_avantage_applique}%)
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-1">
-                    Type de Soin (Paramètres)
-                  </label>
-                  <select
-                    value={careForm.actId}
-                    onChange={(e) => {
-                      const act = careActsList.find(a => a.id === e.target.value);
-                      setCareForm({
-                        ...careForm,
-                        actId: e.target.value,
-                        type: act ? (act.name || act.nom) : 'Injection'
-                      });
-                    }}
-                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-sm"
-                  >
-                    <option value="">-- Acte libre / Personnalisé --</option>
-                    {careActsList.map(act => {
-                      const price = Number(act.price ?? act.prixBase ?? 0);
-                      return (
-                        <option key={act.id} value={act.id}>
-                          {act.name || act.nom}{price > 0 ? ` (${price.toLocaleString()} FCFA)` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
+              {/* Real-Time Searchable Catalog-Only Soins Picker */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={careSearchQuery}
+                    onChange={(e) => setCareSearchQuery(e.target.value)}
+                    placeholder="Rechercher un soin infirmier par nom ou code (ex: Injection, Pansement, Perfusion)..."
+                    className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
+                  />
+                  {careSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCareSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
                 </div>
 
+                <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                  {filteredCareActs.length === 0 ? (
+                    <div className="p-4 text-center text-xs font-bold text-slate-400">
+                      Aucun soin infirmier correspondant dans le référentiel.
+                    </div>
+                  ) : (
+                    filteredCareActs.map((act) => {
+                      const price = Number(act.price ?? act.prixBase ?? 0);
+                      const isSelected = careForm.actId === act.id;
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => {
+                            setCareStartError(null);
+                            setCareForm({
+                              ...careForm,
+                              actId: act.id,
+                              type: act.name || act.nom || 'Soin',
+                            });
+                          }}
+                          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-indigo-50 text-indigo-950'
+                              : 'bg-white hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="text-xs font-extrabold block truncate">
+                              {act.name || act.nom}
+                            </span>
+                            {(act.codeInterne || act.code) && (
+                              <span className="text-[10px] font-mono text-slate-400">
+                                Code : {act.codeInterne || act.code}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-mono font-black text-indigo-700">
+                              {price.toLocaleString('fr-FR')} FCFA
+                            </span>
+                            {isSelected && <CheckCircle2 size={14} className="text-indigo-600" />}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-1">
                     Fréquence
@@ -1092,7 +1296,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                         durationDays: freq === 'UNE_FOIS' ? 1 : careForm.durationDays
                       });
                     }}
-                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-sm"
+                    className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-xs"
                   >
                     {CARE_FREQUENCY_OPTIONS.map(opt => (
                       <option key={opt.code} value={opt.code}>
@@ -1113,7 +1317,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                     disabled={careForm.frequency === 'UNE_FOIS'}
                     value={careForm.frequency === 'UNE_FOIS' ? 1 : careForm.durationDays}
                     onChange={(e) => setCareForm({ ...careForm, durationDays: Math.max(1, Number(e.target.value) || 1) })}
-                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-sm disabled:opacity-50"
+                    className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-xs disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -1244,10 +1448,17 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingCare || Boolean(careStartError)}
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-xs"
+                  disabled={isSavingCare || !careForm.actId || Boolean(careStartError)}
+                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-xs"
                 >
-                  {isSavingCare ? "Enregistrement..." : "Enregistrer le soin"}
+                  {isSavingCare ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>Planification...</span>
+                    </>
+                  ) : (
+                    <span>Prescrire le soin</span>
+                  )}
                 </button>
               </div>
             </form>

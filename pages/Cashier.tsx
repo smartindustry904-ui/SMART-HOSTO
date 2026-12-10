@@ -1168,16 +1168,18 @@ const Cashier: React.FC<CashierProps> = ({
                 hasUpdates = true;
               }
 
-              // D2. Clear nursing_acts payment status (especially Hospitalisation soins)
+              // D2. Granular nursing_acts payment sync: mark ONLY the exact settled paymentRequestIds as PAID
+              const paidReqIds = new Set<string>(
+                (verifiedRequestsToSettle.length > 0 ? verifiedRequestsToSettle : [selectedRequest]).map((r: any) => String(r.id))
+              );
               const qActs = query(collection(db, 'nursing_acts'), where('patientId', '==', pid));
               const actSnaps = await getDocs(qActs);
               for (const actDoc of actSnaps.docs) {
                 const aData = actDoc.data() as any;
                 const reqType = String(selectedRequest.type || '').toUpperCase();
-                const matchesReq =
-                  aData.paymentRequestId === selectedRequest.id ||
-                  reqType === 'HOSPITALISATION' ||
-                  reqType === 'SOIN';
+                const matchesReq = aData.paymentRequestId
+                  ? paidReqIds.has(String(aData.paymentRequestId))
+                  : reqType === 'HOSPITALISATION' || reqType === 'SOIN';
                 if (matchesReq && !aData.isPaid && String(aData.paymentStatus || '').toUpperCase() !== 'PAID') {
                   bgBatch.update(doc(db, 'nursing_acts', actDoc.id), {
                     paymentStatus: 'PAID',
@@ -1865,74 +1867,151 @@ const Cashier: React.FC<CashierProps> = ({
                           </td>
                         </tr>
 
-                        {isExpanded && (
-                          <tr className="bg-slate-50/70">
-                            <td colSpan={5} className="px-6 py-4">
-                              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                                  <span className="text-xs font-black uppercase tracking-wider text-slate-700">
-                                    Détail unifié des prestations impayées ({group.requests.length})
-                                  </span>
-                                  {selectedReqs.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenGroupCheckout(selectedReqs, group)}
-                                      disabled={isProcessing}
-                                      className="px-3.5 py-1.5 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
-                                    >
-                                      <CheckCircle2 size={13} />
-                                      Encaisser la sélection ({selectedSum.toLocaleString()} {establishment.currency})
-                                    </button>
-                                  )}
-                                </div>
+                        {isExpanded && (() => {
+                          const isHospiReq = (pr: any) =>
+                            Boolean(pr.hospitalisation_id) ||
+                            pr.sourceModule === 'Inpatient' ||
+                            /hospitalis/i.test(String(pr.requestingService || pr.type || ''));
+                          const hospiReqs = group.requests.filter(isHospiReq);
+                          const outpatientReqs = group.requests.filter((r) => !isHospiReq(r));
+                          const hospiTotal = hospiReqs.reduce(
+                            (sum, r) => sum + Math.max(0, Number((r as any).remainingAmount ?? ((r.totalAmount || 0) - (r.amountPaid || 0)))),
+                            0
+                          );
+                          const selectedHospiReqs = hospiReqs.filter((r) => Boolean(selectedMap[r.id]));
+                          const selectedHospiSum = selectedHospiReqs.reduce(
+                            (sum, r) => sum + Math.max(0, Number((r as any).remainingAmount ?? ((r.totalAmount || 0) - (r.amountPaid || 0)))),
+                            0
+                          );
+                          const selectedOutpatientReqs = outpatientReqs.filter((r) => Boolean(selectedMap[r.id]));
+                          const selectedOutpatientSum = selectedOutpatientReqs.reduce(
+                            (sum, r) => sum + Math.max(0, Number((r as any).remainingAmount ?? ((r.totalAmount || 0) - (r.amountPaid || 0)))),
+                            0
+                          );
+                          const hospiRoomLabel = (() => {
+                            const withLoc = hospiReqs.find((r: any) => r.roomName || r.bedName || r.locationBadge) as any;
+                            if (!withLoc) return '';
+                            if (withLoc.roomName || withLoc.bedName) {
+                              return `${withLoc.roomName || 'Chambre'} / ${withLoc.bedName || 'Lit'}`;
+                            }
+                            return String(withLoc.locationBadge || '');
+                          })();
 
-                                <div className="divide-y divide-slate-100">
-                                  {group.requests.map((pr) => {
-                                    const rem = Math.max(0, Number((pr as any).remainingAmount ?? ((pr.totalAmount || 0) - (pr.amountPaid || 0))));
-                                    const isChecked = Boolean(selectedMap[pr.id]);
-                                    const itemsLabel = (pr.items || []).map((i: any) => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(', ') || pr.type;
-                                    return (
-                                      <div key={pr.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                                        <label className="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
-                                          <input
-                                            type="checkbox"
-                                            checked={isChecked}
-                                            onChange={() =>
-                                              setSelectedLineIdsByPatient(prev => ({
-                                                ...prev,
-                                                [group.canonicalKey]: {
-                                                  ...(prev[group.canonicalKey] || {}),
-                                                  [pr.id]: !isChecked,
-                                                },
-                                              }))
-                                            }
-                                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                                          />
-                                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
-                                            {pr.type || pr.sourceModule || 'CAISSE'}
-                                          </span>
-                                          <span className="font-bold text-slate-800 truncate">{itemsLabel}</span>
-                                        </label>
-                                        <div className="flex items-center gap-3 shrink-0">
-                                          <span className="font-mono font-black text-slate-900">
-                                            {rem.toLocaleString()} {establishment.currency}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenPayment(pr)}
-                                            className="px-3 py-1 bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
-                                          >
-                                            Encaisser
-                                          </button>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
+                          const renderLineRow = (pr: PaymentRequest) => {
+                            const rem = Math.max(0, Number((pr as any).remainingAmount ?? ((pr.totalAmount || 0) - (pr.amountPaid || 0))));
+                            const isChecked = Boolean(selectedMap[pr.id]);
+                            const itemsLabel = (pr.items || []).map((i: any) => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(', ') || pr.type;
+                            return (
+                              <div key={pr.id} className="py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+                                <label className="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() =>
+                                      setSelectedLineIdsByPatient(prev => ({
+                                        ...prev,
+                                        [group.canonicalKey]: {
+                                          ...(prev[group.canonicalKey] || {}),
+                                          [pr.id]: !isChecked,
+                                        },
+                                      }))
+                                    }
+                                    className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                  />
+                                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                    {pr.type || pr.sourceModule || 'CAISSE'}
+                                  </span>
+                                  <span className="font-bold text-slate-800 truncate">{itemsLabel}</span>
+                                </label>
+                                <div className="flex items-center gap-2.5 shrink-0">
+                                  <span className="font-mono font-black text-slate-900">
+                                    {rem.toLocaleString()} {establishment.currency}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isProcessing}
+                                    onClick={() => handleOpenPayment(pr)}
+                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50"
+                                  >
+                                    Payer ce soin
+                                  </button>
                                 </div>
                               </div>
-                            </td>
-                          </tr>
-                        )}
+                            );
+                          };
+
+                          return (
+                            <tr className="bg-slate-50/70">
+                              <td colSpan={5} className="px-5 py-3.5 space-y-3">
+                                {/* SECTION A: ISOLATED HOSPITALISATION GENERAL BILL (Facture Générale d'Hospitalisation) */}
+                                {hospiReqs.length > 0 && (
+                                  <div className="bg-indigo-50/50 rounded-2xl border-2 border-indigo-200 p-3.5 space-y-2.5 shadow-2xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/70 pb-2">
+                                      <div>
+                                        <span className="text-xs font-black uppercase tracking-wider text-indigo-950 block">
+                                          Facture Générale d&apos;Hospitalisation{hospiRoomLabel ? ` — ${hospiRoomLabel}` : ''} ({hospiReqs.length} ligne{hospiReqs.length > 1 ? 's' : ''})
+                                        </span>
+                                        <span className="text-[10.5px] font-semibold text-indigo-700">
+                                          Cochez un ou plusieurs soins pour un paiement sélectif, ou réglez toute l&apos;hospitalisation.
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {selectedHospiReqs.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenGroupCheckout(selectedHospiReqs, group)}
+                                            disabled={isProcessing}
+                                            className="px-3 py-1.5 bg-slate-900 hover:bg-indigo-700 text-white rounded-xl text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                                          >
+                                            <CheckCircle2 size={12} />
+                                            Payer la sélection ({selectedHospiSum.toLocaleString()} {establishment.currency})
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenGroupCheckout(hospiReqs, group)}
+                                          disabled={isProcessing}
+                                          className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                                        >
+                                          <CreditCard size={12} />
+                                          Tout régler — Hospitalisation ({hospiTotal.toLocaleString()} {establishment.currency})
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <div className="bg-white rounded-xl border border-indigo-100 px-3 divide-y divide-slate-100">
+                                      {hospiReqs.map(renderLineRow)}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* SECTION B: NON-HOSPITALISATION / OUTPATIENT CHARGES */}
+                                {outpatientReqs.length > 0 && (
+                                  <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5 shadow-2xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                      <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                        {hospiReqs.length > 0 ? 'Autres Prestations (Ambulatoire / Consultation / Labo / Pharma)' : 'Détail unifié des prestations impayées'} ({outpatientReqs.length})
+                                      </span>
+                                      {selectedOutpatientReqs.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenGroupCheckout(selectedOutpatientReqs, group)}
+                                          disabled={isProcessing}
+                                          className="px-3 py-1.5 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                                        >
+                                          <CheckCircle2 size={12} />
+                                          Payer la sélection ({selectedOutpatientSum.toLocaleString()} {establishment.currency})
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="divide-y divide-slate-100">
+                                      {outpatientReqs.map(renderLineRow)}
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })()}
                       </React.Fragment>
                     );
                   })
