@@ -37,7 +37,8 @@ export interface EpisodeMedication {
   duration?: string;
   quantity?: number | string;
   packagingLabel?: string;
-  status: 'DELIVRE' | 'EN_ATTENTE';
+  isExternal?: boolean;
+  status: 'DELIVRE' | 'EN_ATTENTE' | 'EXTERNE';
   statusLabel: string;
 }
 
@@ -190,24 +191,28 @@ function buildMedicationRows(rxDoc: any): EpisodeMedication[] {
     ];
   }
 
-  return items.map((it: any, idx: number) => ({
-    id: `${rxDoc.id}-${idx}`,
-    name: String(it.name || it.medicationName || it.productName || 'Médicament').trim(),
-    posology: String(it.posology || it.dosage || it.instructions || '').trim() || undefined,
-    duration: String(it.duration || it.duree || '').trim() || undefined,
-    quantity: it.quantity ?? it.qty ?? it.quantite ?? undefined,
-    packagingLabel:
-      String(
-        it.packagingLabel ||
-          it.conditionnementLabel ||
-          it.unitLabel ||
-          it.unite_base_label ||
-          it.unit ||
-          ''
-      ).trim() || undefined,
-    status,
-    statusLabel,
-  }));
+  return items.map((it: any, idx: number) => {
+    const isExt = Boolean(it.est_externe || it.isExternal || it.externe);
+    return {
+      id: `${rxDoc.id}-${idx}`,
+      name: String(it.name || it.medicationName || it.productName || 'Médicament').trim(),
+      posology: String(it.posology || it.dosageScheme || it.dosage || it.instructions || '').trim() || undefined,
+      duration: String(it.duration || it.duree || '').trim() || undefined,
+      quantity: it.quantity ?? it.qty ?? it.quantite ?? it.totalBoxes ?? undefined,
+      packagingLabel:
+        String(
+          it.packagingLabel ||
+            it.conditionnementLabel ||
+            it.unitLabel ||
+            it.unite_base_label ||
+            it.unit ||
+            ''
+        ).trim() || undefined,
+      isExternal: isExt,
+      status: isExt ? 'EXTERNE' : status,
+      statusLabel: isExt ? 'Hors pharmacie' : statusLabel,
+    };
+  });
 }
 
 export function detectAbnormalLabParam(value: string, refRange?: string, flag?: string): boolean {
@@ -230,6 +235,8 @@ export function detectAbnormalLabParam(value: string, refRange?: string, flag?: 
 }
 
 function extractLabParamsFromDoc(source: any): EpisodeLabResultParam[] {
+  if (!source) return [];
+
   const rawList =
     (Array.isArray(source?.results) && source.results) ||
     (Array.isArray(source?.parametres) && source.parametres) ||
@@ -240,7 +247,14 @@ function extractLabParamsFromDoc(source: any): EpisodeLabResultParam[] {
   if (rawList.length > 0) {
     return rawList.map((r: any) => {
       const value = String(r.value ?? r.valeur ?? r.result ?? r.resultat ?? '-');
-      const refRange = r.reference || r.refRange || r.normalRange || r.norme || r.valeursNormales || undefined;
+      const refRange =
+        r.valeurReference ||
+        r.reference ||
+        r.refRange ||
+        r.normalRange ||
+        r.norme ||
+        r.valeursNormales ||
+        undefined;
       const flag = r.flag || r.interpretation || r.statut || undefined;
       return {
         name: String(r.parameter || r.parametre || r.name || r.nom || r.label || 'Paramètre'),
@@ -248,9 +262,22 @@ function extractLabParamsFromDoc(source: any): EpisodeLabResultParam[] {
         unit: r.unit || r.unite ? String(r.unit || r.unite) : undefined,
         refRange: refRange ? String(refRange) : undefined,
         flag: flag ? String(flag) : undefined,
-        isAbnormal: Boolean(r.isAbnormal || r.anormal) || detectAbnormalLabParam(value, refRange, flag),
+        isAbnormal:
+          Boolean(r.isAbnormal || r.isAnormal || r.anormal) ||
+          detectAbnormalLabParam(value, refRange, flag),
       };
     });
+  }
+
+  // Support ResultatLaboratoire.lignes[] (Lab.tsx / ResultatsTab.tsx schema)
+  if (Array.isArray(source?.lignes) && source.lignes.length > 0) {
+    const flattened: EpisodeLabResultParam[] = [];
+    source.lignes.forEach((ligne: any) => {
+      if (Array.isArray(ligne?.parametres) && ligne.parametres.length > 0) {
+        flattened.push(...extractLabParamsFromDoc({ parametres: ligne.parametres }));
+      }
+    });
+    if (flattened.length > 0) return flattened;
   }
 
   // Fallback for key-value result maps (e.g. { Hémoglobine: "12.4 g/dL" })
@@ -265,14 +292,16 @@ function extractLabParamsFromDoc(source: any): EpisodeLabResultParam[] {
   // Single scalar result field
   if (source?.valeur || source?.resultValue || source?.resultat) {
     const val = String(source.valeur ?? source.resultValue ?? source.resultat);
-    const refRange = source.valeursNormales || source.reference || source.norme || undefined;
+    const refRange = source.valeurReference || source.valeursNormales || source.reference || source.norme || undefined;
     return [
       {
         name: String(source.examenNom || source.examName || source.name || 'Résultat'),
         value: val,
         unit: source.unite || source.unit || undefined,
         refRange: refRange ? String(refRange) : undefined,
-        isAbnormal: Boolean(source.anormal) || detectAbnormalLabParam(val, refRange, source.interpretation),
+        isAbnormal:
+          Boolean(source.isAnormal || source.anormal) ||
+          detectAbnormalLabParam(val, refRange, source.interpretation),
       },
     ];
   }
@@ -282,6 +311,16 @@ function extractLabParamsFromDoc(source: any): EpisodeLabResultParam[] {
 function buildLabExamRows(labDoc: any, matchedResults: any[] = []): EpisodeLabExam[] {
   const bestRes = matchedResults[0] || null;
   const rawStatus = String(bestRes?.statut || bestRes?.status || labDoc.statut || labDoc.status || '').toLowerCase();
+
+  // Gather all LigneResultat entries across matched lab_results (Lab.tsx schema)
+  const allLignes: any[] = [];
+  matchedResults.forEach((r) => {
+    if (Array.isArray(r?.lignes)) allLignes.push(...r.lignes);
+  });
+  if (Array.isArray(labDoc?.lignes)) {
+    allLignes.push(...labDoc.lignes);
+  }
+
   const combinedParams = [
     ...extractLabParamsFromDoc(bestRes),
     ...extractLabParamsFromDoc(labDoc),
@@ -291,64 +330,128 @@ function buildLabExamRows(labDoc: any, matchedResults: any[] = []): EpisodeLabEx
   );
 
   const isDone =
-    ['completed', 'done', 'termine', 'terminé', 'validated', 'validé', 'ready', 'prêt'].includes(
+    ['completed', 'done', 'termine', 'terminé', 'validated', 'validé', 'ready', 'prêt', 'prêt pour validation'].includes(
       rawStatus
     ) ||
     Boolean(bestRes?.validatedAt || bestRes?.dateValidation || labDoc.validatedAt) ||
-    uniqueParams.length > 0;
+    uniqueParams.length > 0 ||
+    allLignes.length > 0;
 
   const status: 'TERMINE' | 'EN_ATTENTE' = isDone ? 'TERMINE' : 'EN_ATTENTE';
   const statusLabel = isDone ? 'Terminé' : 'En attente';
 
-  const examNames: string[] = Array.isArray(labDoc.exams) && labDoc.exams.length > 0
-    ? labDoc.exams
-        .map((e: any) => (typeof e === 'string' ? e : e?.name || e?.examName || ''))
-        .filter(Boolean)
-    : [String(labDoc.examName || labDoc.examenNom || labDoc.name || 'Examen de Laboratoire')];
+  let examEntries: { name: string; examId?: string }[] = [];
+  if (Array.isArray(labDoc.exams) && labDoc.exams.length > 0) {
+    examEntries = labDoc.exams
+      .map((e: any) =>
+        typeof e === 'string'
+          ? { name: e }
+          : { name: String(e?.name || e?.examName || '').trim(), examId: e?.acte_id || e?.id || e?.examId }
+      )
+      .filter((e: any) => Boolean(e.name));
+  } else if (allLignes.length > 0) {
+    examEntries = allLignes.map((l: any) => ({
+      name: String(l?.examName || 'Examen de Laboratoire').trim(),
+      examId: l?.examId,
+    }));
+  } else {
+    examEntries = [
+      {
+        name: String(labDoc.examName || labDoc.examenNom || labDoc.name || 'Examen de Laboratoire'),
+      },
+    ];
+  }
 
   const prescParsed = parseSafeTimestamp(labDoc.createdAt || labDoc.date);
-  const valRaw = bestRes?.validatedAt || bestRes?.dateValidation || bestRes?.dateResultat || bestRes?.updatedAt || labDoc.validatedAt || labDoc.updatedAt;
+  const valRaw =
+    bestRes?.dateValidation ||
+    bestRes?.validatedAt ||
+    bestRes?.dateSaisie ||
+    bestRes?.dateResultat ||
+    bestRes?.updatedAt ||
+    labDoc.validatedAt ||
+    labDoc.updatedAt;
   const validatedParsed = valRaw ? parseSafeTimestamp(valRaw) : null;
   const validatedAt =
     validatedParsed && validatedParsed.ms > 0
       ? `${validatedParsed.dateFormatted}${validatedParsed.timeFormatted ? ` à ${validatedParsed.timeFormatted}` : ''}`
       : undefined;
 
-  const conclusion = String(
-    bestRes?.conclusion ||
-      bestRes?.interpretation ||
-      bestRes?.commentaire ||
-      labDoc.conclusion ||
-      labDoc.interpretation ||
-      ''
-  ).trim() || undefined;
+  const globalConclusion =
+    String(
+      bestRes?.conclusion ||
+        bestRes?.commentaireGlobal ||
+        bestRes?.remarquesValidation ||
+        bestRes?.interpretation ||
+        bestRes?.commentaire ||
+        labDoc.conclusion ||
+        labDoc.interpretation ||
+        ''
+    ).trim() || undefined;
 
   const technicianName =
+    bestRes?.validePar ||
     bestRes?.validatedBy ||
+    bestRes?.saisiPar ||
     bestRes?.technicianName ||
     bestRes?.biologistName ||
     bestRes?.laborantin ||
+    labDoc.validePar ||
     labDoc.validatedBy ||
     labDoc.technicianName ||
     labDoc.biologistName ||
     undefined;
 
-  return examNames.map((examName, idx) => {
+  return examEntries.map((entry, idx) => {
+    const examName = entry.name;
+    const normName = examName.toLowerCase();
+
+    // 1. Try matching a specific LigneResultat inside lab_results.lignes[]
+    const matchedLigne =
+      allLignes.find(
+        (l) =>
+          (entry.examId && l.examId && String(l.examId) === String(entry.examId)) ||
+          String(l.examName || '').toLowerCase() === normName ||
+          String(l.examName || '').toLowerCase().includes(normName) ||
+          normName.includes(String(l.examName || '').toLowerCase())
+      ) || (allLignes.length === examEntries.length ? allLignes[idx] : undefined);
+
+    // 2. Fallback to matching a flat lab_results doc by exam name
     const specificRes = matchedResults.find((r) =>
-      String(r.examenNom || r.examName || r.name || '').toLowerCase().includes(examName.toLowerCase())
+      String(r.examenNom || r.examName || r.name || '').toLowerCase().includes(normName)
     );
-    const paramsForExam = specificRes ? extractLabParamsFromDoc(specificRes) : idx === 0 ? uniqueParams : [];
+
+    const paramsForExam = matchedLigne
+      ? extractLabParamsFromDoc({ parametres: matchedLigne.parametres })
+      : specificRes
+      ? extractLabParamsFromDoc(specificRes)
+      : idx === 0
+      ? uniqueParams
+      : [];
+
+    const ligneConclusion = String(matchedLigne?.conclusion || '').trim();
+    const examConclusion =
+      ligneConclusion ||
+      String(specificRes?.conclusion || specificRes?.interpretation || '').trim() ||
+      (idx === 0 ? globalConclusion : undefined) ||
+      globalConclusion;
+
+    const examDone = paramsForExam.length > 0 || Boolean(ligneConclusion) || status === 'TERMINE';
+
     return {
       id: `${labDoc.id}-${idx}`,
       requestId: labDoc.id,
       bulletinRef: labDoc.bulletinRef || labDoc.code || labDoc.id,
       name: examName,
-      status: paramsForExam.length > 0 ? 'TERMINE' : status,
-      statusLabel: paramsForExam.length > 0 ? 'Terminé' : statusLabel,
+      status: examDone ? 'TERMINE' : 'EN_ATTENTE',
+      statusLabel: examDone ? 'Terminé' : 'En attente',
       results: paramsForExam,
-      conclusion: specificRes?.conclusion || specificRes?.interpretation || (idx === 0 ? conclusion : undefined),
-      technicianName: specificRes?.validatedBy || specificRes?.technicianName || technicianName,
-      prescribedAt: prescParsed.ms > 0 ? `${prescParsed.dateFormatted}${prescParsed.timeFormatted ? ` à ${prescParsed.timeFormatted}` : ''}` : undefined,
+      conclusion: examConclusion || undefined,
+      technicianName: specificRes?.validePar || specificRes?.validatedBy || specificRes?.saisiPar || technicianName,
+      prescribedAt:
+        prescParsed.ms > 0
+          ? `${prescParsed.dateFormatted}${prescParsed.timeFormatted ? ` à ${prescParsed.timeFormatted}` : ''}`
+          : undefined,
       prescribedMs: prescParsed.ms,
       validatedAt,
       validatedMs: validatedParsed?.ms || 0,
@@ -861,10 +964,46 @@ export function useConsultationEpisodes(
       onSnapshot(
         collection(db, 'pending_prescriptions'),
         (snap) => {
-          const docs = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
+          const pendingDocs = snap.docs
+            .map((d) => ({ id: d.id, ...d.data(), _source: 'pending' }))
             .filter((d) => belongsToTenant(d, activeTenantId));
-          setRaw((prev) => ({ ...prev, prescriptions: docs }));
+          setRaw((prev) => {
+            const permanent = prev.prescriptions.filter((p: any) => p._source === 'permanent');
+            const byId = new Map<string, any>();
+            pendingDocs.forEach((p: any) => byId.set(String(p.id), p));
+            permanent.forEach((perm: any) => {
+              const existing = byId.get(String(perm.id));
+              byId.set(String(perm.id), {
+                ...perm,
+                status: existing?.status || perm.status,
+                isDelivered: existing?.isDelivered ?? perm.isDelivered,
+              });
+            });
+            return { ...prev, prescriptions: Array.from(byId.values()) };
+          });
+        },
+        () => {}
+      ),
+      onSnapshot(
+        collection(db, 'prescriptions'),
+        (snap) => {
+          const permDocs = snap.docs
+            .map((d) => ({ id: d.id, ...d.data(), _source: 'permanent' }))
+            .filter((d) => belongsToTenant(d, activeTenantId));
+          setRaw((prev) => {
+            const pending = prev.prescriptions.filter((p: any) => p._source === 'pending');
+            const byId = new Map<string, any>();
+            pending.forEach((p: any) => byId.set(String(p.id), p));
+            permDocs.forEach((perm: any) => {
+              const existing = byId.get(String(perm.id));
+              byId.set(String(perm.id), {
+                ...perm,
+                status: existing?.status || perm.status,
+                isDelivered: existing?.isDelivered ?? perm.isDelivered,
+              });
+            });
+            return { ...prev, prescriptions: Array.from(byId.values()) };
+          });
         },
         () => {}
       ),

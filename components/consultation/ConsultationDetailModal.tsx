@@ -318,10 +318,17 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
               ) : (
                 <div className="space-y-2">
                   {episode.labExams.map((exam) => {
-                    const isExp = expandedLabIds[exam.id] ?? exam.results.length > 0;
+                    const hasDetail =
+                      exam.results.length > 0 || Boolean(exam.conclusion) || exam.status === 'TERMINE';
+                    const isExp = expandedLabIds[exam.id] ?? hasDetail;
                     return (
                       <div key={exam.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          onClick={() => hasDetail && toggleLabExpand(exam.id)}
+                          className={`flex flex-wrap items-center justify-between gap-2 ${
+                            hasDetail ? 'cursor-pointer select-none' : ''
+                          }`}
+                        >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-extrabold text-xs text-slate-900">{exam.name}</span>
                             <span
@@ -337,61 +344,79 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                           <div className="flex items-center gap-2 text-[10.5px] text-slate-500 font-semibold">
                             {exam.technicianName && <span>Laborantin : {exam.technicianName}</span>}
                             {exam.validatedAt && <span>• Validé le {exam.validatedAt}</span>}
-                            {exam.results.length > 0 && (
+                            {hasDetail && (
                               <button
                                 type="button"
-                                onClick={() => toggleLabExpand(exam.id)}
-                                className="no-print text-purple-700 font-black inline-flex items-center gap-0.5 cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleLabExpand(exam.id);
+                                }}
+                                className="no-print px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
                               >
                                 {isExp ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                                {isExp ? 'Masquer' : 'Voir résultats'}
+                                {isExp ? 'Voir moins' : 'Voir résultats détaillés'}
                               </button>
                             )}
                           </div>
                         </div>
 
-                        {isExp && exam.results.length > 0 && (
-                          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-                            <table className="w-full text-[11px]">
-                              <thead>
-                                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] uppercase">
-                                  <th className="py-1.5 px-2.5 text-left">Paramètre</th>
-                                  <th className="py-1.5 px-2.5 text-right">Résultat</th>
-                                  <th className="py-1.5 px-2.5 text-right">Valeurs de Référence</th>
-                                  <th className="py-1.5 px-2.5 text-right">Interprétation</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
-                                {exam.results.map((r, rIdx) => (
-                                  <tr key={rIdx} className={r.isAbnormal ? 'bg-rose-50/60' : ''}>
-                                    <td className="py-1.5 px-2.5 font-bold text-slate-800">{r.name}</td>
-                                    <td className={`py-1.5 px-2.5 text-right font-mono font-black ${r.isAbnormal ? 'text-rose-700' : 'text-slate-900'}`}>
-                                      {r.value} {r.unit || ''}
-                                    </td>
-                                    <td className="py-1.5 px-2.5 text-right text-slate-500 font-mono">
-                                      {r.refRange || '—'}
-                                    </td>
-                                    <td className="py-1.5 px-2.5 text-right">
-                                      {r.isAbnormal ? (
-                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9.5px] font-black uppercase">
-                                          Anormal
-                                        </span>
-                                      ) : (
-                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9.5px] font-bold">
-                                          Normal
-                                        </span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                        {exam.conclusion && (
-                          <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-100 text-[11px] text-purple-950">
-                            <span className="font-black uppercase text-[9.5px] text-purple-700 mr-1.5">Conclusion biologique :</span>
-                            <span className="font-semibold">{exam.conclusion}</span>
+                        {isExp && (
+                          <div className="space-y-2">
+                            {exam.results.length > 0 ? (
+                              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                                <table className="w-full text-[11px]">
+                                  <thead>
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] uppercase">
+                                      <th className="py-1.5 px-2.5 text-left">Paramètre</th>
+                                      <th className="py-1.5 px-2.5 text-right">Résultat</th>
+                                      <th className="py-1.5 px-2.5 text-right">Valeurs de Référence</th>
+                                      <th className="py-1.5 px-2.5 text-right">Interprétation</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {exam.results.map((r, rIdx) => (
+                                      <tr key={rIdx} className={r.isAbnormal ? 'bg-rose-50/60' : ''}>
+                                        <td className="py-1.5 px-2.5 font-bold text-slate-800">{r.name}</td>
+                                        <td
+                                          className={`py-1.5 px-2.5 text-right font-mono font-black ${
+                                            r.isAbnormal ? 'text-rose-700' : 'text-slate-900'
+                                          }`}
+                                        >
+                                          {r.value} {r.unit || ''}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 text-right text-slate-500 font-mono">
+                                          {r.refRange || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 text-right">
+                                          {r.isAbnormal ? (
+                                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9.5px] font-black uppercase">
+                                              Anormal
+                                            </span>
+                                          ) : (
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9.5px] font-bold">
+                                              Normal
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : !exam.conclusion ? (
+                              <p className="text-[11px] text-slate-500 italic bg-white px-2.5 py-2 rounded-lg border border-slate-200">
+                                Examen validé au laboratoire — aucun paramètre détaillé saisi pour cet acte.
+                              </p>
+                            ) : null}
+
+                            {exam.conclusion && (
+                              <div className="p-2.5 rounded-lg bg-purple-50/70 border border-purple-100 text-[11px] text-purple-950">
+                                <span className="font-black uppercase text-[9.5px] text-purple-700 mr-1.5">
+                                  Conclusion biologique :
+                                </span>
+                                <span className="font-semibold">{exam.conclusion}</span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -435,13 +460,21 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                           <td className="py-2 px-3 text-right">
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
-                                med.status === 'DELIVRE'
+                                med.isExternal || med.status === 'EXTERNE'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                  : med.status === 'DELIVRE'
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   : 'bg-amber-50 text-amber-700 border-amber-200'
                               }`}
                             >
-                              {med.status === 'DELIVRE' ? <CheckCircle2 size={10} /> : <Clock size={10} />}
-                              {med.statusLabel}
+                              {med.isExternal || med.status === 'EXTERNE' ? (
+                                'Hors pharmacie'
+                              ) : (
+                                <>
+                                  {med.status === 'DELIVRE' ? <CheckCircle2 size={10} /> : <Clock size={10} />}
+                                  {med.statusLabel}
+                                </>
+                              )}
                             </span>
                           </td>
                         </tr>

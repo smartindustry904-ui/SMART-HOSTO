@@ -10,6 +10,8 @@ import {
   User,
   FileText,
   Stethoscope,
+  Eye,
+  X,
 } from 'lucide-react';
 import { EstablishmentConfig, Patient } from '../../types';
 import {
@@ -143,6 +145,11 @@ export const ConsultationLabResultsBoard: React.FC<ConsultationLabResultsBoardPr
     title: string;
     episode: ConsultationEpisode;
     bulletins: BulletinGroup[];
+  } | null>(null);
+  const [selectedExamModal, setSelectedExamModal] = useState<{
+    exam: EpisodeLabExam;
+    bulletin: BulletinGroup;
+    episode: ConsultationEpisode;
   } | null>(null);
 
   const patientFullName =
@@ -390,17 +397,28 @@ export const ConsultationLabResultsBoard: React.FC<ConsultationLabResultsBoardPr
                     <div className="space-y-2.5">
                       {b.exams.map((ex) => (
                         <div key={ex.id} className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-extrabold text-slate-900">{ex.name}</span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase border ${
-                                ex.status === 'TERMINE'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-amber-50 text-amber-700 border-amber-200'
-                              }`}
-                            >
-                              {ex.statusLabel}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {ex.status === 'TERMINE' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedExamModal({ exam: ex, bulletin: b, episode: grp.episode })}
+                                  className="px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  <Eye size={11} /> Voir conclusion
+                                </button>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase border ${
+                                  ex.status === 'TERMINE'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                              >
+                                {ex.statusLabel}
+                              </span>
+                            </div>
                           </div>
 
                           {ex.results.length > 0 ? (
@@ -444,11 +462,20 @@ export const ConsultationLabResultsBoard: React.FC<ConsultationLabResultsBoardPr
                                 </tbody>
                               </table>
                             </div>
+                          ) : ex.status === 'TERMINE' ? (
+                            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                              <span>Examen validé au laboratoire.</span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedExamModal({ exam: ex, bulletin: b, episode: grp.episode })}
+                                className="text-purple-700 hover:text-purple-900 font-black inline-flex items-center gap-1 cursor-pointer underline underline-offset-2"
+                              >
+                                <Eye size={11} /> Voir conclusion &amp; détails
+                              </button>
+                            </div>
                           ) : (
                             <p className="text-[11px] text-slate-400 italic">
-                              {ex.status === 'TERMINE'
-                                ? 'Examen validé (voir conclusion).'
-                                : 'En attente de prélèvement / saisie des résultats au Laboratoire.'}
+                              En attente de prélèvement / saisie des résultats au Laboratoire.
                             </p>
                           )}
 
@@ -564,6 +591,135 @@ export const ConsultationLabResultsBoard: React.FC<ConsultationLabResultsBoardPr
 
             <div className="pt-3 border-t border-slate-200 text-center text-[10px] text-slate-500">
               {branding.invoiceFooter}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Active Modal: Voir conclusion & Résultats détaillés d'un examen */}
+      {selectedExamModal && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedExamModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-900 text-white shrink-0">
+              <div className="min-w-0">
+                <p className="text-xs font-black truncate flex items-center gap-1.5">
+                  <Beaker size={14} className="text-purple-300 shrink-0" />
+                  {selectedExamModal.exam.name}
+                </p>
+                <p className="text-[10.5px] text-slate-300 truncate">
+                  Bulletin N° {selectedExamModal.bulletin.bulletinRef} • {patientFullName} (#{dmeRef})
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedExamModal;
+                    setSelectedExamModal(null);
+                    handlePrintBulletins(
+                      `Bulletin_${target.bulletin.bulletinRef}`,
+                      target.episode,
+                      [target.bulletin]
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer size={12} /> PDF / Imprimer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedExamModal(null)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                  aria-label="Fermer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div>
+                  <span className="text-[9.5px] font-black uppercase text-slate-400 block">Prescrit le</span>
+                  <span className="font-bold text-slate-800">
+                    {selectedExamModal.exam.prescribedAt || selectedExamModal.bulletin.prescribedAt}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9.5px] font-black uppercase text-slate-400 block">Validé le</span>
+                  <span className="font-bold text-emerald-700">
+                    {selectedExamModal.exam.validatedAt || selectedExamModal.bulletin.validatedAt || 'Validé'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9.5px] font-black uppercase text-slate-400 block">Laborantin / Biologiste</span>
+                  <span className="font-bold text-slate-800">
+                    {selectedExamModal.exam.technicianName || selectedExamModal.bulletin.technicianName || 'Laboratoire'}
+                  </span>
+                </div>
+              </div>
+
+              {selectedExamModal.exam.results.length > 0 ? (
+                <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                        <th className="py-2 px-3 text-left">Paramètre</th>
+                        <th className="py-2 px-3 text-right">Résultat</th>
+                        <th className="py-2 px-3 text-right">Normes de Référence</th>
+                        <th className="py-2 px-3 text-right">Interprétation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {selectedExamModal.exam.results.map((r, idx) => (
+                        <tr key={idx} className={r.isAbnormal ? 'bg-rose-50/70' : ''}>
+                          <td className="py-2 px-3 font-bold text-slate-800">{r.name}</td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-black ${
+                              r.isAbnormal ? 'text-rose-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {r.value} {r.unit || ''}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-slate-500">
+                            {r.refRange || '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {r.isAbnormal ? (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black uppercase">
+                                <AlertTriangle size={10} /> Anormal
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                Normal
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 italic">
+                  Aucun paramètre tabulaire saisi pour cet examen. Consultez la conclusion biologique ci-dessous.
+                </div>
+              )}
+
+              <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 space-y-1">
+                <p className="text-[10px] font-black uppercase tracking-wider text-purple-700">
+                  Conclusion biologique &amp; Interprétation
+                </p>
+                <p className="text-xs font-semibold text-purple-950 whitespace-pre-line">
+                  {selectedExamModal.exam.conclusion ||
+                    'Examen validé sans commentaire additionnel du biologiste.'}
+                </p>
+              </div>
             </div>
           </div>
         </div>
