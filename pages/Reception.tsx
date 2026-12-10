@@ -1118,6 +1118,7 @@ const Reception: React.FC<ReceptionProps> = ({
   const [showUpsell, setShowUpsell] = useState(false);
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [showProforma, setShowProforma] = useState(false);
+  const [birthDateError, setBirthDateError] = useState<string | null>(null);
   const [showOrientationSlip, setShowOrientationSlip] = useState(false);
   const [openOrientationWhatsApp, setOpenOrientationWhatsApp] = useState(false);
   const [orientationWaAutoSent, setOrientationWaAutoSent] = useState(false);
@@ -4537,7 +4538,11 @@ const Reception: React.FC<ReceptionProps> = ({
                             <input
                               type="text"
                               placeholder="JJ/MM/AAAA ou Année (ex: 1995)"
-                              className="flex-1 min-w-0 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:bg-white transition-all text-sm font-semibold"
+                              className={`flex-1 min-w-0 px-3 py-2.5 bg-slate-50 border rounded-xl outline-none focus:bg-white transition-all text-sm font-semibold ${
+                                birthDateError
+                                  ? 'border-rose-400 focus:border-rose-500 bg-rose-50/40'
+                                  : 'border-slate-200 focus:border-blue-500'
+                              }`}
                               defaultValue={
                                 currentPatient.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(currentPatient.birthDate)
                                   ? `${currentPatient.birthDate.slice(8, 10)}/${currentPatient.birthDate.slice(5, 7)}/${currentPatient.birthDate.slice(0, 4)}`
@@ -4546,37 +4551,106 @@ const Reception: React.FC<ReceptionProps> = ({
                               key={`dob-text-${currentPatient.id || 'new'}`}
                               onChange={(e) => {
                                 const raw = e.target.value.trim();
-                                // 1. 4-digit year only (e.g. 1995) -> 1995-01-01
-                                if (/^(19|20)\d{2}$/.test(raw)) {
-                                  setCurrentPatient({ ...currentPatient, birthDate: `${raw}-01-01` });
+                                const currentYear = new Date().getFullYear();
+
+                                if (!raw) {
+                                  setBirthDateError(null);
+                                  setCurrentPatient({ ...currentPatient, birthDate: '' });
                                   return;
                                 }
-                                // 2. DD/MM/YYYY or DD-MM-YYYY
-                                const dmy = raw.match(/^(\d{2})[\/\-](\d{2})[\/\-]((19|20)\d{2})$/);
-                                if (dmy) {
-                                  const [, dd, mm, yyyy] = dmy;
-                                  if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
-                                    setCurrentPatient({ ...currentPatient, birthDate: `${yyyy}-${mm}-${dd}` });
+
+                                // Reject non-date characters immediately
+                                if (/[^0-9\/\-]/.test(raw)) {
+                                  setBirthDateError('Caractères invalides : utilisez uniquement des chiffres et « / » (ex: 15/08/1995 ou 1995).');
+                                  setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                  return;
+                                }
+
+                                // 1. 4-digit year only (e.g. 1995)
+                                if (/^\d{4}$/.test(raw)) {
+                                  const yr = Number(raw);
+                                  if (yr < 1900 || yr > currentYear) {
+                                    setBirthDateError(`Année invalide : doit être comprise entre 1900 et ${currentYear}.`);
+                                    setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                  } else {
+                                    setBirthDateError(null);
+                                    setCurrentPatient({ ...currentPatient, birthDate: `${raw}-01-01` });
                                   }
                                   return;
                                 }
-                                // 3. YYYY-MM-DD
-                                if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(raw)) {
-                                  setCurrentPatient({ ...currentPatient, birthDate: raw });
+
+                                // 2. DD/MM/YYYY or DD-MM-YYYY
+                                const dmy = raw.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+                                if (dmy) {
+                                  const dd = Number(dmy[1]);
+                                  const mm = Number(dmy[2]);
+                                  const yyyy = Number(dmy[3]);
+                                  const checkDate = new Date(yyyy, mm - 1, dd);
+                                  const isRealDate =
+                                    yyyy >= 1900 &&
+                                    yyyy <= currentYear &&
+                                    checkDate.getFullYear() === yyyy &&
+                                    checkDate.getMonth() === mm - 1 &&
+                                    checkDate.getDate() === dd &&
+                                    checkDate.getTime() <= Date.now();
+                                  if (!isRealDate) {
+                                    setBirthDateError('Date invalide ou future : vérifiez le jour, le mois et l\'année (ex: 15/08/1995).');
+                                    setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                  } else {
+                                    setBirthDateError(null);
+                                    setCurrentPatient({ ...currentPatient, birthDate: `${dmy[3]}-${dmy[2]}-${dmy[1]}` });
+                                  }
                                   return;
                                 }
-                                if (!raw) {
-                                  setCurrentPatient({ ...currentPatient, birthDate: '' });
+
+                                // 3. YYYY-MM-DD
+                                const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                if (ymd) {
+                                  const yyyy = Number(ymd[1]);
+                                  const mm = Number(ymd[2]);
+                                  const dd = Number(ymd[3]);
+                                  const checkDate = new Date(yyyy, mm - 1, dd);
+                                  const isRealDate =
+                                    yyyy >= 1900 &&
+                                    yyyy <= currentYear &&
+                                    checkDate.getFullYear() === yyyy &&
+                                    checkDate.getMonth() === mm - 1 &&
+                                    checkDate.getDate() === dd &&
+                                    checkDate.getTime() <= Date.now();
+                                  if (!isRealDate) {
+                                    setBirthDateError('Date invalide ou future.');
+                                    setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                  } else {
+                                    setBirthDateError(null);
+                                    setCurrentPatient({ ...currentPatient, birthDate: raw });
+                                  }
+                                  return;
+                                }
+
+                                // Still typing partial input -> show gentle format guidance if > 4 chars or invalid length
+                                setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                if (raw.length >= 5) {
+                                  setBirthDateError('Format attendu : JJ/MM/AAAA (ex: 15/08/1995) ou Année sur 4 chiffres (ex: 1995).');
+                                } else {
+                                  setBirthDateError(null);
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const raw = e.target.value.trim();
+                                if (raw && !currentPatient.birthDate && !birthDateError) {
+                                  setBirthDateError('Format invalide : saisissez JJ/MM/AAAA (ex: 15/08/1995) ou une année à 4 chiffres (ex: 1995).');
                                 }
                               }}
                             />
                             <input
                               type="date"
+                              max={new Date().toISOString().split('T')[0]}
                               title="Choisir dans le calendrier"
                               className="w-11 px-2 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl outline-none focus:border-blue-500 transition-all text-sm font-semibold cursor-pointer shrink-0"
                               value={currentPatient.birthDate || ''}
                               onChange={e => {
                                 const val = e.target.value;
+                                setBirthDateError(null);
                                 setCurrentPatient({ ...currentPatient, birthDate: val });
                                 const sibling = e.target.previousElementSibling as HTMLInputElement | null;
                                 if (sibling && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
@@ -4585,6 +4659,12 @@ const Reception: React.FC<ReceptionProps> = ({
                               }}
                             />
                           </div>
+                          {birthDateError && (
+                            <p className="mt-1 text-[11px] font-bold text-rose-600 flex items-center gap-1">
+                              <AlertCircle size={12} className="shrink-0" />
+                              <span>{birthDateError}</span>
+                            </p>
+                          )}
                        </div>
                        <div className="w-32">
                           <label className="text-xs font-bold text-slate-600 mb-1 block">Sexe</label>

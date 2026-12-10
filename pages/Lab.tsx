@@ -16,6 +16,8 @@ import { MicroHeader } from '../components/common/MicroHeader';
 import { isStatusEnAttente, isStatusPrelevementFait, isStatusTermine } from '../src/utils/labStatus';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { offlineDb } from '../src/offline/offlineDb';
+import { enqueueOfflineMutation } from '../src/offline/offlineSyncEngine';
 
 interface LabProps {
   paymentRequests: PaymentRequest[];
@@ -158,84 +160,150 @@ const Lab: React.FC<LabProps> = ({
   }, [activeTenantId]);
 
   const saveRequests = async (newRequests: LabExamRequest[]) => {
-    try {
-      for (const req of newRequests) {
-        const docRef = doc(db, 'lab_requests', req.id);
-        await setDoc(docRef, sanitizeData(stampTenantData(req, user, establishment)), { merge: true });
+    // 1. Diff against current state so we ONLY write changed/new docs (eliminates 50+ sequential round-trips)
+    const prevMap = new Map(labRequests.map((r) => [r.id, JSON.stringify(r)]));
+    const changed = newRequests.filter((r) => prevMap.get(r.id) !== JSON.stringify(r));
 
-        // Atomic Consumable Stock Deduction when Lab exam enters PRÉLÈVEMENT_FAIT / EN_COURS / TERMINÉ (strictly once via stock_deduit)
-        const isProcessed = isStatusPrelevementFait(req.status, (req as any).statut) || isStatusTermine(req.status, (req as any).statut);
-        if (isProcessed && !(req as any).stock_deduit) {
-          const examList: any[] = Array.isArray((req as any).exams) && (req as any).exams.length > 0
+    // 2. Immediate optimistic React state update (<10ms UI response)
+    setLabRequests(newRequests);
+
+    // 3. Local-first IndexedDB write + non-blocking background Firestore sync
+    const targets = changed.length > 0 ? changed : newRequests.slice(0, 1);
+    targets.forEach((req) => {
+      const payload = sanitizeData(stampTenantData(req, user, establishment));
+      offlineDb.labo_demandes
+        .put({
+          pk: `${activeTenantId}::${req.id}`,
+          id: req.id,
+          hospital_id: activeTenantId,
+          source_collection: 'lab_requests',
+          updated_at: new Date().toISOString(),
+          data: payload,
+        })
+        .catch(() => {});
+
+      const docRef = doc(db, 'lab_requests', req.id);
+      setDoc(docRef, payload, { merge: true }).catch(async (err) => {
+        await enqueueOfflineMutation({
+          hospital_id: activeTenantId,
+          user_id: user?.id || 'system',
+          entity: 'labo_demandes',
+          collectionName: 'lab_requests',
+          docId: req.id,
+          action: 'SET',
+          payload,
+        }).catch(() => {});
+        console.warn('[Lab] Background sync queued for lab_requests:', err);
+      });
+
+      // Atomic Consumable Stock Deduction in background (strictly once via stock_deduit)
+      const isProcessed =
+        isStatusPrelevementFait(req.status, (req as any).statut) ||
+        isStatusTermine(req.status, (req as any).statut);
+      if (isProcessed && !(req as any).stock_deduit) {
+        const examList: any[] =
+          Array.isArray((req as any).exams) && (req as any).exams.length > 0
             ? (req as any).exams
             : [{ name: (req as any).examName || (req as any).examen || '' }];
-          for (const ex of examList) {
-            const exName = typeof ex === 'string' ? ex : (ex?.name || ex?.nom || '');
-            const exId = typeof ex === 'object' ? (ex?.actId || ex?.id) : undefined;
-            if (exName || exId) {
-              deductConsumablesForAct({
-                actId: exId,
-                actName: exName,
-                user,
-                establishment,
-                moduleSource: 'Laboratoire',
-                sourceDocCollection: 'lab_requests',
-                sourceDocId: req.id,
-                visiteId: (req as any).visite_id || '',
-                patientId: req.patientId || '',
-                patientName: req.patientName || '',
-              }).catch(() => {});
-            }
+        examList.forEach((ex) => {
+          const exName = typeof ex === 'string' ? ex : ex?.name || ex?.nom || '';
+          const exId = typeof ex === 'object' ? ex?.actId || ex?.id : undefined;
+          if (exName || exId) {
+            deductConsumablesForAct({
+              actId: exId,
+              actName: exName,
+              user,
+              establishment,
+              moduleSource: 'Laboratoire',
+              sourceDocCollection: 'lab_requests',
+              sourceDocId: req.id,
+              visiteId: (req as any).visite_id || '',
+              patientId: req.patientId || '',
+              patientName: req.patientName || '',
+            }).catch(() => {});
           }
-        }
+        });
       }
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, 'lab_requests');
-    }
+    });
   };
 
   const saveResultats = async (newResultats: ResultatLaboratoire[]) => {
-    try {
-      const techName = user?.name || user?.username || 'Technicien Labo';
-      const techId = user?.id || '';
-      for (const res of newResultats) {
-        const enriched = {
-          ...res,
-          validatedBy: (res as any).validatedBy || techName,
-          validatedById: (res as any).validatedById || techId,
-          technicianName: (res as any).technicianName || techName,
-          technicianId: (res as any).technicianId || techId,
-          practitionerId: techId,
-          practitionerName: techName,
-          practitionerRole: user?.role || 'LABORANTIN'
-        };
-        const docRef = doc(db, 'lab_results', res.id);
-        await setDoc(docRef, sanitizeData(stampTenantData(enriched, user, establishment)), { merge: true });
-      }
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, 'lab_results');
-    }
+    const prevMap = new Map(resultats.map((r) => [r.id, JSON.stringify(r)]));
+    const changed = newResultats.filter((r) => prevMap.get(r.id) !== JSON.stringify(r));
+
+    const techName = user?.name || user?.username || 'Technicien Labo';
+    const techId = user?.id || '';
+    const enrichedList = newResultats.map((res) => ({
+      ...res,
+      validatedBy: (res as any).validatedBy || techName,
+      validatedById: (res as any).validatedById || techId,
+      technicianName: (res as any).technicianName || techName,
+      technicianId: (res as any).technicianId || techId,
+      practitionerId: techId,
+      practitionerName: techName,
+      practitionerRole: user?.role || 'LABORANTIN',
+    }));
+
+    // Immediate optimistic React state update (<10ms UI response)
+    setResultats(enrichedList as ResultatLaboratoire[]);
+
+    const changedIds = new Set(changed.map((c) => c.id));
+    const targets = enrichedList.filter((r) => changedIds.has(r.id));
+    targets.forEach((enriched) => {
+      const payload = sanitizeData(stampTenantData(enriched, user, establishment));
+      offlineDb.labo_demandes
+        .put({
+          pk: `${activeTenantId}::res_${enriched.id}`,
+          id: enriched.id,
+          hospital_id: activeTenantId,
+          source_collection: 'lab_results',
+          updated_at: new Date().toISOString(),
+          data: payload,
+        })
+        .catch(() => {});
+
+      setDoc(doc(db, 'lab_results', enriched.id), payload, { merge: true }).catch(async (err) => {
+        await enqueueOfflineMutation({
+          hospital_id: activeTenantId,
+          user_id: user?.id || 'system',
+          entity: 'labo_demandes',
+          collectionName: 'lab_results',
+          docId: enriched.id,
+          action: 'SET',
+          payload,
+        }).catch(() => {});
+        console.warn('[Lab] Background sync queued for lab_results:', err);
+      });
+    });
   };
 
   const saveRapports = async (newRapports: RapportLaboratoirePDF[]) => {
-    try {
-      const techName = user?.name || user?.username || 'Biologiste';
-      const techId = user?.id || '';
-      for (const rep of newRapports) {
-        const enriched = {
-          ...rep,
-          validatedBy: (rep as any).validatedBy || techName,
-          validatedById: (rep as any).validatedById || techId,
-          practitionerId: techId,
-          practitionerName: techName,
-          practitionerRole: user?.role || 'LABORANTIN'
-        };
-        const docRef = doc(db, 'lab_reports', rep.id);
-        await setDoc(docRef, sanitizeData(stampTenantData(enriched, user, establishment)), { merge: true });
-      }
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, 'lab_reports');
-    }
+    const prevMap = new Map(rapports.map((r) => [r.id, JSON.stringify(r)]));
+    const changed = newRapports.filter((r) => prevMap.get(r.id) !== JSON.stringify(r));
+    const techName = user?.name || user?.username || 'Biologiste';
+    const techId = user?.id || '';
+
+    setRapports(newRapports);
+
+    changed.forEach((rep) => {
+      const enriched = sanitizeData(
+        stampTenantData(
+          {
+            ...rep,
+            validatedBy: (rep as any).validatedBy || techName,
+            validatedById: (rep as any).validatedById || techId,
+            practitionerId: techId,
+            practitionerName: techName,
+            practitionerRole: user?.role || 'LABORANTIN',
+          },
+          user,
+          establishment
+        )
+      );
+      setDoc(doc(db, 'lab_reports', rep.id), enriched, { merge: true }).catch((err) => {
+        console.warn('[Lab] Background sync warning for lab_reports:', err);
+      });
+    });
   };
 
   // Accurate Stage Counters matching isolated lifecycle statuses

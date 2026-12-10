@@ -227,22 +227,27 @@ const RestockModal: React.FC<RestockModalProps> = ({
       const supplierName = supplier.trim() || matchedSupp?.name || (itemType === 'CONSUMABLE' ? 'Fournisseur Consommables' : 'Fournisseur Médicaments');
       const supplierId = matchedSupp?.id || (selectedSupplierId && selectedSupplierId !== 'NEW' ? selectedSupplierId : undefined);
 
-      await onSubmit({
-        itemType,
-        itemId: currentItem.id,
-        itemName: currentItem.name,
-        quantity: addedBaseUnits,
-        selectedQuantity: addedQty,
-        selectedUnitLabel: activeUnitOption.shortLabel,
-        conversionFactor: activeUnitOption.quantiteUniteBase,
-        baseUnitLabel: currentItem.unit,
-        ...(setAsDefaultDisplay ? { displayConditionnementId: selectedUnitKey === 'BASE' ? null : selectedUnitKey } : {}),
-        batchNumber: batchNumber.trim().toUpperCase() || (itemType === 'CONSUMABLE' ? `LOT-${Date.now().toString().slice(-6)}` : ''),
-        expiryDate: expiryDate || '',
-        purchaseCost: purchaseCost ? parseFloat(purchaseCost) : 0,
-        supplier: supplierName,
-        supplierId: supplierId,
-        notes: notes.trim() || undefined
+      // Non-blocking optimistic close: background sync commits to Firestore/IndexedDB
+      Promise.resolve(
+        onSubmit({
+          itemType,
+          itemId: currentItem.id,
+          itemName: currentItem.name,
+          quantity: addedBaseUnits,
+          selectedQuantity: addedQty,
+          selectedUnitLabel: activeUnitOption.shortLabel,
+          conversionFactor: activeUnitOption.quantiteUniteBase,
+          baseUnitLabel: currentItem.unit,
+          ...(setAsDefaultDisplay ? { displayConditionnementId: selectedUnitKey === 'BASE' ? null : selectedUnitKey } : {}),
+          batchNumber: batchNumber.trim().toUpperCase() || (itemType === 'CONSUMABLE' ? `LOT-${Date.now().toString().slice(-6)}` : ''),
+          expiryDate: expiryDate || '',
+          purchaseCost: purchaseCost ? parseFloat(purchaseCost) : 0,
+          supplier: supplierName,
+          supplierId: supplierId,
+          notes: notes.trim() || undefined
+        })
+      ).catch((err) => {
+        console.warn('[RestockModal] Background restock sync warning:', err);
       });
       onClose();
     } catch (err) {

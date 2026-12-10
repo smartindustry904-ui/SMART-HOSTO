@@ -246,29 +246,35 @@ const AddMedicationForm: React.FC<AddMedicationFormProps> = ({
     if (isSubmitting || !isStep3Valid) return;
     setIsSubmitting(true);
     try {
-      await onSave({
-        name: formData.name.trim(),
-        code_produit: formData.code_produit.trim(),
-        categorie: formData.categorie,
-        family: selectedFamily.trim(),
-        forme_id: formData.forme_id,
-        forme_label: formData.forme_label.trim(),
-        unit: formData.unite_base_label.trim(),
-        unite_base_label: formData.unite_base_label.trim(),
-        price: detailPriceNum,
-        prix_vente_detail: detailPriceNum,
-        seuilAlerte: thresholdNum,
-        seuil_alerte_base: thresholdNum,
-        requiresPrescription: formData.requiresPrescription,
-        affichage_conditionnement_id: affichageConditionnementId === 'BASE' ? null : affichageConditionnementId,
-        conditionnements: recalculateConditionnementsHierarchy(conditionnements, detailPriceNum).map((c) => ({
-          ...c,
-          quantite_par_parent: Math.max(1, Math.floor(Number(c.quantite_par_parent ?? c.quantite_unite_base) || 1)),
-          quantite_unite_base_totale: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
-          quantite_unite_base: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
-          prix_vente_conditionnement: Math.max(0, Number(c.prix_vente_conditionnement) || 0),
-        })),
+      // Local-first optimistic handoff: do not block the modal waiting on remote network round-trips
+      Promise.resolve(
+        onSave({
+          name: formData.name.trim(),
+          code_produit: formData.code_produit.trim(),
+          categorie: formData.categorie,
+          family: selectedFamily.trim(),
+          forme_id: formData.forme_id,
+          forme_label: formData.forme_label.trim(),
+          unit: formData.unite_base_label.trim(),
+          unite_base_label: formData.unite_base_label.trim(),
+          price: detailPriceNum,
+          prix_vente_detail: detailPriceNum,
+          seuilAlerte: thresholdNum,
+          seuil_alerte_base: thresholdNum,
+          requiresPrescription: formData.requiresPrescription,
+          affichage_conditionnement_id: affichageConditionnementId === 'BASE' ? null : affichageConditionnementId,
+          conditionnements: recalculateConditionnementsHierarchy(conditionnements, detailPriceNum).map((c) => ({
+            ...c,
+            quantite_par_parent: Math.max(1, Math.floor(Number(c.quantite_par_parent ?? c.quantite_unite_base) || 1)),
+            quantite_unite_base_totale: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
+            quantite_unite_base: Math.max(1, Math.floor(Number(c.quantite_unite_base_totale ?? c.quantite_unite_base) || 1)),
+            prix_vente_conditionnement: Math.max(0, Number(c.prix_vente_conditionnement) || 0),
+          })),
+        })
+      ).catch((err) => {
+        console.warn('[AddMedicationForm] Background save warning:', err);
       });
+      onClose();
     } finally {
       setIsSubmitting(false);
     }

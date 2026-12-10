@@ -335,7 +335,8 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                             </span>
                           </div>
                           <div className="flex items-center gap-2 text-[10.5px] text-slate-500 font-semibold">
-                            {exam.technicianName && <span>Validé par : {exam.technicianName}</span>}
+                            {exam.technicianName && <span>Laborantin : {exam.technicianName}</span>}
+                            {exam.validatedAt && <span>• Validé le {exam.validatedAt}</span>}
                             {exam.results.length > 0 && (
                               <button
                                 type="button"
@@ -357,22 +358,40 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                                   <th className="py-1.5 px-2.5 text-left">Paramètre</th>
                                   <th className="py-1.5 px-2.5 text-right">Résultat</th>
                                   <th className="py-1.5 px-2.5 text-right">Valeurs de Référence</th>
+                                  <th className="py-1.5 px-2.5 text-right">Interprétation</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {exam.results.map((r, rIdx) => (
-                                  <tr key={rIdx}>
+                                  <tr key={rIdx} className={r.isAbnormal ? 'bg-rose-50/60' : ''}>
                                     <td className="py-1.5 px-2.5 font-bold text-slate-800">{r.name}</td>
-                                    <td className="py-1.5 px-2.5 text-right font-mono font-black text-slate-900">
+                                    <td className={`py-1.5 px-2.5 text-right font-mono font-black ${r.isAbnormal ? 'text-rose-700' : 'text-slate-900'}`}>
                                       {r.value} {r.unit || ''}
                                     </td>
                                     <td className="py-1.5 px-2.5 text-right text-slate-500 font-mono">
                                       {r.refRange || '—'}
                                     </td>
+                                    <td className="py-1.5 px-2.5 text-right">
+                                      {r.isAbnormal ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9.5px] font-black uppercase">
+                                          Anormal
+                                        </span>
+                                      ) : (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9.5px] font-bold">
+                                          Normal
+                                        </span>
+                                      )}
+                                    </td>
                                   </tr>
                                 ))}
                               </tbody>
                             </table>
+                          </div>
+                        )}
+                        {exam.conclusion && (
+                          <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-100 text-[11px] text-purple-950">
+                            <span className="font-black uppercase text-[9.5px] text-purple-700 mr-1.5">Conclusion biologique :</span>
+                            <span className="font-semibold">{exam.conclusion}</span>
                           </div>
                         )}
                       </div>
@@ -450,7 +469,7 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                       key={act.id}
                       className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 text-xs"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-extrabold text-slate-900">{act.name}</span>
                           {act.progressLabel && (
@@ -459,8 +478,14 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                             </span>
                           )}
                         </div>
-                        {act.instructions && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">{act.instructions}</p>
+                        {act.executionObservation && (
+                          <p className="text-[11px] text-teal-900 bg-teal-50/70 border border-teal-100 px-2 py-1 rounded-lg mt-1 font-medium">
+                            <strong className="uppercase text-[9.5px] text-teal-700 mr-1">Observation infirmier :</strong>
+                            {act.executionObservation}
+                          </p>
+                        )}
+                        {act.instructions && act.instructions !== act.executionObservation && (
+                          <p className="text-[10.5px] text-slate-500 mt-0.5">Consigne : {act.instructions}</p>
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
