@@ -1,0 +1,514 @@
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ArrowLeft,
+  Printer,
+  Stethoscope,
+  BedDouble,
+  Beaker,
+  Pill,
+  Syringe,
+  CreditCard,
+  Activity,
+  Calendar,
+  User,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  ChevronDown,
+  ChevronUp,
+  Handshake,
+  FolderOpen,
+} from 'lucide-react';
+import { EstablishmentConfig } from '../../types';
+import { ConsultationEpisode } from '../../src/utils/consultationHistoryEngine';
+import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
+import { PrintableHeader } from '../common/PrintableHeader';
+import { printElementDirectly } from '../../src/utils/print';
+import { navigateToInpatientPatientFile } from '../../src/utils/patientAtomicity';
+
+interface ConsultationDetailModalProps {
+  episode: ConsultationEpisode;
+  establishment: EstablishmentConfig;
+  onClose: () => void;
+  onOpenPatientFile?: (patient: any) => void;
+}
+
+/**
+ * Unified Consultation Episode Detail View shared identically by
+ * Historique Patient and Consultation > Archives (online & offline).
+ */
+export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = ({
+  episode,
+  establishment,
+  onClose,
+  onOpenPatientFile,
+}) => {
+  const branding = useHospitalBranding(establishment);
+  const [expandedLabIds, setExpandedLabIds] = useState<Record<string, boolean>>({});
+
+  const handlePrintReport = () => {
+    printElementDirectly('consultation-episode-print-area', {
+      format: 'A4',
+      title: `Compte-Rendu Consultation - ${episode.patientName} (${episode.dateFormatted})`,
+    });
+  };
+
+  const handleOpenHospitalisation = () => {
+    if (!episode.hospitalisation) return;
+    onClose();
+    navigateToInpatientPatientFile({
+      patientId: episode.patientId,
+      patientName: episode.patientName,
+      visiteId: episode.hospitalisation.visiteId || episode.visiteId,
+      bedId: episode.hospitalisation.bedId,
+      hospitalisationId: episode.hospitalisation.id,
+    });
+  };
+
+  const toggleLabExpand = (id: string) => {
+    setExpandedLabIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const payBadgeClass =
+    episode.paymentStatus === 'PAYE'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : episode.paymentStatus === 'EXONERE'
+      ? 'bg-blue-50 text-blue-700 border-blue-200'
+      : 'bg-amber-50 text-amber-700 border-amber-200';
+
+  return createPortal(
+    <div className="fixed inset-0 z-[130] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
+      <div className="bg-white w-full max-w-4xl max-h-[94vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        {/* Compact Sticky Top Action Bar (no-print) */}
+        <div className="no-print px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer transition-colors shrink-0"
+            >
+              <ArrowLeft size={14} />
+              <span>Retour à l&apos;historique</span>
+            </button>
+            <div className="min-w-0 hidden sm:block">
+              <p className="text-xs font-black truncate">
+                {episode.patientName}{' '}
+                <span className="font-mono text-slate-400 font-bold">#{episode.dmeNumber}</span>
+              </p>
+              <p className="text-[10px] text-slate-300 font-semibold">
+                {episode.service} • {episode.dateFormatted}
+                {episode.timeFormatted ? ` à ${episode.timeFormatted}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenPatientFile && episode.patientObj && (
+              <button
+                type="button"
+                onClick={() => {
+                  const pt = episode.patientObj;
+                  onClose();
+                  onOpenPatientFile(pt);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black cursor-pointer transition-colors"
+              >
+                <FolderOpen size={13} />
+                <span>Dossier Patient</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handlePrintReport}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition-colors shadow-xs"
+            >
+              <Printer size={13} />
+              <span>Imprimer le compte-rendu</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Printable Episode Content */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/70">
+          <div
+            id="consultation-episode-print-area"
+            className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5 text-slate-900"
+            style={{ fontFamily: getPrintFontCss(branding.printFontFamily) }}
+          >
+            {/* Official Hospital Header (visible in print & cleanly compact on screen) */}
+            <PrintableHeader
+              branding={branding}
+              variant="A4"
+              compact
+              documentBadge={episode.statusLabel.toUpperCase()}
+              documentTitle="COMPTE-RENDU DE CONSULTATION"
+              documentRef={episode.visiteId || episode.consultationId}
+              documentDate={`${episode.dateFormatted}${episode.timeFormatted ? ` • ${episode.timeFormatted}` : ''}`}
+            />
+
+            {/* A. RÉSUMÉ CLINIQUE & DIAGNOSTIC */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Stethoscope size={14} className="text-blue-600" />
+                  A. Résumé Clinique &amp; Diagnostic
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar size={12} className="text-slate-400" />
+                    {episode.dateFormatted}
+                    {episode.timeFormatted ? ` à ${episode.timeFormatted}` : ''}
+                  </span>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1">
+                    <User size={12} className="text-slate-400" />
+                    {episode.doctor} ({episode.service})
+                  </span>
+                </div>
+              </div>
+
+              {/* Patient Strip + Vitals */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80 text-xs">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-slate-400">Patient</p>
+                  <p className="font-black text-slate-900">
+                    {episode.patientName}{' '}
+                    <span className="font-mono text-blue-700 font-bold">#{episode.dmeNumber}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-semibold">
+                    {episode.age ? `${episode.age} ans` : 'Âge N/R'} •{' '}
+                    {episode.gender === 'F' ? 'Féminin' : 'Masculin'}
+                  </p>
+                </div>
+
+                {episode.vitals &&
+                (episode.vitals.temp ||
+                  episode.vitals.bp ||
+                  episode.vitals.pulse ||
+                  episode.vitals.spo2 ||
+                  episode.vitals.weight) ? (
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                      <Activity size={11} className="text-emerald-600" /> Constantes Vitales
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 mt-1 text-[11px] font-bold">
+                      {episode.vitals.temp && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                          T° {episode.vitals.temp}°C
+                        </span>
+                      )}
+                      {episode.vitals.bp && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                          TA {episode.vitals.bp}
+                        </span>
+                      )}
+                      {episode.vitals.pulse && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                          Pouls {episode.vitals.pulse} bpm
+                        </span>
+                      )}
+                      {episode.vitals.spo2 && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                          SpO2 {episode.vitals.spo2}%
+                        </span>
+                      )}
+                      {episode.vitals.weight && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                          Poids {episode.vitals.weight} kg
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-slate-400">Motif de visite</p>
+                    <p className="font-bold text-slate-800 mt-0.5">{episode.motif}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-xl border border-slate-200 bg-white">
+                  <p className="text-[10px] font-black uppercase text-slate-400">Motif &amp; Diagnostic Retenu</p>
+                  <p className="font-black text-slate-900 text-sm mt-0.5">
+                    {episode.diagnosis || 'Diagnostic non précisé'}
+                  </p>
+                  {episode.motif && episode.motif !== episode.diagnosis && (
+                    <p className="text-[11px] text-slate-500 mt-0.5">Motif : {episode.motif}</p>
+                  )}
+                </div>
+                <div className="p-3 rounded-xl border border-slate-200 bg-white">
+                  <p className="text-[10px] font-black uppercase text-slate-400">Observations Cliniques</p>
+                  <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-line">
+                    {episode.observation || 'Aucune observation complémentaire consignée.'}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* B. HOSPITALISATION ASSOCIÉE (SI PRÉSENTE) */}
+            {episode.hospitalisation && (
+              <section className="p-4 rounded-2xl bg-indigo-50/70 border-2 border-indigo-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+                    <BedDouble size={15} className="text-indigo-600" />
+                    B. Hospitalisation Associée
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                        episode.hospitalisation.isOngoing
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : 'bg-slate-100 text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      {episode.hospitalisation.isOngoing ? 'En cours' : 'Clôturée'} •{' '}
+                      {episode.hospitalisation.durationDays} jour
+                      {episode.hospitalisation.durationDays > 1 ? 's' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenHospitalisation}
+                      className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer transition-colors"
+                    >
+                      <ExternalLink size={12} />
+                      <span>Ouvrir le dossier d&apos;hospitalisation</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <div className="bg-white/90 p-2.5 rounded-xl border border-indigo-100">
+                    <span className="text-[10px] font-black uppercase text-slate-400 block">Chambre &amp; Lit</span>
+                    <span className="font-extrabold text-indigo-950">
+                      {episode.hospitalisation.roomName} — {episode.hospitalisation.bedName}
+                    </span>
+                    {episode.hospitalisation.roomStandard && (
+                      <span className="block text-[10.5px] text-indigo-700 font-semibold">
+                        Standard : {episode.hospitalisation.roomStandard}
+                      </span>
+                    )}
+                  </div>
+                  <div className="bg-white/90 p-2.5 rounded-xl border border-indigo-100">
+                    <span className="text-[10px] font-black uppercase text-slate-400 block">Date d&apos;admission</span>
+                    <span className="font-bold text-slate-800">
+                      {episode.hospitalisation.admissionDateFormatted}
+                    </span>
+                  </div>
+                  <div className="bg-white/90 p-2.5 rounded-xl border border-indigo-100">
+                    <span className="text-[10px] font-black uppercase text-slate-400 block">Date de sortie</span>
+                    <span className="font-bold text-slate-800">
+                      {episode.hospitalisation.dischargeDateFormatted || 'Hospitalisation en cours'}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* C. EXAMENS DE LABORATOIRE */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Beaker size={14} className="text-purple-600" />
+                  C. Examens de Laboratoire ({episode.labExams.length})
+                </h3>
+              </div>
+              {episode.labExams.length === 0 ? (
+                <p className="text-xs text-slate-400 italic">Aucun examen de laboratoire prescrit.</p>
+              ) : (
+                <div className="space-y-2">
+                  {episode.labExams.map((exam) => {
+                    const isExp = expandedLabIds[exam.id] ?? exam.results.length > 0;
+                    return (
+                      <div key={exam.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-extrabold text-xs text-slate-900">{exam.name}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                                exam.status === 'TERMINE'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                              }`}
+                            >
+                              {exam.statusLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10.5px] text-slate-500 font-semibold">
+                            {exam.technicianName && <span>Validé par : {exam.technicianName}</span>}
+                            {exam.results.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => toggleLabExpand(exam.id)}
+                                className="no-print text-purple-700 font-black inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                {isExp ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                {isExp ? 'Masquer' : 'Voir résultats'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isExp && exam.results.length > 0 && (
+                          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                            <table className="w-full text-[11px]">
+                              <thead>
+                                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] uppercase">
+                                  <th className="py-1.5 px-2.5 text-left">Paramètre</th>
+                                  <th className="py-1.5 px-2.5 text-right">Résultat</th>
+                                  <th className="py-1.5 px-2.5 text-right">Valeurs de Référence</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {exam.results.map((r, rIdx) => (
+                                  <tr key={rIdx}>
+                                    <td className="py-1.5 px-2.5 font-bold text-slate-800">{r.name}</td>
+                                    <td className="py-1.5 px-2.5 text-right font-mono font-black text-slate-900">
+                                      {r.value} {r.unit || ''}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-right text-slate-500 font-mono">
+                                      {r.refRange || '—'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* D. ORDONNANCE / MÉDICAMENTS PRESCRITS */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Pill size={14} className="text-emerald-600" />
+                  D. Ordonnance &amp; Médicaments Prescrits ({episode.medications.length})
+                </h3>
+              </div>
+              {episode.medications.length === 0 ? (
+                <p className="text-xs text-slate-400 italic">Aucun médicament prescrit lors de cette consultation.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500">
+                        <th className="py-2 px-3 text-left">Médicament</th>
+                        <th className="py-2 px-3 text-left">Posologie / Durée</th>
+                        <th className="py-2 px-3 text-center">Qté / Cond.</th>
+                        <th className="py-2 px-3 text-right">Statut Pharmacie</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {episode.medications.map((med) => (
+                        <tr key={med.id}>
+                          <td className="py-2 px-3 font-extrabold text-slate-900">{med.name}</td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {[med.posology, med.duration].filter(Boolean).join(' • ') || 'Selon prescription'}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-700">
+                            {med.quantity !== undefined ? `${med.quantity} ${med.packagingLabel || ''}`.trim() : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                                med.status === 'DELIVRE'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                              }`}
+                            >
+                              {med.status === 'DELIVRE' ? <CheckCircle2 size={10} /> : <Clock size={10} />}
+                              {med.statusLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* E. SOINS INFIRMIERS */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Syringe size={14} className="text-teal-600" />
+                  E. Soins Infirmiers ({episode.nursingActs.length})
+                </h3>
+              </div>
+              {episode.nursingActs.length === 0 ? (
+                <p className="text-xs text-slate-400 italic">Aucun soin infirmier prescrit.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {episode.nursingActs.map((act) => (
+                    <div
+                      key={act.id}
+                      className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold text-slate-900">{act.name}</span>
+                          {act.progressLabel && (
+                            <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-black">
+                              {act.progressLabel}
+                            </span>
+                          )}
+                        </div>
+                        {act.instructions && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">{act.instructions}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {act.executedBy && (
+                          <span className="text-[10.5px] font-semibold text-slate-500">
+                            Par {act.executedBy}
+                            {act.executedAt ? ` (${act.executedAt})` : ''}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                            act.status === 'FAIT'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}
+                        >
+                          {act.statusLabel}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* F. STATUT FINANCIER & PIED DE PAGE */}
+            <section className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-black uppercase text-[10px] text-slate-500">
+                  <CreditCard size={13} className="text-slate-400" /> Statut Financier :
+                </span>
+                <span className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-black ${payBadgeClass}`}>
+                  {episode.paymentStatusLabel}
+                </span>
+                {episode.partnerName && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-black">
+                    <Handshake size={12} /> {episode.partnerName}
+                  </span>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400 italic">{branding.invoiceFooter}</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};
+
+export default ConsultationDetailModal;
