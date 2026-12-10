@@ -23,44 +23,8 @@ interface PrescriptionSoinsTabProps {
   onCareRecorded?: (care: any) => void;
 }
 
-const CARE_PROTOCOLS = [
-  {
-    category: 'Injections & Voies Veineuses',
-    icon: Syringe,
-    items: [
-      { name: 'Injection Intramusculaire (IM)', defaultNotes: 'Administrer selon prescription, quadrant supéro-externe fessier ou deltoïde.', priority: 'NORMAL' },
-      { name: 'Injection Intraveineuse Directe (IVD)', defaultNotes: 'Injection lente sur 3 à 5 minutes.', priority: 'URGENT' },
-      { name: 'Pose de Voie Veineuse Périphérique (VVP) & Perfusion', defaultNotes: 'Pose cathéter 18G/20G, branchement soluté selon prescription, surveillance débit et point de ponction.', priority: 'URGENT' },
-      { name: 'Injection Sous-Cutanée (SC)', defaultNotes: 'Plis ombilical ou cuisse, surveillance hématome.', priority: 'NORMAL' }
-    ]
-  },
-  {
-    category: 'Pansements & Plaies',
-    icon: HeartPulse,
-    items: [
-      { name: 'Pansement simple & Asepsie', defaultNotes: 'Nettoyage au sérum physiologique, antiseptique dermique, compresse stérile.', priority: 'NORMAL' },
-      { name: 'Pansement complexe / Brûlure / Escarre', defaultNotes: 'Détersion douce, tulle gras, compresse absorbante, bande de maintien.', priority: 'NORMAL' },
-      { name: 'Ablation de points de suture / Agrafes', defaultNotes: 'Désinfection préalable, ablation stérile d\'un point sur deux, pansement de protection.', priority: 'NORMAL' }
-    ]
-  },
-  {
-    category: 'Sondages & Évacuation',
-    icon: Droplets,
-    items: [
-      { name: 'Sondage vésical à demeure (SVD)', defaultNotes: 'Asepsie stricte, sonde Foley CH 14 ou 16, gonflage ballonnet 10ml eau PPI, raccordement poche à urine.', priority: 'URGENT' },
-      { name: 'Pose de Sonde Naso-Gastrique (SNG)', defaultNotes: 'Vérification de position par test à la seringue / stéthoscope, fixation adhésive.', priority: 'URGENT' }
-    ]
-  },
-  {
-    category: 'Urgences & Surveillance',
-    icon: Activity,
-    items: [
-      { name: 'Nébulisation / Aérosolthérapie', defaultNotes: 'Nébulisation sous oxygène 6-8 L/min pendant 15 minutes. Surveillance rythme cardiaque.', priority: 'URGENT' },
-      { name: 'Surveillance rapprochée des Constantes', defaultNotes: 'Prise de TA, FC, SpO2, FR toutes les 30 minutes pendant 2 heures.', priority: 'CRITIQUE' },
-      { name: 'Glycémie capillaire (Dextro)', defaultNotes: 'Contrôle immédiat de la glycémie au bout du doigt.', priority: 'NORMAL' }
-    ]
-  }
-];
+// Strictly empty — all nursing care acts and protocols must come from the hospital's Référentiels (`medical_acts` + `hospital_protocols`)
+const CARE_PROTOCOLS: Array<{ category: string; icon: any; items: Array<{ name: string; defaultNotes: string; priority: string }> }> = [];
 
 export const PrescriptionSoinsTab: React.FC<PrescriptionSoinsTabProps> = ({
   patient,
@@ -70,8 +34,8 @@ export const PrescriptionSoinsTab: React.FC<PrescriptionSoinsTabProps> = ({
   onSuccess,
   onCareRecorded
 }) => {
-  const [selectedProtocol, setSelectedProtocol] = useState(CARE_PROTOCOLS[0].items[0].name);
-  const [instructions, setInstructions] = useState(CARE_PROTOCOLS[0].items[0].defaultNotes);
+  const [selectedProtocol, setSelectedProtocol] = useState('');
+  const [instructions, setInstructions] = useState('');
   const [priority, setPriority] = useState<'NORMAL' | 'URGENT' | 'CRITIQUE'>(
     source === 'URGENCES' ? (defaultPriority === 'NORMAL' ? 'URGENT' : defaultPriority) : defaultPriority
   );

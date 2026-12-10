@@ -1854,32 +1854,8 @@ const Consultation: React.FC<ConsultationProps> = ({
       let billCount = 1;
       const seenItemNamesInThisInvoice = new Set<string>();
       
-      if (dispatchToPharmacy && compilationData.prescriptions) {
-        compilationData.prescriptions.forEach((p: any) => {
-          if (p.isTransmitted || p.status === 'PAID' || p.isPaid) return; // Strict filter on transmitted / paid prescriptions
-          const cleanName = (p.name || '').trim();
-          if (!cleanName) return;
-          const invoiceItemName = `Ordonnance : ${cleanName}`;
-          const normalizedKey = invoiceItemName.toLowerCase();
-          const bareKey = cleanName.toLowerCase();
-          
-          if (seenItemNamesInThisInvoice.has(normalizedKey) || existingPendingOrPaidItems.has(normalizedKey) || existingPendingOrPaidItems.has(bareKey)) {
-            return; // Already added or already requested via transmit
-          }
-          seenItemNamesInThisInvoice.add(normalizedKey);
-
-          const qty = Math.max(1, Number(p.quantity) || 1);
-          const itemPrice = Number(p.price) || 1500;
-          invoiceItems.push({
-            id: `item-med-${billCount++}`,
-            name: invoiceItemName,
-            quantity: qty,
-            unitPrice: itemPrice,
-            totalPrice: itemPrice * qty,
-            status: 'PENDING'
-          });
-        });
-      }
+      // NOTE: Medications are routed EXCLUSIVELY to Pharmacie (`EN_ATTENTE_PHARMACIE`).
+      // Caisse medication lines are generated ONLY after Pharmacie validates stock & packaging (`VALIDE_PHARMACIE`).
       
       if (dispatchToLab && compilationData.examensDemandes) {
         compilationData.examensDemandes.forEach((e: any) => {
@@ -1896,9 +1872,11 @@ const Consultation: React.FC<ConsultationProps> = ({
           seenItemNamesInThisInvoice.add(normalizedKey);
 
           const qty = Math.max(1, Number(e.quantity) || 1);
-          const itemPrice = Number(e.price) || 2500;
+          const itemPrice = Number(e.price ?? e.unitPrice ?? 0);
+          if (itemPrice <= 0) return;
           invoiceItems.push({
-            id: `item-exam-${billCount++}`,
+            id: e.acte_id || e.id || `item-exam-${billCount++}`,
+            acte_id: e.acte_id || e.id || null,
             name: invoiceItemName,
             quantity: qty,
             unitPrice: itemPrice,
@@ -2099,55 +2077,24 @@ const Consultation: React.FC<ConsultationProps> = ({
         practitionerName: user?.name || user?.username || 'Dr. Sarr',
         practitionerRole: user?.role || 'MEDECIN',
         date: dateStr,
-        items: prescriptions.map((p: any) => ({
-          name: p.name,
-          posology: p.posologie || p.dosage || 'Selon prescription',
-          price: p.price || 1500,
-          practitionerId: user?.id || '',
-          practitionerName: user?.name || user?.username || 'Dr. Sarr'
-        })),
+        items: prescriptions
+          .filter((p: any) => !p.est_externe && !p.isExternal)
+          .map((p: any) => ({
+            produit_id: p.produit_id || p.medicationId || p.id || null,
+            medicationId: p.produit_id || p.medicationId || p.id || null,
+            name: p.name,
+            quantity: Math.max(1, Number(p.quantity) || 1),
+            posology: p.posologie || p.dosage || 'Selon prescription',
+            price: Number(p.price ?? 0),
+            practitionerId: user?.id || '',
+            practitionerName: user?.name || user?.username || 'Dr. Référent'
+          })),
         createdAt: today.toISOString(),
-        status: 'pending'
+        status: 'pending',
+        statut: 'EN_ATTENTE_PHARMACIE'
       }, user)));
 
-      // 2. Route Payment Request to Caisse
-      const invoiceItems = prescriptions.map((p: any, idx: number) => {
-        const itemPrice = p.price || 1500;
-        return {
-          id: `item-med-${prescriptionId}-${idx}`,
-          name: `Ordonnance : ${p.name}`,
-          quantity: p.quantity || 1,
-          unitPrice: itemPrice,
-          totalPrice: (p.quantity || 1) * itemPrice,
-          practitionerId: user?.id || '',
-          practitionerName: user?.name || user?.username || 'Dr. Sarr',
-          practitionerRole: user?.role || 'MEDECIN'
-        };
-      });
-      const totalAmount = invoiceItems.reduce((sum: number, p: any) => sum + p.totalPrice, 0);
-      const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
-      await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
-        id: invoiceId,
-        patientId: activePatient.id,
-        patientName: `${activePatient.lastName} ${activePatient.firstName}`,
-        requestingService: 'Consultation',
-        sourceModule: 'Consultation',
-        type: 'PHARMACIE',
-        items: invoiceItems,
-        totalAmount: totalAmount,
-        amountPaid: 0,
-        status: 'PENDING',
-        createdAt: today.toISOString(),
-        createdBy: user?.name || user?.username || 'Dr. Sarr',
-        createdById: user?.id || '',
-        practitionerId: user?.id || '',
-        practitionerName: user?.name || user?.username || 'Dr. Sarr',
-        practitionerRole: user?.role || 'MEDECIN',
-        requestedBy: user?.name || user?.username || 'Dr. Sarr',
-        requestedById: user?.id || ''
-      }, user)));
-
-      // 3. Create Audit Log
+      // 2. Create Audit Log (Medications are billed in Caisse ONLY after Pharmacie validates stock & packaging)
       await setDoc(doc(collection(db, 'audit_logs')), sanitizeData({
         user: user?.name || user?.email || 'Docteur',
         role: 'DOCTOR',

@@ -283,36 +283,9 @@ const DigitalPrescription: React.FC<DigitalPrescriptionProps> = ({
     }
   };
 
-  const handleAddProtocol = (protocolType: string) => {
-    // Mock protocols
-    let protocolMeds: Partial<Prescription>[] = [];
-    if (protocolType === 'PALUDISME') {
-      const artemether = medications.find(m => m.name.toLowerCase().includes('artemether') || m.name.toLowerCase().includes('coartem'));
-      const paracetamol = medications.find(m => m.name.toLowerCase().includes('paracetamol'));
-      
-      if (artemether) protocolMeds.push({ 
-        id: `presc_${Date.now()}_1`, 
-        medicationId: artemether.id, 
-        medicationName: artemether.name, 
-        dosageScheme: '4 comprimés à H0, H8, H24, H36, H48, H60',
-        duration: 3,
-        totalBoxes: 1,
-        price: artemether.price || 3500,
-        status: 'VALIDATED' 
-      });
-      if (paracetamol) protocolMeds.push({ 
-        id: `presc_${Date.now()}_2`, 
-        medicationId: paracetamol.id, 
-        medicationName: paracetamol.name, 
-        dosageScheme: '1g toutes les 8h si douleur ou fièvre',
-        duration: 3,
-        totalBoxes: 1,
-        price: paracetamol.price || 500,
-        status: 'VALIDATED' 
-      });
-    }
-    
-    setPrescriptions([...prescriptions, ...protocolMeds]);
+  const handleAddProtocol = (_protocolType: string) => {
+    // Hardcoded mock protocols purged — protocols are configured strictly in Paramètres > Catalogue Protocoles
+    return;
   };
 
   // 2. POSOLOGIE TAB

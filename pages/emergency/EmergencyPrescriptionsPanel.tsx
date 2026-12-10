@@ -195,6 +195,7 @@ export const EmergencyPrescriptionsPanel: React.FC<EmergencyPrescriptionsPanelPr
           time: timeStr,
           items: selectedItems.map(it => ({
             id: it.id,
+            produit_id: it.id,
             medicationId: it.id,
             name: it.name,
             quantity: it.quantity,
@@ -204,14 +205,14 @@ export const EmergencyPrescriptionsPanel: React.FC<EmergencyPrescriptionsPanelPr
           })),
           totalAmount: totalCost,
           status: 'pending',
-          paymentStatus: totalCost > 0 ? 'PENDING' : 'PAID',
-          paymentRequestId: prRef ? prRef.id : '',
+          statut: 'EN_ATTENTE_PHARMACIE',
+          paymentStatus: 'PENDING',
           createdAt: nowIso,
         }, currentUser)));
       }
 
-      // Unified Caisse folio sync bound to active visite_id
-      if (prRef && totalCost > 0) {
+      // Unified Caisse folio sync bound to active visite_id — ONLY for LABO (medications bill via Pharmacie validation)
+      if (mode === 'LABO' && prRef && totalCost > 0) {
         batch.set(prRef, sanitizeData(stampTenantData({
           id: prRef.id,
           visite_id: visiteId,
@@ -219,11 +220,12 @@ export const EmergencyPrescriptionsPanel: React.FC<EmergencyPrescriptionsPanelPr
           patientDme: encounter.patientDme || patientId,
           patientName,
           requestingService: 'Urgences',
-          sourceModule: mode === 'LABO' ? 'Laboratoire' : 'Pharmacie',
-          type: mode === 'LABO' ? 'LABORATOIRE' : 'PHARMACIE',
+          sourceModule: 'Laboratoire',
+          type: 'LABORATOIRE',
           items: selectedItems.map(it => ({
             id: it.id,
-            name: mode === 'LABO' ? `Examen Lab : ${it.name}` : `Ordonnance : ${it.name}`,
+            acte_id: it.id,
+            name: `Examen Lab : ${it.name}`,
             quantity: it.quantity,
             unitPrice: it.price,
             totalPrice: it.price * it.quantity,
@@ -248,7 +250,7 @@ export const EmergencyPrescriptionsPanel: React.FC<EmergencyPrescriptionsPanelPr
         type: 'success',
         text: mode === 'LABO'
           ? `✓ Examens transmis au Laboratoire et facturés à la Caisse (${totalCost.toLocaleString()} FCFA).`
-          : `✓ Ordonnance transmise à la Pharmacie et synchronisée avec la Caisse (${totalCost.toLocaleString()} FCFA).`,
+          : `✓ Ordonnance transmise à la Pharmacie (en attente de validation stock/tarif).`,
       });
     } catch (err: any) {
       console.error('EmergencyPrescriptionsPanel submit error:', err);

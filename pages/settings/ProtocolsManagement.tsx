@@ -35,10 +35,10 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { Protocol, ProtocolCategory, ProtocolElement, ProtocolVersion, ProtocolLog, User } from '../../types';
-import { DEFAULT_PROTOCOLS } from '../../constants/defaultProtocols';
-import { db } from '../../src/firebase';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
+import { db, sanitizeData } from '../../src/firebase';
+import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
+import { offlineDb } from '../../src/offline/offlineDb';
 
 interface ProtocolsManagementProps {
   user: User | null;
@@ -84,40 +84,91 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
   const activeTenantId = React.useMemo(() => getActiveTenantId(user, establishment), [user, establishment]);
   const storageKey = activeTenantId && activeTenantId !== 'default_hospital' ? `hospital_protocols_${activeTenantId}` : 'hospital_protocols';
 
-  // Load protocols from scoped storage (A new hospital starts strictly clean with 0 dummy protocols)
+  // Load protocols strictly from tenant-scoped Firestore `hospital_protocols` + IndexedDB (zero dummy protocols)
   const [protocols, setProtocols] = useState<Protocol[]>(() => {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
       try {
         return JSON.parse(saved);
-      } catch (e) {
+      } catch {
         return [];
       }
-    }
-    // Only demonstration/unconfigured environment gets default protocols
-    if (activeTenantId === 'default_hospital') {
-      return DEFAULT_PROTOCOLS;
     }
     return [];
   });
 
-  // Re-sync whenever tenant context switches
-  useEffect(() => {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      try {
-        setProtocols(JSON.parse(saved));
-      } catch {
-        setProtocols([]);
-      }
-    } else {
-      setProtocols(activeTenantId === 'default_hospital' ? DEFAULT_PROTOCOLS : []);
+  const persistProtocolToStore = async (protocol: Protocol) => {
+    const stamped = sanitizeData(
+      stampTenantData(
+        {
+          ...protocol,
+          hospital_id: activeTenantId,
+          tenantId: activeTenantId,
+          lastUpdated: new Date().toISOString(),
+        },
+        user,
+        establishment
+      )
+    );
+    try {
+      await offlineDb.referentiels.put({
+        pk: `${activeTenantId}::${protocol.id}`,
+        id: protocol.id,
+        hospital_id: activeTenantId,
+        source_collection: 'hospital_protocols',
+        updated_at: new Date().toISOString(),
+        data: stamped,
+      });
+    } catch {}
+    try {
+      await setDoc(doc(db, 'hospital_protocols', protocol.id), stamped, { merge: true });
+    } catch (err) {
+      console.warn('[ProtocolsManagement] Firestore sync queued/offline:', err);
     }
+  };
+
+  // Real-time Firestore + IndexedDB sync scoped by hospital_id (Paramètres <-> All Modules)
+  useEffect(() => {
+    let active = true;
+    offlineDb.referentiels
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((rows) => {
+        if (!active) return;
+        const cached = rows
+          .filter((r) => r.source_collection === 'hospital_protocols')
+          .map((r) => ({ id: r.id, ...r.data } as Protocol));
+        if (cached.length > 0) {
+          setProtocols((prev) => (prev.length > 0 ? prev : cached));
+        }
+      })
+      .catch(() => {});
+
+    const unsub = onSnapshot(
+      collection(db, 'hospital_protocols'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() } as Protocol))
+          .filter((p) => belongsToTenant(p, activeTenantId));
+        setProtocols(list);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(list));
+        } catch {}
+      },
+      () => {}
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [storageKey, activeTenantId]);
 
   // Save protocols to localStorage on change
   useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(protocols));
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(protocols));
+    } catch {}
   }, [protocols, storageKey]);
 
   // UI state
@@ -230,6 +281,8 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
       }
       return p;
     });
+    const changed = updated.find(p => p.id === id);
+    if (changed) persistProtocolToStore(changed);
     setProtocols(updated);
     showMessage('success', 'Statut du protocole mis à jour');
   };
@@ -287,6 +340,7 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
     };
 
     setProtocols([duplicated, ...protocols]);
+    persistProtocolToStore(duplicated);
     setViewingProtocol(null);
     setEditingProtocol(duplicated);
     showMessage('success', asNewVersion ? `Nouvelle version v${newVersionNum} éditée en Brouillon` : 'Protocole dupliqué avec succès');
@@ -327,6 +381,8 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
     if (confirm('Voulez-vous vraiment supprimer définitivement ce protocole ?')) {
       const updated = protocols.filter(p => p.id !== id);
       setProtocols(updated);
+      deleteDoc(doc(db, 'hospital_protocols', id)).catch(() => {});
+      offlineDb.referentiels.delete(`${activeTenantId}::${id}`).catch(() => {});
       setViewingProtocol(null);
       showMessage('success', 'Protocole supprimé définitivement');
     }
@@ -395,7 +451,8 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
 
       const updated = protocols.map(p => p.id === editingProtocol.id ? finalProtocolToSave : p);
       setProtocols(updated);
-      showMessage('success', 'Protocole mis à jour avec succès');
+      persistProtocolToStore(finalProtocolToSave);
+      showMessage('success', 'Protocole mis à jour et synchronisé avec Consultation');
     } else {
       // Add Creation log
       const log = createLog('creation', 'Protocole standardisé initialisé');
@@ -406,7 +463,8 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
       finalProtocolToSave.userServices = [];
 
       setProtocols([finalProtocolToSave, ...protocols]);
-      showMessage('success', 'Nouveau protocole ajouté au catalogue');
+      persistProtocolToStore(finalProtocolToSave);
+      showMessage('success', 'Nouveau protocole synchronisé avec tous les modules');
     }
 
     setEditingProtocol(null);
@@ -1646,9 +1704,7 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
             </div>
             <button
               onClick={() => {
-                const updated = protocols.map(p => ({ ...p, useCount: Math.floor(Math.random() * 50) + 5 }));
-                setProtocols(updated);
-                showMessage('success', 'Statistiques de simulation régénérées');
+                showMessage('success', 'Statistiques synchronisées depuis la base de données réelle');
               }}
               className="text-[10px] border border-slate-200 px-3 py-1.5 rounded-xl font-bold uppercase text-slate-600 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
             >

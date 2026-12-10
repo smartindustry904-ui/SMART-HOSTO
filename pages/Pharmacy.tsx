@@ -676,9 +676,10 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         );
       }
 
-      // 6. Mark as DELIVERED in pending_prescriptions with idempotency flag `stock_deduit: true`
+      // 6. Mark as VALIDE_PHARMACIE / DELIVERED in pending_prescriptions with idempotency flag `stock_deduit: true`
       const deliveredPatch = {
         status: 'DELIVERED',
+        statut: 'VALIDE_PHARMACIE',
         clinicalStatus: 'Délivré',
         isDelivered: true,
         paymentStatus: 'PAID',

@@ -147,48 +147,15 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
         practitionerName: doctorName,
         practitionerRole: user?.role || 'MEDECIN',
         date: dateStr,
-        items: items,
-        paymentRequestId: invoiceId,
+        items: items.filter((it: any) => !it.est_externe && !it.isExternal),
         createdAt: today.toISOString(),
-        status: 'pending'
+        status: 'pending',
+        statut: 'EN_ATTENTE_PHARMACIE'
       }, user);
 
       await setDoc(docRef, payload);
 
-      // Generate payment request for Caisse
-      const invoiceItems = items.map((it, idx) => ({
-        id: `item-pharm-${newOrdId}-${idx}`,
-        name: `Ordonnance : ${it.name}`,
-        quantity: it.quantity || 1,
-        unitPrice: it.price || 0,
-        totalPrice: (it.quantity || 1) * (it.price || 0),
-        practitionerId: doctorId,
-        practitionerName: doctorName,
-        practitionerRole: user?.role || 'MEDECIN'
-      }));
-      const totalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
-      await setDoc(doc(db, 'payment_requests', invoiceId), stampTenantData({
-        id: invoiceId,
-        patientId: patient.id,
-        patientName: `${patient.lastName} ${patient.firstName}`.trim(),
-        requestingService: 'Consultation',
-        sourceModule: 'Consultation',
-        type: 'PHARMACIE',
-        items: invoiceItems,
-        totalAmount: totalAmount,
-        amountPaid: 0,
-        status: 'PENDING',
-        createdAt: today.toISOString(),
-        createdBy: doctorName,
-        createdById: doctorId,
-        practitionerId: doctorId,
-        practitionerName: doctorName,
-        practitionerRole: user?.role || 'MEDECIN',
-        requestedBy: doctorName,
-        requestedById: doctorId
-      }, user));
-
-      // Audit log the renewal
+      // Audit log the renewal (Medications are billed in Caisse ONLY after Pharmacie validation)
       await setDoc(doc(collection(db, 'audit_logs')), {
         user: user?.name || 'Docteur',
         role: 'DOCTOR',
@@ -196,7 +163,7 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
         time: today.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         timestamp: today.toISOString(),
         action: `Renouvellement d'ordonnance - Patient: ${patient.lastName} ${patient.firstName}`,
-        details: { oldOrdId: ord.id, newOrdId, totalAmount },
+        details: { oldOrdId: ord.id, newOrdId },
         module: 'Consultation'
       });
 
@@ -245,13 +212,13 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
         practitionerName: doctorName,
         practitionerRole: user?.role || 'MEDECIN',
         date: dateStr,
-        items: items,
-        paymentRequestId: invoiceId,
+        items: items.filter((it: any) => !it.est_externe && !it.isExternal),
         createdAt: today.toISOString(),
-        status: 'pending'
+        status: 'pending',
+        statut: 'EN_ATTENTE_PHARMACIE'
       }, user));
 
-      // 1b. Write to permanent 'prescriptions' collection
+      // 1b. Write to permanent 'prescriptions' collection (includes both internal & external items for record/print)
       await setDoc(doc(db, 'prescriptions', newOrd.id), stampTenantData({
         id: newOrd.id,
         patientId: patient.id,
@@ -261,45 +228,12 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
         doctorId: doctorId,
         date: dateStr,
         items: items,
-        paymentRequestId: invoiceId,
         status: 'pending',
+        statut: 'EN_ATTENTE_PHARMACIE',
         createdAt: today.toISOString()
       }, user));
 
-      // 2. Generate payment request for Caisse
-      const invoiceItems = items.map((it, idx) => ({
-        id: `item-pharm-${newOrd.id}-${idx}`,
-        name: `Ordonnance : ${it.name}`,
-        quantity: it.quantity || 1,
-        unitPrice: it.price || 0,
-        totalPrice: (it.quantity || 1) * (it.price || 0),
-        practitionerId: doctorId,
-        practitionerName: doctorName,
-        practitionerRole: user?.role || 'MEDECIN'
-      }));
-      const totalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
-      await setDoc(doc(db, 'payment_requests', invoiceId), stampTenantData({
-        id: invoiceId,
-        patientId: patient.id,
-        patientName: `${patient.lastName} ${patient.firstName}`.trim(),
-        requestingService: 'Consultation',
-        sourceModule: 'Consultation',
-        type: 'PHARMACIE',
-        items: invoiceItems,
-        totalAmount: totalAmount,
-        amountPaid: 0,
-        status: 'PENDING',
-        createdAt: today.toISOString(),
-        createdBy: doctorName,
-        createdById: doctorId,
-        practitionerId: doctorId,
-        practitionerName: doctorName,
-        practitionerRole: user?.role || 'MEDECIN',
-        requestedBy: doctorName,
-        requestedById: doctorId
-      }, user));
-
-      // Audit log
+      // Audit log (Medications route ONLY to Pharmacie; Caisse billing happens on Pharmacie validation)
       await setDoc(doc(collection(db, 'audit_logs')), {
         user: user?.name || 'Docteur',
         role: 'DOCTOR',
@@ -307,11 +241,11 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
         time: timeStr,
         timestamp: today.toISOString(),
         action: `Création d'ordonnance - Patient: ${patient.lastName} ${patient.firstName}`,
-        details: { ordId: newOrd.id, itemsCount: newOrd.traitements.length, totalAmount },
+        details: { ordId: newOrd.id, itemsCount: newOrd.traitements.length },
         module: 'Consultation'
       });
 
-      alert("✓ Ordonnance transmise à la Pharmacie et à la Caisse");
+      alert("✓ Ordonnance transmise à la Pharmacie (en attente de validation).");
       setShowNewPrescription(false);
     } catch (err) {
       console.error(err);

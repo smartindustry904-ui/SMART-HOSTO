@@ -247,7 +247,7 @@ export default function ConsultationActive({
   });
 
   const [examensDemandes, setExamensDemandes] = useState<{name: string, urgent: boolean, price?: number, status?: 'demandé' | 'payé' | 'prélevé' | 'validé', isTransmitted?: boolean}[]>([]);
-  const [prescriptions, setPrescriptions] = useState<{name: string, posologie: string, price?: number, isTransmitted?: boolean}[]>([]);
+  const [prescriptions, setPrescriptions] = useState<{id?: string, produit_id?: string | null, est_externe?: boolean, isExternal?: boolean, name: string, posologie: string, price?: number, quantity?: number, isTransmitted?: boolean}[]>([]);
   const [orientation, setOrientation] = useState('');
   
   const [observation, setObservation] = useState('');
@@ -381,11 +381,12 @@ export default function ConsultationActive({
             const d = ds.data();
             return {
               id: ds.id,
+              produit_id: ds.id,
               name: d.name || d.nomCommercial || d.nom || 'Médicament',
-              price: parseFloat(d.price) || parseFloat(d.prixVente) || parseFloat(d.prixUnitaire) || 0,
+              price: Number(d.prix_vente_detail ?? d.price ?? d.prixVente ?? d.prixUnitaire ?? 0),
               defaultPosology: d.defaultPosology || d.frequenceStandard || d.posology || 'Selon prescription',
               family: d.family || d.classeTherapeutique || d.famille || 'Autre',
-              stock: parseInt(d.stock) || parseInt(d.quantite) || parseInt(d.unitesParConditionnement) || 0,
+              stock: Number(d.stock_actuel_base ?? d.stock ?? d.quantite ?? 0),
               forms: d.forms || (d.formeGalenique ? [d.formeGalenique] : ['Comprimé'])
             };
           });
@@ -395,6 +396,23 @@ export default function ConsultationActive({
       return () => unsubscribe();
     } catch (e) {
       console.warn("Error subscribing to pharmacy_inventory:", e);
+    }
+  }, [user, patient]);
+
+  // Live synced Hospital Protocols from Paramètres > Catalogue Protocoles (Strictly tenant-scoped)
+  const [hospitalProtocols, setHospitalProtocols] = useState<any[]>([]);
+  useEffect(() => {
+    try {
+      const activeTenantId = getActiveTenantId(user, patient);
+      const unsub = onSnapshot(collection(db, 'hospital_protocols'), (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((p: any) => belongsToTenant(p, activeTenantId) && String(p.status || 'ACTIVE').toUpperCase() !== 'ARCHIVED');
+        setHospitalProtocols(list);
+      });
+      return () => unsub();
+    } catch {
+      return undefined;
     }
   }, [user, patient]);
 
@@ -1062,59 +1080,30 @@ Orientation: ${orientation}
         date: dateStr,
         items: [{
           name: p.name,
+          produit_id: p.produit_id || p.medicationId || p.id || null,
+          medicationId: p.produit_id || p.medicationId || p.id || null,
+          quantity: Math.max(1, Number(p.quantity) || 1),
           posology: p.posologie || 'Selon prescription',
-          price: p.price || 1500,
+          price: Number(p.price ?? 0),
           practitionerId: practitionerId,
           practitionerName: practitionerName
         }],
         createdAt: today.toISOString(),
-        status: 'pending'
+        status: 'pending',
+        statut: 'EN_ATTENTE_PHARMACIE'
       }, user)));
 
-      // 2. Route Payment Request to Caisse
-      const itemPrice = p.price || 1500;
-      const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
-      await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
-        id: invoiceId,
-        patientId: patient?.id || 'unknown',
-        patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
-        requestingService: 'Consultation',
-        sourceModule: 'Consultation',
-        type: 'PHARMACIE',
-        items: [{
-          id: `item-med-${prescriptionId}-0`,
-          name: `Ordonnance : ${p.name}`,
-          quantity: 1,
-          unitPrice: itemPrice,
-          totalPrice: itemPrice,
-          practitionerId: practitionerId,
-          practitionerName: practitionerName,
-          practitionerRole: user?.role || 'MEDECIN'
-        }],
-        totalAmount: itemPrice,
-        amountPaid: 0,
-        status: 'PENDING',
-        createdAt: today.toISOString(),
-        createdBy: practitionerName,
-        createdById: practitionerId,
-        practitionerId: practitionerId,
-        practitionerName: practitionerName,
-        practitionerRole: user?.role || 'MEDECIN',
-        requestedBy: practitionerName,
-        requestedById: practitionerId
-      }, user)));
-
-      // Update local item status
+      // Update local item status (Medications go ONLY to Pharmacie first; Caisse billing happens on Pharmacie validation)
       setPrescriptions(prev => {
         const next = prev.map((it, i) => i === idx ? { ...it, isTransmitted: true } : it);
-        if (next.every(it => it.isTransmitted)) {
+        if (next.every(it => it.isTransmitted || it.est_externe || it.isExternal)) {
           setIsPrescriptionTransmitted(true);
         }
         return next;
       });
 
       window.dispatchEvent(new CustomEvent('app-notification', { 
-        detail: `✓ Médicament "${p.name}" transmis à la Pharmacie et à la Caisse.` 
+        detail: `✓ Médicament "${p.name}" transmis à la Pharmacie (en attente de validation).` 
       }));
     } catch (err) {
       console.error("Single prescription transmit error:", err);
@@ -1243,56 +1232,26 @@ Orientation: ${orientation}
           practitionerName: practitionerName,
           practitionerRole: user?.role || 'MEDECIN',
           date: dateStr,
-          items: uniquePrescriptions.map((p: any) => ({
-            name: p.name,
-            posology: p.posologie || 'Selon prescription',
-            price: p.price || 1500,
-            practitionerId: practitionerId,
-            practitionerName: practitionerName
-          })),
+          items: uniquePrescriptions
+            .filter((p: any) => !p.est_externe && !p.isExternal)
+            .map((p: any) => ({
+              produit_id: p.produit_id || p.medicationId || p.id || null,
+              medicationId: p.produit_id || p.medicationId || p.id || null,
+              name: p.name,
+              quantity: Math.max(1, Number(p.quantity) || 1),
+              posology: p.posologie || 'Selon prescription',
+              price: Number(p.price ?? 0),
+              practitionerId: practitionerId,
+              practitionerName: practitionerName
+            })),
           createdAt: today.toISOString(),
-          status: 'pending'
+          status: 'pending',
+          statut: 'EN_ATTENTE_PHARMACIE'
         }, user)));
 
-        // Route payment request to Caisse
-        const invoiceItems = uniquePrescriptions.map((p: any, idx: number) => {
-          const itemPrice = p.price || 1500;
-          return {
-            id: `item-med-${prescriptionId}-${idx}`,
-            name: `Ordonnance : ${p.name}`,
-            quantity: 1,
-            unitPrice: itemPrice,
-            totalPrice: itemPrice,
-            practitionerId: practitionerId,
-            practitionerName: practitionerName,
-            practitionerRole: user?.role || 'MEDECIN'
-          };
-        });
-        const totalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
-        const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
-        await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
-          id: invoiceId,
-          patientId: patient?.id || 'unknown',
-          patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
-          requestingService: 'Consultation',
-          sourceModule: 'Consultation',
-          type: 'PHARMACIE',
-          items: invoiceItems,
-          totalAmount: totalAmount,
-          amountPaid: 0,
-          status: 'PENDING',
-          createdAt: today.toISOString(),
-          createdBy: practitionerName,
-          createdById: practitionerId,
-          practitionerId: practitionerId,
-          practitionerName: practitionerName,
-          practitionerRole: user?.role || 'MEDECIN',
-          requestedBy: practitionerName,
-          requestedById: practitionerId
-        }, user)));
-
+        // Medications route ONLY to Pharmacie first; Caisse lines are created upon Pharmacie validation
         setIsPrescriptionTransmitted(true);
-        setPrescriptions(prev => prev.map(p => ({ ...p, isTransmitted: true })));
+        setPrescriptions(prev => prev.map(p => (p.est_externe || p.isExternal ? p : { ...p, isTransmitted: true })));
         transmittedCount++;
       } catch (err) {
         console.error("Auto prescription transmit error:", err);
@@ -2624,57 +2583,8 @@ Orientation: ${orientation}
                   setHypotheses({ ...hypotheses, principal: diagText });
                 }
 
-                // Point 10 & 11: Auto-detection of linked clinical packs
-                const linkedExams = diagnostic_exam_links[c.code];
-                const linkedDrugs = diagnostic_drug_links[c.code];
-                if (linkedExams || linkedDrugs) {
-                  const confirmPack = window.confirm(
-                    `📊 RECOMMANDATIONS CLINIQUES (Protocole Cible):\n\n` +
-                    `Pour le diagnostic CIM-11 "${c.label}" : \n` +
-                    (linkedExams ? `- Examens recommandés : ${linkedExams.join(', ')}\n` : '') +
-                    (linkedDrugs ? `- Traitements conseillés : ${linkedDrugs.map(d => d.name).join(', ')}\n\n` : '\n') +
-                    `Souhaitez-vous charger automatiquement ce pack d'ordonnances et d'examens ?`
-                  );
-                  if (confirmPack) {
-                    if (linkedExams) {
-                      let addedExamsCount = 0;
-                      setExamensDemandes(prev => {
-                        const updated = [...prev];
-                        linkedExams.forEach(exName => {
-                          const clean = exName.trim();
-                          if (!updated.some(e => e.name.trim().toLowerCase() === clean.toLowerCase())) {
-                            updated.push({ id: `exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: clean, urgent: false });
-                            addedExamsCount++;
-                          }
-                        });
-                        return updated;
-                      });
-                      if (addedExamsCount === 0) {
-                        window.dispatchEvent(new CustomEvent('app-notification', { detail: `ℹ️ Tous les examens recommandés sont déjà présents dans le bulletin (aucun doublon).` }));
-                      }
-                    }
-                    if (linkedDrugs) {
-                      setPrescriptions(prev => {
-                        const updated = [...prev];
-                        linkedDrugs.forEach(dr => {
-                          const clean = dr.name.trim();
-                          const existingIdx = updated.findIndex(p => p.name.trim().toLowerCase() === clean.toLowerCase());
-                          if (existingIdx >= 0) {
-                            // Update existing without duplicating
-                            updated[existingIdx] = {
-                              ...updated[existingIdx],
-                              posologie: dr.posology,
-                              price: dr.price
-                            };
-                          } else {
-                            updated.push({ id: `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: clean, posologie: dr.posology, price: dr.price });
-                          }
-                        });
-                        return updated;
-                      });
-                    }
-                  }
-                }
+                // Strict Referential Rule: Never auto-inject hardcoded dummy packs/drugs/exams.
+                // Clinicians use Paramètres > Catalogue Protocoles or Référentiels directly.
               };
 
               return (
@@ -3235,9 +3145,21 @@ Orientation: ${orientation}
                 return matchesSearch && matchesFamily;
               });
 
-              const handleAddPrescription = (name: string, posology: string, price: number) => {
+              const handleAddPrescription = (
+                name: string,
+                posology: string,
+                price: number,
+                opts?: { est_externe?: boolean; produit_id?: string | null }
+              ) => {
                 if (!name.trim()) return;
                 const cleanName = name.trim();
+                const isExternal = Boolean(opts?.est_externe);
+                const resolvedProduitId = isExternal
+                  ? null
+                  : opts?.produit_id ||
+                    MEDICINE_CATALOG.find((d) => (d.name || '').trim().toLowerCase() === cleanName.toLowerCase())?.id ||
+                    null;
+                const resolvedPrice = isExternal ? 0 : Number(price || 0);
                 const isExisting = prescriptions.some(p => p.name.trim().toLowerCase() === cleanName.toLowerCase());
 
                 setPrescriptions(prev => {
@@ -3246,12 +3168,26 @@ Orientation: ${orientation}
                     const updated = [...prev];
                     updated[existingIdx] = {
                       ...updated[existingIdx],
+                      produit_id: resolvedProduitId,
+                      est_externe: isExternal,
+                      isExternal: isExternal,
                       posologie: posology || updated[existingIdx].posologie || 'Selon prescription',
-                      price: price || updated[existingIdx].price || 0
+                      price: resolvedPrice
                     };
                     return updated;
                   }
-                  return [...prev, { id: `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: cleanName, posologie: posology, price: price || 0 }];
+                  return [
+                    ...prev,
+                    {
+                      id: `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                      produit_id: resolvedProduitId,
+                      est_externe: isExternal,
+                      isExternal: isExternal,
+                      name: cleanName,
+                      posologie: posology,
+                      price: resolvedPrice
+                    }
+                  ];
                 });
 
                 if (isExisting) {
@@ -3260,7 +3196,9 @@ Orientation: ${orientation}
                   }));
                 } else {
                   window.dispatchEvent(new CustomEvent('app-notification', { 
-                    detail: `✓ « ${cleanName} » ajouté à l'ordonnance.` 
+                    detail: isExternal
+                      ? `✓ « ${cleanName} » ajouté en Ordonnance Externe (hors pharmacie, non facturé).`
+                      : `✓ « ${cleanName} » ajouté à l'ordonnance (sera validé en Pharmacie).`
                   }));
                 }
 
@@ -3276,9 +3214,81 @@ Orientation: ${orientation}
 
               return (
                 <div className="space-y-6">
-                  <div className="flex justify-between items-center border-b pb-2">
-                    <h3 className="text-lg font-black text-slate-800">Ordonnance Clinique & Pharmacie</h3>
-                    <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-100 font-mono font-bold">Prescription Directe</span>
+                  <div className="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
+                    <h3 className="text-lg font-black text-slate-800">Ordonnance Clinique &amp; Pharmacie</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hospitalProtocols.length > 0 && (
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            const protoId = e.target.value;
+                            e.target.value = '';
+                            const proto = hospitalProtocols.find((p) => p.id === protoId);
+                            if (!proto) return;
+                            const elements = Array.isArray(proto.elements) ? proto.elements : [];
+                            let addedMeds = 0;
+                            let addedExams = 0;
+                            elements.forEach((el: any) => {
+                              const elType = String(el.type || '').toUpperCase();
+                              const refId = String(el.referenceId || el.produit_id || el.acte_id || '');
+                              const elLabel = String(el.name || el.label || '').trim();
+                              if (elType === 'MEDICATION' || elType === 'DRUG' || elType === 'PHARMACIE') {
+                                const catalogMed = MEDICINE_CATALOG.find(
+                                  (m) => m.id === refId || (elLabel && m.name.trim().toLowerCase() === elLabel.toLowerCase())
+                                );
+                                if (catalogMed) {
+                                  handleAddPrescription(
+                                    catalogMed.name,
+                                    el.posology || el.instructions || catalogMed.defaultPosology || 'Selon protocole',
+                                    catalogMed.price,
+                                    { est_externe: false, produit_id: catalogMed.id }
+                                  );
+                                  addedMeds++;
+                                }
+                              } else if (elType === 'EXAM' || elType === 'LAB' || elType === 'LABORATOIRE') {
+                                const catalogExam = (dbExams || []).find(
+                                  (ex: any) => ex.id === refId || (elLabel && String(ex.name || '').trim().toLowerCase() === elLabel.toLowerCase())
+                                );
+                                if (catalogExam) {
+                                  setExamensDemandes((prev) => {
+                                    if (prev.some((x) => x.name.trim().toLowerCase() === catalogExam.name.trim().toLowerCase())) {
+                                      return prev;
+                                    }
+                                    return [
+                                      ...prev,
+                                      {
+                                        id: catalogExam.id,
+                                        acte_id: catalogExam.id,
+                                        name: catalogExam.name,
+                                        price: Number(catalogExam.price ?? 0),
+                                        urgent: false,
+                                      } as any,
+                                    ];
+                                  });
+                                  addedExams++;
+                                }
+                              }
+                            });
+                            window.dispatchEvent(
+                              new CustomEvent('app-notification', {
+                                detail: `✓ Protocole « ${proto.name} » décomposé : ${addedMeds} médicament(s) catalogue + ${addedExams} examen(s) labo.`,
+                              })
+                            );
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-black cursor-pointer outline-none"
+                        >
+                          <option value="">⚡ Appliquer un Protocole ({hospitalProtocols.length})</option>
+                          {hospitalProtocols.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({Array.isArray(p.elements) ? p.elements.length : 0} élém.)
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-100 font-mono font-bold">
+                        Routage Pharmacie → Caisse
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -3289,41 +3299,44 @@ Orientation: ${orientation}
                         <p className="text-[11px] text-slate-500 font-medium">Recherchez ou saisissez directement sans défilement.</p>
                       </div>
 
-                      {/* Quick Add Custom Medicine (Top of Col 1, Immediately Visible) */}
-                      <div className="bg-emerald-50/70 p-3 border border-emerald-200/80 rounded-2xl space-y-2">
-                        <span className="text-[9px] font-black uppercase tracking-widest text-emerald-800 block">Saisie Directe Hors Catalogue</span>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            placeholder="Nom du médicament..."
-                            value={selectedDrugIndex === null ? customDrugName : ''}
-                            onChange={e => {
-                              setSelectedDrugIndex(null);
-                              setCustomDrugName(e.target.value);
-                              if (posologyMode === 'manual') {
-                                setCustomPosology('');
-                              }
-                            }}
-                            className="flex-1 p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-emerald-600"
-                          />
-                          <input
-                            type="number"
-                            placeholder="Prix (F)"
-                            value={selectedDrugIndex === null ? (customDrugPrice || '') : ''}
-                            onChange={e => {
-                              setSelectedDrugIndex(null);
-                              setCustomDrugPrice(parseInt(e.target.value) || 0);
-                            }}
-                            className="w-20 p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-center outline-none focus:border-emerald-600"
-                          />
+                      {/* External / Out-of-Stock Medication (Hors Pharmacie — Zero Price, Zero Routing) */}
+                      <div className="bg-amber-50/70 p-3 border border-amber-200/80 rounded-2xl space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-black uppercase tracking-widest text-amber-900 block">
+                            Médicament Externe (Hors Pharmacie)
+                          </span>
+                          <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                            Sans prix • Non facturé
+                          </span>
                         </div>
+                        <input
+                          type="text"
+                          placeholder="Nom du médicament hors stock..."
+                          value={selectedDrugIndex === null ? customDrugName : ''}
+                          onChange={e => {
+                            setSelectedDrugIndex(null);
+                            setCustomDrugName(e.target.value);
+                            setCustomDrugPrice(0);
+                            if (posologyMode === 'manual') {
+                              setCustomPosology('');
+                            }
+                          }}
+                          className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-amber-600"
+                        />
                         <button
                           type="button"
                           disabled={!customDrugName.trim()}
-                          onClick={() => handleAddPrescription(customDrugName, customPosology || 'Selon prescription médicale', customDrugPrice)}
-                          className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all shadow-xs cursor-pointer"
+                          onClick={() =>
+                            handleAddPrescription(
+                              customDrugName,
+                              customPosology || 'Selon prescription médicale',
+                              0,
+                              { est_externe: true, produit_id: null }
+                            )
+                          }
+                          className="w-full py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all shadow-xs cursor-pointer"
                         >
-                          <Plus size={13} /> Ajouter Directement
+                          <Plus size={13} /> Ajouter en Externe (Hors Pharmacie)
                         </button>
                       </div>
 
@@ -3699,7 +3712,15 @@ Orientation: ${orientation}
                               <div className="flex-1 min-w-0">
                                 <h6 className="font-extrabold text-slate-900 text-xs truncate">{p.name}</h6>
                                 <p className="text-[9px] text-slate-500 font-semibold italic line-clamp-2 mt-0.5">{p.posologie}</p>
-                                <span className="text-[9px] font-black text-emerald-600 font-mono mt-1 block font-bold">{p.price || 1500} F</span>
+                                {p.est_externe || p.isExternal ? (
+                                  <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[8.5px] font-black uppercase">
+                                    Hors pharmacie / Externe
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] font-black text-emerald-600 font-mono mt-1 block font-bold">
+                                    {Number(p.price || 0).toLocaleString('fr-FR')} F (Catalogue Pharmacie)
+                                  </span>
+                                )}
                               </div>
                               <button
                                 type="button"
@@ -3718,17 +3739,23 @@ Orientation: ${orientation}
                           )}
                         </div>
 
-                        {/* Invoice & pricing summary */}
+                        {/* Invoice & pricing summary (Catalog Pharmacie only — excludes External meds) */}
                         <div className="bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-2xl p-4 space-y-2 shadow-lg">
-                          <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block">RÉCAPITULATIF CAISSE & PHARMACIE</span>
+                          <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block">ESTIMATION PHARMACIE (VALIDÉE AU COMPTOIR)</span>
                           <div className="flex justify-between items-center py-1">
-                            <span className="text-[11px] font-bold text-slate-300">Lignes</span>
-                            <span className="text-xs font-black">{prescriptions.length}</span>
+                            <span className="text-[11px] font-bold text-slate-300">Catalogue / Externe</span>
+                            <span className="text-xs font-black">
+                              {prescriptions.filter(p => !p.est_externe && !p.isExternal).length} / {prescriptions.filter(p => p.est_externe || p.isExternal).length}
+                            </span>
                           </div>
                           <div className="flex justify-between items-center border-t border-slate-800 pt-2 font-black text-sm">
-                            <span>Total Estimé</span>
+                            <span>Estimé Pharmacie</span>
                             <span className="text-emerald-400 font-mono font-bold">
-                              {prescriptions.reduce((sum, p) => sum + (p.price || 0), 0)} F
+                              {prescriptions
+                                .filter(p => !p.est_externe && !p.isExternal)
+                                .reduce((sum, p) => sum + Number(p.price || 0), 0)
+                                .toLocaleString('fr-FR')}{' '}
+                              F
                             </span>
                           </div>
                         </div>
