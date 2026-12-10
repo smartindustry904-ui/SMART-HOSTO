@@ -7,6 +7,7 @@ import { db } from '../../src/firebase';
 import { collection, query, where, onSnapshot, orderBy } from 'firebase/firestore';
 import { InpatientRecord } from '../../types';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
+import { printElementDirectly } from '../../src/utils/print';
 
 interface StayHistoryTabProps {
   user?: any;
@@ -191,7 +192,7 @@ export const StayHistoryTab: React.FC<StayHistoryTabProps> = ({ user, establishm
             </div>
 
             {/* Modal Content */}
-            <div className="p-6 overflow-y-auto space-y-6 flex-1 custom-scrollbar text-xs">
+            <div id="inpatient-stay-history-print" className="p-6 overflow-y-auto space-y-6 flex-1 custom-scrollbar text-xs">
               
               {/* Summary details */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-slate-50 rounded-2xl">
@@ -295,7 +296,12 @@ export const StayHistoryTab: React.FC<StayHistoryTabProps> = ({ user, establishm
             {/* Modal Footer */}
             <div className="p-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/70">
               <button
-                onClick={() => window.print()}
+                onClick={() =>
+                  printElementDirectly('inpatient-stay-history-print', {
+                    format: 'A4',
+                    title: `Fiche_Sejour_${(selectedRecord.patientName || 'Patient').replace(/\s+/g, '_')}`,
+                  })
+                }
                 className="flex items-center gap-1.5 px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
               >
                 <Printer size={15} />

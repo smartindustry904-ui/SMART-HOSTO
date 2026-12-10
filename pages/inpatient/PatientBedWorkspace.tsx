@@ -23,6 +23,7 @@ import { VoiceNoteRecorder } from '../emergency/VoiceNoteRecorder';
 import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components/common/ClinicalFeedbackPanels';
 import { InpatientTrackingDashboard } from '../../components/inpatient/InpatientTrackingDashboard';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
+import { printElementDirectly } from '../../src/utils/print';
 
 interface PatientBedWorkspaceProps {
   bed: Bed;
@@ -709,13 +710,16 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
     ? inpatientRecord.vitals[0]
     : null;
 
-  // Print stay report
+  // Print stay report (isolated A4 print — zero sidebar bleed)
   const handlePrintStayReport = () => {
-    window.print();
+    printElementDirectly('inpatient-stay-print-area', {
+      format: 'A4',
+      title: `Sejour_Hospitalisation_${(bed.patientName || 'Patient').replace(/\s+/g, '_')}`,
+    });
   };
 
   return (
-    <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
+    <div id="inpatient-stay-print-area" className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
       
       {/* Compact Single-Strip Patient Header */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs px-3.5 py-2.5">

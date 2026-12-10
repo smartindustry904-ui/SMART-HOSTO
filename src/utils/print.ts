@@ -12,9 +12,15 @@ export interface PrintOptions {
 
 export const printElementDirectly = (
   elementId: string,
-  options: PrintOptions = {}
+  options: PrintOptions | string = {}
 ): void => {
-  const { format = 'THERMAL_80MM', title = 'Document SmartHosto', onAfterPrint } = options;
+  const normalizedOptions: PrintOptions =
+    typeof options === 'string' ? { format: 'A4', title: options } : options;
+  const {
+    format = 'THERMAL_80MM',
+    title = 'Document SmartHosto',
+    onAfterPrint,
+  } = normalizedOptions;
 
   const sourceElement = document.getElementById(elementId);
   if (!sourceElement) {
@@ -115,7 +121,8 @@ export const printElementDirectly = (
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    #a4-receipt {
+    #a4-receipt,
+    .a4-print-root {
       width: 100% !important;
       max-width: 190mm !important;
       margin: 0 auto !important;
@@ -125,15 +132,25 @@ export const printElementDirectly = (
       background: #ffffff !important;
       color: #000000 !important;
     }
-    .no-print {
+    .no-print,
+    .print\\:hidden {
       display: none !important;
+    }
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
   `;
 
   const chosenPageStyles = format === 'THERMAL_80MM' ? thermalStyles : a4Styles;
 
-  // Clone source HTML
-  const contentHtml = sourceElement.outerHTML;
+  // Clone source HTML cleanly (strip any outer hidden/scroll-clipping utilities on root)
+  const cloned = sourceElement.cloneNode(true) as HTMLElement;
+  cloned.classList.remove('hidden', 'overflow-hidden', 'max-h-[88vh]', 'max-h-[90vh]');
+  cloned.style.display = 'block';
+  cloned.style.overflow = 'visible';
+  cloned.style.maxHeight = 'none';
+  const contentHtml = cloned.outerHTML;
 
   // Build clean HTML document inside iframe
   iframeDoc.open();
@@ -160,19 +177,28 @@ export const printElementDirectly = (
   iframeDoc.close();
 
   // Give Tailwind and fonts a moment to layout, then open print dialog
+  const cleanupFrame = () => {
+    if (iframe.parentNode) iframe.remove();
+  };
+
   const printTriggerTimeout = setTimeout(() => {
     try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
+      const win = iframe.contentWindow;
+      if (win) {
+        win.onafterprint = () => {
+          if (onAfterPrint) onAfterPrint();
+          setTimeout(cleanupFrame, 500);
+        };
+        win.focus();
+        win.print();
+      }
     } catch (err) {
       console.error('[SmartHosto Print] Error invoking print on iframe:', err);
       window.print();
-    } finally {
       if (onAfterPrint) onAfterPrint();
-      // Remove iframe from DOM after print sequence completes
-      setTimeout(() => {
-        iframe.remove();
-      }, 3000);
+    } finally {
+      // Safety fallback cleanup after 60s so Print Preview is never prematurely blanked
+      setTimeout(cleanupFrame, 60000);
     }
   }, 350);
 

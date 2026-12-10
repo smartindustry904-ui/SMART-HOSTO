@@ -328,7 +328,10 @@ const OrdonnanceTab: React.FC<OrdonnanceTabProps> = ({ patient, user }) => {
   const triggerPrintOrdonnance = (ord: StoredOrdonnance) => {
     setPrintOrd(ord);
     setTimeout(() => {
-      printElementDirectly('ordonnance-branded-print', `Ordonnance_${ord.id}_${patientFullName}`);
+      printElementDirectly('ordonnance-branded-print', {
+        format: 'A4',
+        title: `Ordonnance_${ord.id}_${patientFullName}`,
+      });
     }, 100);
   };
 

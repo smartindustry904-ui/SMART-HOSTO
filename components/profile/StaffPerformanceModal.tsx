@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { printElementDirectly } from '../../src/utils/print';
 import { 
   X, 
   Stethoscope, 
@@ -132,6 +133,7 @@ export const StaffPerformanceModal: React.FC<StaffPerformanceModalProps> = ({
       onClick={onClose}
     >
       <div 
+        id="staff-performance-print-area"
         className={`w-full max-w-5xl max-h-[92vh] flex flex-col rounded-3xl shadow-2xl overflow-hidden transition-all border ${
           theme === 'dark' 
             ? 'bg-[#0f1117] border-zinc-800 text-zinc-100' 
@@ -166,8 +168,13 @@ export const StaffPerformanceModal: React.FC<StaffPerformanceModalProps> = ({
 
           <div className="flex items-center gap-2 self-end sm:self-center">
             <button
-              onClick={() => window.print()}
-              className="p-2 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 transition-colors cursor-pointer"
+              onClick={() =>
+                printElementDirectly('staff-performance-print-area', {
+                  format: 'A4',
+                  title: `Fiche_Performance_${(staffUser.name || 'Personnel').replace(/\s+/g, '_')}`,
+                })
+              }
+              className="no-print p-2 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 transition-colors cursor-pointer"
               title="Imprimer la Fiche Performance"
             >
               <Printer size={18} />

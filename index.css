@@ -381,6 +381,22 @@ html.dark ::-webkit-scrollbar-thumb:hover {
     overflow: visible !important;
   }
 
+  /* 1b. Never bleed navigation sidebars, top chrome, or .no-print elements into any native print */
+  aside,
+  nav,
+  .no-print,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  .app-main-with-sidebar-collapsed,
+  .app-main-with-sidebar-expanded {
+    margin-left: 0 !important;
+    padding-left: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
   /* 2. When a print modal is open: HIDE ENTIRE ROOT APPLICATION & BACKGROUND */
   body.has-print-modal > #root,
   body.has-print-modal > *:not(#ticket-print-portal):not(#shift-closing-slip-portal):not(script):not(style) {

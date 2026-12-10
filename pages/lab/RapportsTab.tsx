@@ -8,6 +8,9 @@ import { LabFilterToolbar, LabFilters } from '../../components/lab/LabFilterTool
 import { isStatusTermine } from '../../src/utils/labStatus';
 import { getApiUrl } from '../../src/utils/apiConfig';
 import { WhatsAppDocumentModal } from '../../components/common/WhatsAppDocumentModal';
+import { printElementDirectly } from '../../src/utils/print';
+import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
+import { PrintableHeader } from '../../components/common/PrintableHeader';
 
 interface RapportsTabProps {
   requests: LabExamRequest[];
@@ -19,6 +22,7 @@ interface RapportsTabProps {
 
 const RapportsTab: React.FC<RapportsTabProps> = ({ requests, resultats, rapports, updateRapports, user }) => {
   const { establishment } = useSettings();
+  const branding = useHospitalBranding(establishment);
   const [selectedResult, setSelectedResult] = useState<ResultatLaboratoire | null>(null);
 
   // Filters State - Strictly Stage 3 (TERMINE) without conflicting status dropdowns
@@ -252,7 +256,13 @@ const RapportsTab: React.FC<RapportsTabProps> = ({ requests, resultats, rapports
   const [patientPhone, setPatientPhone] = useState('');
 
   const handlePrint = () => {
-    window.print();
+    if (!selectedResult) return;
+    const req = getRequest(selectedResult.demandeId);
+    const patientLabel = (req?.patientName || 'Patient').replace(/\s+/g, '_');
+    printElementDirectly('lab-official-report-print', {
+      format: 'A4',
+      title: `Rapport_Labo_${selectedResult.id}_${patientLabel}`,
+    });
   };
 
   return (
@@ -366,18 +376,23 @@ const RapportsTab: React.FC<RapportsTabProps> = ({ requests, resultats, rapports
 
             <div className="flex-1 overflow-y-auto p-8 custom-scrollbar bg-slate-100 flex justify-center">
               {/* Report Preview Container (A4 aspect ratio approx) */}
-              <div className="bg-white w-full max-w-3xl min-h-[1056px] shadow-lg p-12 print:shadow-none print:p-0">
-                {/* Header */}
-                <div className="border-b-2 border-slate-800 pb-6 mb-8 flex justify-between items-start">
-                  <div>
-                    <h1 className="text-3xl font-black text-slate-900 tracking-tighter uppercase">{establishment?.name || 'SMARTHOSTO'}</h1>
-                    <p className="text-slate-500 font-medium">Laboratoire d'Analyses Médicales</p>
-                  </div>
-                  <div className="text-right text-sm text-slate-600">
-                    <p>{establishment?.address || '123 Avenue de la Santé'}</p>
-                    <p>Contact: {establishment?.phone || '+237 600 000 000'}</p>
-                    <p>Email: {establishment?.email || 'labo@smarthosto.com'}</p>
-                  </div>
+              <div
+                id="lab-official-report-print"
+                className="a4-print-root bg-white w-full max-w-3xl min-h-[1056px] shadow-lg p-10 print:shadow-none print:p-0"
+                style={{ fontFamily: getPrintFontCss(branding.printFontFamily) }}
+              >
+                {/* Branded Official Header (Hospital Logo + Custom Colors/Fonts) */}
+                <div className="mb-6">
+                  <PrintableHeader
+                    branding={branding}
+                    variant="A4"
+                    documentBadge="LABORATOIRE D'ANALYSES MÉDICALES"
+                    documentTitle="RAPPORT D'ANALYSES BIOLOGIQUES"
+                    documentRef={selectedResult.id}
+                    documentDate={new Date(
+                      selectedResult.dateValidation || selectedResult.dateSaisie || Date.now()
+                    ).toLocaleDateString('fr-FR')}
+                  />
                 </div>
 
                 {/* Patient Info */}
