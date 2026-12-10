@@ -4523,14 +4523,68 @@ const Reception: React.FC<ReceptionProps> = ({
 
                     <div className="flex gap-3">
                        <div className="flex-1">
-                          <label className="text-xs font-bold text-slate-600 mb-1 block">Date de Naissance *</label>
-                          <input 
-                            type="date" 
-                            required
-                            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:bg-white transition-all text-sm font-semibold" 
-                            value={currentPatient.birthDate || ''} 
-                            onChange={e => setCurrentPatient({...currentPatient, birthDate: e.target.value})} 
-                          />
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-xs font-bold text-slate-600 block">
+                              Date ou Année de Naissance *
+                            </label>
+                            {currentPatient.birthDate && (
+                              <span className="text-[10.5px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-md">
+                                {calculateAge(currentPatient.birthDate)} ans
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              placeholder="JJ/MM/AAAA ou Année (ex: 1995)"
+                              className="flex-1 min-w-0 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:bg-white transition-all text-sm font-semibold"
+                              defaultValue={
+                                currentPatient.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(currentPatient.birthDate)
+                                  ? `${currentPatient.birthDate.slice(8, 10)}/${currentPatient.birthDate.slice(5, 7)}/${currentPatient.birthDate.slice(0, 4)}`
+                                  : currentPatient.birthDate || ''
+                              }
+                              key={`dob-text-${currentPatient.id || 'new'}`}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                // 1. 4-digit year only (e.g. 1995) -> 1995-01-01
+                                if (/^(19|20)\d{2}$/.test(raw)) {
+                                  setCurrentPatient({ ...currentPatient, birthDate: `${raw}-01-01` });
+                                  return;
+                                }
+                                // 2. DD/MM/YYYY or DD-MM-YYYY
+                                const dmy = raw.match(/^(\d{2})[\/\-](\d{2})[\/\-]((19|20)\d{2})$/);
+                                if (dmy) {
+                                  const [, dd, mm, yyyy] = dmy;
+                                  if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
+                                    setCurrentPatient({ ...currentPatient, birthDate: `${yyyy}-${mm}-${dd}` });
+                                  }
+                                  return;
+                                }
+                                // 3. YYYY-MM-DD
+                                if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(raw)) {
+                                  setCurrentPatient({ ...currentPatient, birthDate: raw });
+                                  return;
+                                }
+                                if (!raw) {
+                                  setCurrentPatient({ ...currentPatient, birthDate: '' });
+                                }
+                              }}
+                            />
+                            <input
+                              type="date"
+                              title="Choisir dans le calendrier"
+                              className="w-11 px-2 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl outline-none focus:border-blue-500 transition-all text-sm font-semibold cursor-pointer shrink-0"
+                              value={currentPatient.birthDate || ''}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setCurrentPatient({ ...currentPatient, birthDate: val });
+                                const sibling = e.target.previousElementSibling as HTMLInputElement | null;
+                                if (sibling && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                                  sibling.value = `${val.slice(8, 10)}/${val.slice(5, 7)}/${val.slice(0, 4)}`;
+                                }
+                              }}
+                            />
+                          </div>
                        </div>
                        <div className="w-32">
                           <label className="text-xs font-bold text-slate-600 mb-1 block">Sexe</label>

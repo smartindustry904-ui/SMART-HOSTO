@@ -31,8 +31,8 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
 }) => {
   const {
     isRecording,
-    isTranscribing,
-    audioLevel,
+    activeLang,
+    setActiveLang,
     formattedTime,
     errorMessage,
     hasExistingText,
@@ -53,52 +53,55 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
 
   return (
     <div className={`inline-flex flex-col items-end gap-1 ${className}`}>
-      <button
-        type="button"
-        disabled={isTranscribing}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          toggle();
-        }}
-        title={
-          isTranscribing
-            ? 'Transcription IA bilingue (FR/EN) en cours...'
-            : isRecording
-            ? `Arrêter et transcrire par IA (FR/EN)${fieldLabel ? ` (${fieldLabel})` : ''}`
-            : hasExistingText
-            ? `Reprendre la dictée IA (FR/EN) à la suite${fieldLabel ? ` (${fieldLabel})` : ''}`
-            : `Dicter en Français ou Anglais${fieldLabel ? ` : ${fieldLabel}` : ''}`
-        }
-        className={`inline-flex items-center gap-1.5 rounded-xl font-bold border transition-all cursor-pointer select-none disabled:opacity-60 ${sizeClass} ${
-          isTranscribing
-            ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
-            : isRecording
-            ? 'bg-rose-600 text-white border-rose-500 shadow-sm shadow-rose-500/25'
-            : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-sky-300 dark:border-blue-400/30'
-        }`}
-      >
-        {isTranscribing ? (
-          <>
-            <Loader2 size={12} className="animate-spin" />
-            <span>Transcription IA...</span>
-          </>
-        ) : isRecording ? (
-          <>
-            <span
-              className="w-2 h-2 rounded-full bg-white transition-transform duration-75"
-              style={{ transform: `scale(${0.85 + audioLevel * 0.7})` }}
-            />
-            <Square size={11} className="fill-current" />
-            <span>Dictée active... {formattedTime}</span>
-          </>
-        ) : (
-          <>
-            <Mic size={12} />
-            <span>{hasExistingText ? 'Reprendre la dictée' : 'Dicter (FR/EN)'}</span>
-          </>
+      <div className="inline-flex items-center gap-1">
+        {!isRecording && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setActiveLang(activeLang === 'fr-FR' ? 'en-US' : 'fr-FR');
+            }}
+            title="Changer la langue de dictée temps réel (Français / English)"
+            className="px-1.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-black uppercase cursor-pointer select-none"
+          >
+            {activeLang === 'fr-FR' ? 'FR' : 'EN'}
+          </button>
         )}
-      </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggle();
+          }}
+          title={
+            isRecording
+              ? `Arrêter la dictée${fieldLabel ? ` (${fieldLabel})` : ''}`
+              : hasExistingText
+              ? `Reprendre la dictée temps réel (${activeLang === 'fr-FR' ? 'FR' : 'EN'})`
+              : `Dicter en temps réel (${activeLang === 'fr-FR' ? 'FR' : 'EN'})`
+          }
+          className={`inline-flex items-center gap-1.5 rounded-xl font-bold border transition-all cursor-pointer select-none ${sizeClass} ${
+            isRecording
+              ? 'bg-rose-600 text-white border-rose-500 shadow-sm shadow-rose-500/25'
+              : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-sky-300 dark:border-blue-400/30'
+          }`}
+        >
+          {isRecording ? (
+            <>
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+              <Square size={11} className="fill-current" />
+              <span>Dictée active... {formattedTime}</span>
+            </>
+          ) : (
+            <>
+              <Mic size={12} />
+              <span>{hasExistingText ? 'Reprendre la dictée' : 'Dicter'}</span>
+            </>
+          )}
+        </button>
+      </div>
 
       {errorMessage && (
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-semibold max-w-xs">
