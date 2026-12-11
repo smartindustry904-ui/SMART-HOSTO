@@ -4,6 +4,7 @@ import { Printer, X, Receipt, FileText, CheckCircle2, Building2, Phone, Mail, Ma
 import { EstablishmentConfig } from '../../types';
 import { printElementDirectly } from '../../src/utils/print';
 import { getApiUrl } from '../../src/utils/apiConfig';
+import { getActiveTenantId } from '../../src/utils/tenant';
 import { WhatsAppDocumentModal } from './WhatsAppDocumentModal';
 import { PrintableHeader } from './PrintableHeader';
 import {
@@ -299,6 +300,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
             pdfFilename: `Recu_${receipt.id}.pdf`,
             staffName: receipt.operatorName,
             staffRole: receipt.staffRoleLabel || receipt.operatorRole,
+            tenantId: getActiveTenantId(null, establishment),
           }),
         });
         if (resp.ok) {

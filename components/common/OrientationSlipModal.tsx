@@ -14,6 +14,7 @@ import {
 import { PrintableHeader } from './PrintableHeader';
 import { WhatsAppDocumentModal } from './WhatsAppDocumentModal';
 import { getApiUrl } from '../../src/utils/apiConfig';
+import { getActiveTenantId } from '../../src/utils/tenant';
 
 export interface OrientationSlipData {
   visiteId: string;
@@ -214,6 +215,7 @@ export async function sendOrientationSlipAutoWhatsApp(
         pdfFilename: `Bon_Orientation_${data.dmeNumber}_${data.queueNumber}.pdf`,
         staffName: data.agentAccueil,
         staffRole: "Agent d'Accueil",
+        tenantId: getActiveTenantId(null, establishment),
       }),
     });
     if (!resp.ok) return false;

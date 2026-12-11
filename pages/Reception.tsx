@@ -1932,7 +1932,8 @@ const Reception: React.FC<ReceptionProps> = ({
             time: updatedTime,
             department: rdv.department || rdv.speciality || 'Consultation',
             doctor: updatedDoctor,
-            note: validateForm.note.trim() || undefined
+            note: validateForm.note.trim() || undefined,
+            tenantId: activeTenantId
           })
         }).catch(() => null);
         const resData = res ? await res.json().catch(() => ({})) : {};
@@ -1980,7 +1981,8 @@ const Reception: React.FC<ReceptionProps> = ({
           date: rdv.date,
           time: rdv.time,
           department: rdv.department || rdv.speciality || rdv.service || 'Consultation',
-          doctor: rdv.doctor
+          doctor: rdv.doctor,
+          tenantId: activeTenantId
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -2041,7 +2043,8 @@ const Reception: React.FC<ReceptionProps> = ({
             date: rdv.date,
             time: rdv.time,
             department: rdv.department || rdv.speciality || 'Consultation',
-            note: cancelReason.trim() || undefined
+            note: cancelReason.trim() || undefined,
+            tenantId: activeTenantId
           })
         }).catch(() => {});
       }
@@ -2242,7 +2245,8 @@ const Reception: React.FC<ReceptionProps> = ({
             doctor: rdv.doctor,
             note: bypassCashier
               ? 'Vous êtes orienté(e) directement vers le triage / consultation.'
-              : `Merci de passer au guichet Caisse (${fee.toLocaleString()} FCFA) avant la consultation.`
+              : `Merci de passer au guichet Caisse (${fee.toLocaleString()} FCFA) avant la consultation.`,
+            tenantId: activeTenantId
           })
         }).catch(() => {});
       }

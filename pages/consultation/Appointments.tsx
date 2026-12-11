@@ -65,7 +65,8 @@ const Appointments: React.FC<AppointmentsProps> = ({ user, establishment, initia
           date: overrides?.date || rdv.date,
           time: overrides?.time || rdv.time,
           department: rdv.department || rdv.speciality || rdv.service || 'Consultation',
-          doctor: overrides?.doctor || rdv.doctor || user?.name
+          doctor: overrides?.doctor || rdv.doctor || user?.name,
+          tenantId: activeTenantId
         })
       });
       const data = await res.json().catch(() => ({}));

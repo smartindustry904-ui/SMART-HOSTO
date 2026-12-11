@@ -330,7 +330,8 @@ function resolveWhatsAppRecipients(
 
 async function dispatchWhatsAppText(
   recipient: ResolvedWhatsAppRecipient,
-  message: string
+  message: string,
+  tenantId?: string
 ): Promise<StudioWhatsAppDelivery> {
   const sentAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const deliveryId = `wa-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -344,6 +345,7 @@ async function dispatchWhatsAppText(
         staffRole: 'ADMIN',
         staffId: recipient.staffId,
         contactName: recipient.recipientName,
+        tenantId: tenantId && tenantId !== 'ALL' ? tenantId : undefined,
       }),
     });
     const data: any = await resp.json().catch(() => ({}));
@@ -389,7 +391,8 @@ async function dispatchWhatsAppText(
 async function dispatchWhatsAppDocument(
   recipient: ResolvedWhatsAppRecipient,
   docAtt: StudioDocumentAttachment,
-  caption?: string
+  caption?: string,
+  tenantId?: string
 ): Promise<StudioWhatsAppDelivery> {
   const sentAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const deliveryId = `wa-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -412,6 +415,7 @@ async function dispatchWhatsAppDocument(
         staffId: recipient.staffId,
         contactName: recipient.recipientName,
         sendDocumentTemplateCopy: true,
+        tenantId: tenantId && tenantId !== 'ALL' ? tenantId : undefined,
       }),
     });
     const data: any = await resp.json().catch(() => ({}));
@@ -1452,7 +1456,7 @@ export async function runStudioAiTurn(params: {
         return { forceReply: lines.join('\n\n') };
       }
 
-      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppText(r, messageBody)));
+      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppText(r, messageBody, tenantId)));
       whatsappDeliveries.push(...results);
 
       const okList = results.filter((r) => r.success);
@@ -1566,7 +1570,7 @@ export async function runStudioAiTurn(params: {
       }
 
       const caption = String(args.caption || args.message || '').trim() || undefined;
-      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppDocument(r, docResult, caption)));
+      const results = await Promise.all(resolved.map((r) => dispatchWhatsAppDocument(r, docResult, caption, tenantId)));
       whatsappDeliveries.push(...results);
 
       const okList = results.filter((r) => r.success);

@@ -21,6 +21,7 @@ import {
 import { db } from '../../src/firebase';
 import { doc, getDoc, getDocs, collection, query, where, setDoc } from 'firebase/firestore';
 import { getApiUrl } from '../../src/utils/apiConfig';
+import { getActiveTenantId } from '../../src/utils/tenant';
 
 export interface WhatsAppDocumentModalProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ export interface WhatsAppDocumentModalProps {
   pdfFilename?: string;
   staffName?: string;
   staffRole?: string;
+  tenantId?: string;
   onPhoneSaved?: (savedPhone: string) => void;
   onSuccess?: () => void;
 }
@@ -121,6 +123,7 @@ export const WhatsAppDocumentModal: React.FC<WhatsAppDocumentModalProps> = ({
   pdfFilename,
   staffName,
   staffRole,
+  tenantId,
   onPhoneSaved,
   onSuccess
 }) => {
@@ -266,7 +269,8 @@ export const WhatsAppDocumentModal: React.FC<WhatsAppDocumentModalProps> = ({
           pdfBase64,
           pdfFilename: pdfFilename || `${documentType.toLowerCase()}_${Date.now()}.pdf`,
           staffName,
-          staffRole
+          staffRole,
+          tenantId: tenantId || getActiveTenantId()
         })
       });
 

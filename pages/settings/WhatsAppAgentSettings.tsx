@@ -237,6 +237,16 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     () => getActiveTenantId(currentUser as any, establishment as any),
     [currentUser, establishment]
   );
+  const isSuperAdmin = useMemo(() => {
+    if (!currentUser) return false;
+    const roleStr = String(currentUser.role || '').toUpperCase();
+    return (
+      roleStr === 'SUPER_ADMIN' ||
+      Boolean((currentUser as any).roles?.includes('role_super_admin')) ||
+      currentUser.username === 'superadmin' ||
+      currentUser.username === 'sa1'
+    );
+  }, [currentUser]);
 
   // Top workspace mode: WhatsApp Messaging, Mass Distribution Campaigns, or Live Hospital BI Analyst AI
   const [workspaceMode, setWorkspaceMode] = useState<'WHATSAPP' | 'CAMPAIGNS' | 'BI_ANALYST'>('WHATSAPP');
@@ -272,8 +282,24 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     systemPrompt: DEFAULT_SYSTEM_PROMPT
   });
   const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [isLoadingTenantConfig, setIsLoadingTenantConfig] = useState(false);
+  const [isBootstrappingTemplates, setIsBootstrappingTemplates] = useState(false);
+  const [primaryTenantId, setPrimaryTenantId] = useState('');
+  const [usingSharedToken, setUsingSharedToken] = useState(false);
+  const [hasOwnAccessToken, setHasOwnAccessToken] = useState(false);
+  const [metaStatusReason, setMetaStatusReason] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [hospitalTenants, setHospitalTenants] = useState<Array<{ tenantId: string; name: string; phone?: string; address?: string }>>([]);
+
+  const effectiveTenantId = useMemo(() => {
+    if (isSuperAdmin && config.tenantId && config.tenantId !== 'ALL') {
+      return config.tenantId;
+    }
+    if (activeTenantId && activeTenantId !== 'ALL') {
+      return activeTenantId;
+    }
+    return config.tenantId && config.tenantId !== 'ALL' ? config.tenantId : '';
+  }, [isSuperAdmin, config.tenantId, activeTenantId]);
 
   // Connection status (minimal & subtle)
   const [metaConnected, setMetaConnected] = useState<boolean | null>(null);
@@ -357,23 +383,42 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     window.dispatchEvent(new CustomEvent('app-notification', { detail: { message, type } }));
   };
 
-  const refreshMetaTemplates = async () => {
-    try {
-      const tRes = await fetch(getApiUrl('/api/whatsapp/templates'));
-      const tData = await safeParseJson(tRes);
-      if (tData?.success && Array.isArray(tData.templates)) {
-        setAllMetaTemplates(tData.templates);
-      }
-    } catch {}
+  const buildTenantQuery = (tid?: string) => {
+    const clean = String(tid || '').trim();
+    return clean && clean !== 'ALL' ? `?tenantId=${encodeURIComponent(clean)}` : '';
   };
 
-  // Initial load: config + live Meta status + tenants
-  useEffect(() => {
-    const init = async () => {
+  const refreshMetaTemplates = async (overrideTenantId?: string) => {
+    const tid = overrideTenantId !== undefined ? overrideTenantId : effectiveTenantId;
+    try {
+      const tRes = await fetch(getApiUrl(`/api/whatsapp/templates${buildTenantQuery(tid)}`));
+      const tData = await safeParseJson(tRes);
+      if (tRes.ok && tData?.success && Array.isArray(tData.templates)) {
+        setAllMetaTemplates(tData.templates);
+      } else {
+        setAllMetaTemplates([]);
+      }
+    } catch {
+      setAllMetaTemplates([]);
+    }
+  };
+
+  const loadTenantWhatsAppState = async (targetTenantId: string) => {
+    const cleanTid = targetTenantId && targetTenantId !== 'ALL' ? String(targetTenantId).trim() : '';
+    const qs = buildTenantQuery(cleanTid);
+    setIsLoadingTenantConfig(true);
+    try {
+      // 1. Load hospital-scoped WhatsApp configuration from backend (falls back to hospital doc in Firestore)
+      let loadedFromApi = false;
       try {
-        const snap = await getDoc(doc(db, 'whatsapp_config', 'settings'));
-        if (snap.exists()) {
-          const data = snap.data() as any;
+        const cfgRes = await fetch(getApiUrl(`/api/whatsapp/config${qs}`));
+        const cfgJson = await safeParseJson(cfgRes);
+        if (cfgRes.ok && cfgJson?.success && cfgJson.config) {
+          loadedFromApi = true;
+          const data = cfgJson.config;
+          if (cfgJson.primaryTenantId) setPrimaryTenantId(String(cfgJson.primaryTenantId));
+          setUsingSharedToken(Boolean(data.usingSharedToken));
+          setHasOwnAccessToken(Boolean(data.hasOwnAccessToken));
           setConfig(prev => ({
             ...prev,
             enabled: data.enabled ?? true,
@@ -390,27 +435,95 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
             voiceName: data.voiceName || 'Aoede',
             documentTemplateName: data.documentTemplateName || 'smarthosto_document_patient',
             notificationTemplateName: data.notificationTemplateName || 'smarthosto_notification',
-            tenantId: data.tenantId || (activeTenantId !== 'ALL' ? activeTenantId : ''),
-            hospitalName: data.hospitalName || establishment?.name || '',
-            hospitalAddress: data.hospitalAddress || establishment?.address || '',
-            emergencyPhone: data.emergencyPhone || establishment?.phone || '',
+            tenantId: cleanTid || data.tenantId || '',
+            hospitalName: data.hospitalName || (cleanTid === activeTenantId ? establishment?.name || '' : ''),
+            hospitalAddress: data.hospitalAddress || (cleanTid === activeTenantId ? establishment?.address || '' : ''),
+            emergencyPhone: data.emergencyPhone || (cleanTid === activeTenantId ? establishment?.phone || '' : ''),
             systemPrompt: data.systemPrompt || DEFAULT_SYSTEM_PROMPT
           }));
         }
       } catch {}
 
+      if (!loadedFromApi) {
+        try {
+          const docId = cleanTid || 'settings';
+          const snap = await getDoc(doc(db, 'whatsapp_config', docId));
+          if (snap.exists()) {
+            const data = snap.data() as any;
+            setUsingSharedToken(false);
+            setHasOwnAccessToken(Boolean(data.accessToken));
+            setConfig(prev => ({
+              ...prev,
+              enabled: data.enabled ?? true,
+              patientBookingEnabled: data.patientBookingEnabled !== undefined ? Boolean(data.patientBookingEnabled) : true,
+              phoneNumberId: data.phoneNumberId || '',
+              businessAccountId: data.businessAccountId || '',
+              accessToken: data.accessToken || '',
+              verifyToken: data.verifyToken || '',
+              nvidiaApiKey: '',
+              nvidiaModel: data.nvidiaModel || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+              geminiApiKey: data.geminiApiKey || '',
+              geminiModel: data.geminiModel || 'gemini-3.5-flash',
+              voiceEnabled: data.voiceEnabled !== undefined ? Boolean(data.voiceEnabled) : true,
+              voiceName: data.voiceName || 'Aoede',
+              documentTemplateName: data.documentTemplateName || 'smarthosto_document_patient',
+              notificationTemplateName: data.notificationTemplateName || 'smarthosto_notification',
+              tenantId: cleanTid || data.tenantId || '',
+              hospitalName: data.hospitalName || establishment?.name || '',
+              hospitalAddress: data.hospitalAddress || establishment?.address || '',
+              emergencyPhone: data.emergencyPhone || establishment?.phone || '',
+              systemPrompt: data.systemPrompt || DEFAULT_SYSTEM_PROMPT
+            }));
+          } else if (cleanTid) {
+            setUsingSharedToken(false);
+            setHasOwnAccessToken(false);
+            setConfig(prev => ({
+              ...prev,
+              phoneNumberId: '',
+              businessAccountId: '',
+              accessToken: '',
+              tenantId: cleanTid,
+              hospitalName: cleanTid === activeTenantId ? establishment?.name || '' : '',
+              hospitalAddress: cleanTid === activeTenantId ? establishment?.address || '' : '',
+              emergencyPhone: cleanTid === activeTenantId ? establishment?.phone || '' : ''
+            }));
+          }
+        } catch {}
+      }
+
+      // 2. Check live Meta Cloud API status for this specific hospital
       try {
-        const res = await fetch(getApiUrl('/api/whatsapp/status'));
+        const res = await fetch(getApiUrl(`/api/whatsapp/status${qs}`));
         const data = await safeParseJson(res);
         if (data) {
           setMetaConnected(Boolean(data.connected));
-          if (data.phone?.displayPhoneNumber) {
-            setOfficialPhone(data.phone.displayPhoneNumber);
+          setOfficialPhone(data.connected && data.phone?.displayPhoneNumber ? data.phone.displayPhoneNumber : '');
+          setMetaStatusReason(data.connected ? '' : (data.reason || ''));
+          if (data.usingSharedToken !== undefined) {
+            setUsingSharedToken(Boolean(data.usingSharedToken));
           }
+        } else {
+          setMetaConnected(false);
+          setOfficialPhone('');
         }
       } catch {
         setMetaConnected(false);
+        setOfficialPhone('');
       }
+
+      if (!staffOnlyMode) {
+        await refreshMetaTemplates(cleanTid);
+      }
+    } finally {
+      setIsLoadingTenantConfig(false);
+    }
+  };
+
+  // Initial load: config + live Meta status + tenants
+  useEffect(() => {
+    const init = async () => {
+      const initialTid = activeTenantId && activeTenantId !== 'ALL' ? activeTenantId : '';
+      await loadTenantWhatsAppState(initialTid);
 
       if (!staffOnlyMode) {
         try {
@@ -425,21 +538,33 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           });
           setHospitalTenants(Array.from(map.values()));
         } catch {}
-
-        await refreshMetaTemplates();
       }
     };
     init();
   }, [staffOnlyMode, activeTenantId]);
 
-  // Real-time Firestore subscriptions for conversations, handover state, and patients
+  // Real-time Firestore subscriptions for conversations, handover state, and patients (strictly tenant-isolated)
   useEffect(() => {
+    const cleanEffTid = effectiveTenantId && effectiveTenantId !== 'ALL' ? String(effectiveTenantId).trim() : '';
+    const cleanPrimaryTid = String(primaryTenantId || '').trim();
+    const matchesWaTenant = (itemTid?: string) => {
+      if (!cleanEffTid) return true;
+      const cleanItem = String(itemTid || '').trim();
+      if (cleanItem) return cleanItem === cleanEffTid;
+      return cleanPrimaryTid ? cleanEffTid === cleanPrimaryTid : cleanEffTid === 'default_hospital';
+    };
+
     const unsubLogs = onSnapshot(
       collection(db, 'whatsapp_logs'),
       snap => {
         const list = snap.docs
           .map(d => ({ id: d.id, ...(d.data() as any) }))
-          .filter(item => item.source !== 'SIMULATOR' && normalizePhoneDigits(item.phone) !== '237600000000')
+          .filter(
+            item =>
+              item.source !== 'SIMULATOR' &&
+              normalizePhoneDigits(item.phone) !== '237600000000' &&
+              matchesWaTenant(item.tenantId)
+          )
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
         setRawLogs(list);
       },
@@ -450,8 +575,26 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
       collection(db, 'whatsapp_handovers'),
       snap => {
         const map: Record<string, any> = {};
+        const scopedDocs: Array<{ phone: string; data: any }> = [];
         snap.docs.forEach(d => {
-          map[normalizePhoneDigits(d.id)] = d.data();
+          const data = d.data() as any;
+          if (d.id.includes('__')) {
+            const sepIdx = d.id.lastIndexOf('__');
+            const docTid = d.id.slice(0, sepIdx);
+            const docPhone = normalizePhoneDigits(d.id.slice(sepIdx + 2));
+            if (docPhone && (!cleanEffTid || docTid === cleanEffTid)) {
+              scopedDocs.push({ phone: docPhone, data });
+            }
+          } else {
+            if (matchesWaTenant(data?.tenantId)) {
+              const p = normalizePhoneDigits(data?.phone || d.id);
+              if (p) map[p] = data;
+            }
+          }
+        });
+        // Scoped tenant handover docs take precedence over legacy untagged docs
+        scopedDocs.forEach(entry => {
+          map[entry.phone] = entry.data;
         });
         setHandoversMap(map);
       },
@@ -464,7 +607,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           snap => {
             const list = snap.docs
               .map(d => ({ id: d.id, ...(d.data() as any) }))
-              .filter(p => belongsToTenant(p, activeTenantId));
+              .filter(p => belongsToTenant(p, cleanEffTid || activeTenantId));
             setPatientsList(list);
           },
           () => {}
@@ -476,7 +619,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
       unsubHandovers();
       unsubPatients();
     };
-  }, [staffOnlyMode, activeTenantId]);
+  }, [staffOnlyMode, activeTenantId, effectiveTenantId, primaryTenantId]);
 
   // Cleanup active voice recording stream on unmount
   useEffect(() => {
@@ -605,7 +748,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
         body: JSON.stringify({
           mode: targetMode,
           staffName: currentUser?.name || 'Soignant',
-          staffId: currentUser?.id
+          staffId: currentUser?.id,
+          tenantId: effectiveTenantId || undefined
         })
       });
       const data = await safeParseJson(res);
@@ -776,7 +920,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           staffRole: currentUser?.role || 'STAFF',
           staffId: currentUser?.id,
           contactName: activeThread?.contactName,
-          sendDocumentTemplateCopy: sendDocTemplateCopy
+          sendDocumentTemplateCopy: sendDocTemplateCopy,
+          tenantId: effectiveTenantId || undefined
         })
       });
       const data = await safeParseJson(res);
@@ -815,7 +960,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           staffName: currentUser?.name || 'Soignant',
           staffRole: currentUser?.role || 'STAFF',
           staffId: currentUser?.id,
-          contactName: activeThread?.contactName
+          contactName: activeThread?.contactName,
+          tenantId: effectiveTenantId || undefined
         })
       });
       const data = await safeParseJson(res);
@@ -869,7 +1015,8 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
           staffName: currentUser?.name || 'Soignant',
           staffRole: currentUser?.role || 'STAFF',
           staffId: currentUser?.id,
-          contactName: activeThread?.contactName
+          contactName: activeThread?.contactName,
+          tenantId: effectiveTenantId || undefined
         })
       });
       const data = await safeParseJson(res);
@@ -897,7 +1044,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
         body: JSON.stringify({
           phone: invitePhone.trim(),
           patientName: invitePatientName.trim(),
-          tenantId: config.tenantId || activeTenantId
+          tenantId: effectiveTenantId || activeTenantId
         })
       });
       const data = await safeParseJson(res);
@@ -920,26 +1067,65 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     e.preventDefault();
     setIsSavingConfig(true);
     try {
+      const saveTenantId = effectiveTenantId || (config.tenantId && config.tenantId !== 'ALL' ? config.tenantId : '');
       const payload: any = {
         ...config,
+        tenantId: saveTenantId,
         allowUnregisteredPreview: false,
         updatedAt: new Date().toISOString()
       };
       if (!String(payload.nvidiaApiKey || '').trim()) {
         delete payload.nvidiaApiKey;
       }
-      await setDoc(doc(db, 'whatsapp_config', 'settings'), sanitizeData(payload), { merge: true });
-      await fetch(getApiUrl('/api/whatsapp/config'), {
+
+      const res = await fetch(getApiUrl('/api/whatsapp/config'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-      }).catch(() => {});
-      notifyToast('Paramètres WhatsApp enregistrés.');
-      setShowSettingsModal(false);
+      });
+      const data = await safeParseJson(res);
+
+      if (res.ok && data?.success) {
+        notifyToast(data.message || 'Paramètres WhatsApp enregistrés pour cet établissement.');
+        await loadTenantWhatsAppState(saveTenantId);
+        setShowSettingsModal(false);
+      } else {
+        // Fallback direct write strictly to this hospital's dedicated doc (never overwrite another hospital's global settings)
+        const targetDocId = saveTenantId || 'settings';
+        await setDoc(doc(db, 'whatsapp_config', targetDocId), sanitizeData(payload), { merge: true });
+        notifyToast(data?.message || 'Paramètres WhatsApp enregistrés localement.');
+        await loadTenantWhatsAppState(saveTenantId);
+        setShowSettingsModal(false);
+      }
     } catch {
       notifyToast("Erreur lors de l'enregistrement.", 'error');
     } finally {
       setIsSavingConfig(false);
+    }
+  };
+
+  const handleBootstrapTemplates = async () => {
+    if (isBootstrappingTemplates) return;
+    setIsBootstrappingTemplates(true);
+    try {
+      const res = await fetch(getApiUrl('/api/whatsapp/templates/bootstrap'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: effectiveTenantId || undefined
+        })
+      });
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success) {
+        notifyToast(data.message || 'Modèles Meta officiels soumis avec succès !');
+        await refreshMetaTemplates(effectiveTenantId);
+      } else {
+        notifyToast(data?.message || 'Impossible de soumettre les modèles Meta.', 'error');
+      }
+    } catch {
+      notifyToast('Erreur réseau lors de la création des modèles Meta.', 'error');
+    } finally {
+      setIsBootstrappingTemplates(false);
     }
   };
 
@@ -1195,9 +1381,10 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
             patientsList={patientsList}
             threads={threads}
             templates={allMetaTemplates}
-            onRefreshTemplates={refreshMetaTemplates}
+            onRefreshTemplates={() => refreshMetaTemplates(effectiveTenantId)}
             hospitalName={config.hospitalName || establishment?.name || 'SMART-HOSTO'}
-            activeTenantId={config.tenantId || activeTenantId}
+            activeTenantId={effectiveTenantId || activeTenantId}
+            primaryTenantId={primaryTenantId}
             isDark={isDark}
             onClose={() => setWorkspaceMode('WHATSAPP')}
             notifyToast={notifyToast}
@@ -1293,7 +1480,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setShowAdvancedTech(false);
+                  setShowAdvancedTech(!metaConnected);
                   setShowSettingsModal(true);
                 }}
                 title="Préférences WhatsApp"
@@ -1698,7 +1885,11 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                         ? 'Rendez-vous'
                         : null;
 
-                    const mediaUrl = m.metaMediaId ? getApiUrl(`/api/whatsapp/media/${encodeURIComponent(m.metaMediaId)}`) : '';
+                    const mediaUrl = m.metaMediaId
+                      ? getApiUrl(
+                          `/api/whatsapp/media/${encodeURIComponent(m.metaMediaId)}${buildTenantQuery(effectiveTenantId)}`
+                        )
+                      : '';
                     const hideAutoPlaceholderText =
                       Boolean(m.metaMediaId) &&
                       /^\[(Photo reçue|Vidéo reçue|Note vocale reçue|Document reçu)|^(🖼️ Photo|🎬 Vidéo|🎤 Note vocale|📄 )/.test(
@@ -2217,6 +2408,56 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
             </div>
 
             <form onSubmit={handleSaveConfig} className="p-6 space-y-4 overflow-y-auto custom-scrollbar">
+              {/* Dedicated Per-Hospital Connection Banner */}
+              <div
+                className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 ${
+                  metaConnected
+                    ? isDark
+                      ? 'bg-[#00A884]/10 border-[#00A884]/30'
+                      : 'bg-emerald-50/80 border-emerald-200/80'
+                    : isDark
+                    ? 'bg-amber-500/10 border-amber-500/30'
+                    : 'bg-amber-50/80 border-amber-200/80'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#008069] dark:text-[#25D366] flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${metaConnected ? 'bg-[#25D366]' : 'bg-amber-400'}`} />
+                    <span>
+                      {metaConnected
+                        ? `Numéro connecté : ${officialPhone || config.phoneNumberId}`
+                        : 'Numéro WhatsApp dédié non configuré'}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] font-medium mt-0.5 truncate">
+                    {config.hospitalName || establishment?.name || 'Établissement'}
+                    {effectiveTenantId ? (
+                      <span className="ml-1.5 text-[10px] font-mono text-[#667781] dark:text-[#8696A0]">
+                        ({effectiveTenantId})
+                      </span>
+                    ) : null}
+                  </div>
+                  {metaStatusReason && !metaConnected && (
+                    <div className="text-[10.5px] text-amber-700 dark:text-amber-300 mt-1">{metaStatusReason}</div>
+                  )}
+                </div>
+                {metaConnected && (
+                  <span
+                    className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      usingSharedToken
+                        ? isDark
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'bg-sky-100 text-sky-700'
+                        : isDark
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {usingSharedToken ? 'Jeton plateforme partagé' : hasOwnAccessToken ? 'Jeton dédié' : 'Actif'}
+                  </span>
+                )}
+              </div>
+
               {/* Simple Everyday Toggles */}
               <div className="space-y-3">
                 {[
@@ -2298,12 +2539,19 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
 
                 {showAdvancedTech && (
                   <div className="mt-3 space-y-3">
-                    {hospitalTenants.length > 0 && (
+                    {isSuperAdmin && hospitalTenants.length > 0 && (
                       <div>
-                        <label className="text-[11px] text-[#667781] block mb-1">Établissement rattaché</label>
+                        <label className="text-[11px] text-[#667781] block mb-1">
+                          Établissement configuré (Multi-Hôpitaux)
+                        </label>
                         <select
                           value={config.tenantId}
-                          onChange={e => setConfig({ ...config, tenantId: e.target.value })}
+                          disabled={isLoadingTenantConfig}
+                          onChange={e => {
+                            const newTid = e.target.value;
+                            setSelectedPhone(null);
+                            loadTenantWhatsAppState(newTid);
+                          }}
                           className={`w-full px-3 py-2 rounded-xl text-xs border ${
                             isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
                           }`}
@@ -2319,22 +2567,24 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] text-[#667781] block mb-1">Phone Number ID</label>
+                        <label className="text-[11px] text-[#667781] block mb-1">Phone Number ID (Dédié à cet hôpital)</label>
                         <input
                           type="text"
                           value={config.phoneNumberId}
                           onChange={e => setConfig({ ...config, phoneNumberId: e.target.value })}
+                          placeholder="Ex: 1172475902608668"
                           className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
                             isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
                           }`}
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-[#667781] block mb-1">WABA ID</label>
+                        <label className="text-[11px] text-[#667781] block mb-1">WABA ID (optionnel si WABA partagé)</label>
                         <input
                           type="text"
                           value={config.businessAccountId}
                           onChange={e => setConfig({ ...config, businessAccountId: e.target.value })}
+                          placeholder="Laisser vide = WABA plateforme"
                           className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
                             isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
                           }`}
@@ -2373,15 +2623,21 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                     </div>
 
                     <div>
-                      <label className="text-[11px] text-[#667781] block mb-1">Jeton d'accès Meta (System User Token)</label>
+                      <label className="text-[11px] text-[#667781] block mb-1">
+                        Jeton d'accès Meta (System User Token)
+                      </label>
                       <input
                         type="password"
                         value={config.accessToken}
                         onChange={e => setConfig({ ...config, accessToken: e.target.value })}
+                        placeholder="Laisser vide pour réutiliser le jeton plateforme partagé (même WABA)"
                         className={`w-full px-3 py-2 rounded-xl text-xs font-mono border ${
                           isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-[#F8FAFC] border-slate-200'
                         }`}
                       />
+                      <p className="text-[10.5px] text-[#667781] dark:text-[#8696A0] mt-1">
+                        Astuce : Si ce numéro est ajouté directement dans votre compte WhatsApp Business principal, laissez le WABA ID et le Jeton vides — seul le Phone Number ID suffit !
+                      </p>
                     </div>
 
                     {approvedTemplates.length > 0 && (
@@ -2417,19 +2673,65 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
                       </div>
                     )}
 
-                    <div className={`p-3 rounded-xl border text-[11px] ${isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-slate-50 border-slate-200'}`}>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[#667781]">Webhook URL</span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(webhookUrl, 'url')}
-                          className="text-[#008069] font-medium flex items-center gap-1 cursor-pointer"
-                        >
-                          <Copy size={11} />
-                          <span>{copiedField === 'url' ? 'Copié' : 'Copier'}</span>
-                        </button>
+                    {/* One-Click Meta Utility Template Bootstrap (for hospitals with their own WABA) */}
+                    <div
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-emerald-50/50 border-emerald-200/70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-semibold">Modèles officiels Meta (PDF & Notifications)</div>
+                        <div className="text-[10.5px] text-[#667781] dark:text-[#8696A0]">
+                          Soumet automatiquement <code className="font-mono">smarthosto_notification</code> et{' '}
+                          <code className="font-mono">smarthosto_document_patient</code> sur le WABA de cet établissement.
+                        </div>
                       </div>
-                      <code className="font-mono break-all text-[10.5px]">{webhookUrl}</code>
+                      <button
+                        type="button"
+                        onClick={handleBootstrapTemplates}
+                        disabled={isBootstrappingTemplates || (!config.phoneNumberId && !metaConnected)}
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-[#00A884] hover:bg-[#008F6F] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {isBootstrappingTemplates ? (
+                          <RefreshCw size={12} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}
+                        <span>{isBootstrappingTemplates ? 'Création...' : 'Créer sur Meta'}</span>
+                      </button>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border text-[11px] space-y-2 ${isDark ? 'bg-[#202C33] border-[#2A3942]' : 'bg-slate-50 border-slate-200'}`}>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[#667781]">Webhook URL (unique pour tous les hôpitaux)</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(webhookUrl, 'url')}
+                            className="text-[#008069] font-medium flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy size={11} />
+                            <span>{copiedField === 'url' ? 'Copié' : 'Copier'}</span>
+                          </button>
+                        </div>
+                        <code className="font-mono break-all text-[10.5px]">{webhookUrl}</code>
+                      </div>
+                      {config.verifyToken && (
+                        <div className={`pt-2 border-t ${isDark ? 'border-[#2A3942]' : 'border-slate-200/80'}`}>
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[#667781]">Verify Token Meta</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(config.verifyToken, 'verifyToken')}
+                              className="text-[#008069] font-medium flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy size={11} />
+                              <span>{copiedField === 'verifyToken' ? 'Copié' : 'Copier'}</span>
+                            </button>
+                          </div>
+                          <code className="font-mono break-all text-[10.5px]">{config.verifyToken}</code>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

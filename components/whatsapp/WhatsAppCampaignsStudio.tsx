@@ -63,6 +63,7 @@ interface WhatsAppCampaignsStudioProps {
   onRefreshTemplates: () => Promise<void> | void;
   hospitalName: string;
   activeTenantId: string;
+  primaryTenantId?: string;
   isDark: boolean;
   onClose?: () => void;
   notifyToast: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -136,6 +137,7 @@ export const WhatsAppCampaignsStudio: React.FC<WhatsAppCampaignsStudioProps> = (
   onRefreshTemplates,
   hospitalName,
   activeTenantId,
+  primaryTenantId,
   isDark,
   onClose,
   notifyToast
@@ -207,13 +209,21 @@ export const WhatsAppCampaignsStudio: React.FC<WhatsAppCampaignsStudioProps> = (
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
   const [isRefreshingTemplates, setIsRefreshingTemplates] = useState(false);
 
-  // Subscribe to Firestore whatsapp_campaigns & whatsapp_optouts
+  // Subscribe to Firestore whatsapp_campaigns & whatsapp_optouts (strictly scoped to active hospital)
   useEffect(() => {
+    const cleanActiveTid = activeTenantId && activeTenantId !== 'ALL' ? String(activeTenantId).trim() : '';
+    const cleanPrimaryTid = String(primaryTenantId || '').trim();
     const unsubCampaigns = onSnapshot(
-      query(collection(db, 'whatsapp_campaigns'), limit(40)),
+      query(collection(db, 'whatsapp_campaigns'), limit(60)),
       snap => {
         const list = snap.docs
           .map(d => ({ id: d.id, ...(d.data() as any) }))
+          .filter(item => {
+            if (!cleanActiveTid) return true;
+            const itemTid = String(item.tenantId || '').trim();
+            if (itemTid) return itemTid === cleanActiveTid;
+            return cleanPrimaryTid ? cleanActiveTid === cleanPrimaryTid : cleanActiveTid === 'default_hospital';
+          })
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
         setCampaigns(list);
       },
@@ -240,7 +250,7 @@ export const WhatsAppCampaignsStudio: React.FC<WhatsAppCampaignsStudioProps> = (
       unsubCampaigns();
       unsubOptouts();
     };
-  }, []);
+  }, [activeTenantId, primaryTenantId]);
 
   // Auto-select first approved template when switching to TEMPLATE mode
   useEffect(() => {
@@ -701,7 +711,8 @@ export const WhatsAppCampaignsStudio: React.FC<WhatsAppCampaignsStudioProps> = (
           bodyText: newTplBody.trim(),
           footerText: newTplFooter.trim() || undefined,
           ctaButtonText: newTplCtaLabel.trim() || undefined,
-          ctaButtonUrl: newTplCtaUrl.trim() || undefined
+          ctaButtonUrl: newTplCtaUrl.trim() || undefined,
+          tenantId: activeTenantId && activeTenantId !== 'ALL' ? activeTenantId : undefined
         })
       });
       const data = await safeParseJson(res);

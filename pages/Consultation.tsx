@@ -140,7 +140,8 @@ const Consultation: React.FC<ConsultationProps> = ({
                 date: rdv.date,
                 time: rdv.time,
                 department: rdv.department || rdv.speciality || 'Consultation',
-                doctor: user?.name || rdv.doctor
+                doctor: user?.name || rdv.doctor,
+                tenantId: activeTenantId
               })
             }).catch(() => {});
           }

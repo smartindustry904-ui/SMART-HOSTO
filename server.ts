@@ -1204,6 +1204,10 @@ interface WhatsAppAgentConfig {
   emergencyPhone?: string;
   systemPrompt: string;
   updatedAt?: string;
+  /** True when loaded from a dedicated per-hospital doc whatsapp_config/{tenantId} */
+  isDedicatedConfig?: boolean;
+  /** True when the hospital stored its own Meta Access Token instead of inheriting the platform token */
+  hasOwnAccessToken?: boolean;
 }
 
 const DEFAULT_NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -1514,55 +1518,237 @@ export function phonesMatch(p1: string, p2: string): boolean {
 }
 
 let cachedWhatsAppConfigAt = 0;
+let cachedAllTenantConfigs = new Map<string, WhatsAppAgentConfig>();
+let cachedPhoneIdToConfig = new Map<string, WhatsAppAgentConfig>();
+let cachedAllConfigsLoadedAt = 0;
 
-async function getWhatsAppConfig(forceRefresh = false): Promise<WhatsAppAgentConfig> {
-  let stored: Partial<WhatsAppAgentConfig> = cachedWhatsAppConfig || {};
-  const isStale = !cachedWhatsAppConfig || forceRefresh || Date.now() - cachedWhatsAppConfigAt > 30000;
-  if (isStale) {
-    try {
-      const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_config', 'settings')), 1500);
-      if (snap.exists()) {
-        stored = snap.data() as Partial<WhatsAppAgentConfig>;
-      }
-    } catch {}
-  }
+function normalizeTenantIdParam(raw?: any): string {
+  const s = String(raw || '').trim();
+  if (!s || s === 'ALL' || s === 'all' || s === 'default' || s === 'undefined' || s === 'null') return '';
+  return s;
+}
 
+function extractTenantIdFromReq(req: express.Request): string {
+  return normalizeTenantIdParam(
+    req.query?.tenantId ||
+      req.query?.hospitalId ||
+      req.query?.hospital_id ||
+      req.query?.clinicId ||
+      req.body?.tenantId ||
+      req.body?.hospital_id ||
+      req.body?.clinicId ||
+      req.headers['x-hospital-id'] ||
+      req.headers['x-tenant-id']
+  );
+}
+
+function buildResolvedWhatsAppConfig(
+  stored: Partial<WhatsAppAgentConfig>,
+  fallbackGlobal?: Partial<WhatsAppAgentConfig>,
+  options: { isDedicatedConfig?: boolean; explicitTenantId?: string } = {}
+): WhatsAppAgentConfig {
   const isOldPrompt =
     !stored.systemPrompt ||
     stored.systemPrompt.includes("utilise le formatage WhatsApp : *gras*, listes à puces et emojis pertinents") ||
     stored.systemPrompt.length < 500;
-  const systemPrompt = isOldPrompt ? DEFAULT_WHATSAPP_SYSTEM_PROMPT : stored.systemPrompt;
+  const systemPrompt = isOldPrompt ? DEFAULT_WHATSAPP_SYSTEM_PROMPT : stored.systemPrompt!;
 
-  const config: WhatsAppAgentConfig = {
+  const ownPhoneId = String(stored.phoneNumberId || '').trim();
+  const ownWabaId = String(stored.businessAccountId || '').trim();
+  const ownToken = String(stored.accessToken || '').trim();
+  const isDedicated = Boolean(options.isDedicatedConfig);
+
+  // If a hospital configured its own dedicated Phone Number ID inside the shared platform WABA,
+  // seamlessly allow inheriting the platform access token & WABA ID when left blank.
+  const canInheritPlatformMeta = !isDedicated || Boolean(ownPhoneId);
+  const resolvedAccessToken =
+    ownToken ||
+    (canInheritPlatformMeta ? String(fallbackGlobal?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim() : '');
+  const resolvedWabaId =
+    ownWabaId ||
+    (canInheritPlatformMeta ? String(fallbackGlobal?.businessAccountId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim() : '');
+
+  return {
     enabled: stored.enabled ?? true,
-    phoneNumberId: stored.phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '',
-    businessAccountId: stored.businessAccountId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '',
-    accessToken: stored.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || '',
-    verifyToken: stored.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN || '',
-    nvidiaApiKey: stored.nvidiaApiKey || process.env.NVIDIA_API_KEY || '',
-    nvidiaModel: stored.nvidiaModel || process.env.NVIDIA_MODEL || DEFAULT_NVIDIA_MODEL,
-    geminiApiKey: stored.geminiApiKey || process.env.GEMINI_API_KEY || '',
-    geminiModel: stored.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash',
+    phoneNumberId: ownPhoneId || (!isDedicated ? String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim() : ''),
+    businessAccountId: resolvedWabaId,
+    accessToken: resolvedAccessToken,
+    verifyToken:
+      String(stored.verifyToken || '').trim() ||
+      String(fallbackGlobal?.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN || 'smarthosto_meta_verify_2026').trim(),
+    nvidiaApiKey:
+      String(stored.nvidiaApiKey || '').trim() ||
+      String(fallbackGlobal?.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim(),
+    nvidiaModel:
+      String(stored.nvidiaModel || '').trim() ||
+      String(fallbackGlobal?.nvidiaModel || process.env.NVIDIA_MODEL || DEFAULT_NVIDIA_MODEL).trim(),
+    geminiApiKey:
+      String(stored.geminiApiKey || '').trim() ||
+      String(fallbackGlobal?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim(),
+    geminiModel:
+      String(stored.geminiModel || '').trim() ||
+      String(fallbackGlobal?.geminiModel || process.env.WHATSAPP_GEMINI_MODEL || 'gemini-3.5-flash').trim(),
     voiceEnabled: stored.voiceEnabled !== undefined ? Boolean(stored.voiceEnabled) : true,
     voiceName: stored.voiceName || 'Aoede',
     allowUnregisteredPreview: false,
     patientBookingEnabled: stored.patientBookingEnabled !== undefined ? Boolean(stored.patientBookingEnabled) : true,
     documentTemplateName: stored.documentTemplateName || 'smarthosto_document_patient',
     notificationTemplateName: stored.notificationTemplateName || 'smarthosto_notification',
-    tenantId: stored.tenantId || '',
-    hospitalName: stored.hospitalName || '',
-    hospitalAddress: stored.hospitalAddress || '',
-    emergencyPhone: stored.emergencyPhone || '',
+    tenantId: normalizeTenantIdParam(stored.tenantId) || normalizeTenantIdParam(options.explicitTenantId),
+    hospitalName: String(stored.hospitalName || '').trim(),
+    hospitalAddress: String(stored.hospitalAddress || '').trim(),
+    emergencyPhone: String(stored.emergencyPhone || '').trim(),
     systemPrompt,
-    updatedAt: stored.updatedAt
+    updatedAt: stored.updatedAt,
+    isDedicatedConfig: isDedicated,
+    hasOwnAccessToken: Boolean(ownToken)
   };
-  cachedWhatsAppConfig = config;
+}
+
+async function loadAllWhatsAppConfigs(forceRefresh = false): Promise<{
+  globalConfig: WhatsAppAgentConfig;
+  byTenant: Map<string, WhatsAppAgentConfig>;
+  byPhoneNumberId: Map<string, WhatsAppAgentConfig>;
+}> {
+  const isStale = !cachedWhatsAppConfig || forceRefresh || Date.now() - cachedAllConfigsLoadedAt > 30000;
+  if (!isStale) {
+    return {
+      globalConfig: cachedWhatsAppConfig!,
+      byTenant: cachedAllTenantConfigs,
+      byPhoneNumberId: cachedPhoneIdToConfig
+    };
+  }
+
+  let rawGlobal: Partial<WhatsAppAgentConfig> = cachedWhatsAppConfig || {};
+  const rawDedicatedDocs: Array<{ id: string; data: Partial<WhatsAppAgentConfig> }> = [];
+
+  try {
+    const snap = await withFastTimeout(getDocs(collection(db, 'whatsapp_config')), 4500);
+    snap.docs.forEach(d => {
+      const data = d.data() as Partial<WhatsAppAgentConfig>;
+      if (d.id === 'settings') {
+        rawGlobal = data;
+      } else {
+        rawDedicatedDocs.push({ id: d.id, data });
+      }
+    });
+  } catch {
+    try {
+      const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_config', 'settings')), 4500);
+      if (snap.exists()) rawGlobal = snap.data() as Partial<WhatsAppAgentConfig>;
+    } catch {}
+  }
+
+  const globalConfig = buildResolvedWhatsAppConfig(rawGlobal, undefined, { isDedicatedConfig: false });
+  const byTenant = new Map<string, WhatsAppAgentConfig>();
+  const byPhoneNumberId = new Map<string, WhatsAppAgentConfig>();
+
+  if (globalConfig.phoneNumberId) {
+    byPhoneNumberId.set(globalConfig.phoneNumberId, globalConfig);
+  }
+  if (globalConfig.tenantId) {
+    byTenant.set(globalConfig.tenantId, globalConfig);
+  }
+
+  for (const item of rawDedicatedDocs) {
+    const tid = normalizeTenantIdParam(item.data.tenantId) || normalizeTenantIdParam(item.id);
+    if (!tid) continue;
+    const cfg = buildResolvedWhatsAppConfig(item.data, globalConfig, {
+      isDedicatedConfig: true,
+      explicitTenantId: tid
+    });
+    byTenant.set(tid, cfg);
+    // Dedicated hospital phoneNumberId always wins over global settings in webhook routing
+    if (cfg.phoneNumberId) {
+      byPhoneNumberId.set(cfg.phoneNumberId, cfg);
+    }
+  }
+
+  cachedWhatsAppConfig = globalConfig;
   cachedWhatsAppConfigAt = Date.now();
-  return config;
+  cachedAllTenantConfigs = byTenant;
+  cachedPhoneIdToConfig = byPhoneNumberId;
+  cachedAllConfigsLoadedAt = Date.now();
+
+  return { globalConfig, byTenant, byPhoneNumberId };
+}
+
+async function getWhatsAppConfig(forceRefresh = false, tenantId?: string): Promise<WhatsAppAgentConfig> {
+  const { globalConfig, byTenant } = await loadAllWhatsAppConfigs(forceRefresh);
+  const tid = normalizeTenantIdParam(tenantId);
+  if (!tid) return globalConfig;
+
+  const dedicated = byTenant.get(tid);
+  if (dedicated) return dedicated;
+
+  // Backwards compatibility: if global settings belongs to this hospital (or has no tenantId bound), return it
+  if (!globalConfig.tenantId || globalConfig.tenantId === tid) {
+    return globalConfig;
+  }
+
+  // Brand-new hospital without a configured WhatsApp number yet: NEVER leak another hospital's Phone Number ID or Access Token!
+  return buildResolvedWhatsAppConfig(
+    {
+      enabled: true,
+      tenantId: tid,
+      phoneNumberId: '',
+      businessAccountId: '',
+      accessToken: '',
+      verifyToken: globalConfig.verifyToken || 'smarthosto_meta_verify_2026'
+    },
+    globalConfig,
+    { isDedicatedConfig: true, explicitTenantId: tid }
+  );
+}
+
+async function getWhatsAppConfigByPhoneNumberId(phoneNumberId?: string): Promise<WhatsAppAgentConfig> {
+  const cleanId = String(phoneNumberId || '').trim();
+  const { globalConfig, byPhoneNumberId } = await loadAllWhatsAppConfigs(false);
+  if (cleanId && byPhoneNumberId.has(cleanId)) {
+    return byPhoneNumberId.get(cleanId)!;
+  }
+  if (cleanId) {
+    // Force refresh once in case a brand-new hospital just saved its Phone Number ID in the last 30s
+    const fresh = await loadAllWhatsAppConfigs(true);
+    if (fresh.byPhoneNumberId.has(cleanId)) {
+      return fresh.byPhoneNumberId.get(cleanId)!;
+    }
+    return fresh.globalConfig;
+  }
+  return globalConfig;
+}
+
+async function isValidWhatsAppVerifyToken(token?: string): Promise<boolean> {
+  const clean = String(token || '').trim();
+  if (!clean) return false;
+  if (clean === (process.env.WHATSAPP_VERIFY_TOKEN || 'smarthosto_meta_verify_2026')) return true;
+  const { globalConfig, byTenant } = await loadAllWhatsAppConfigs(true);
+  if (globalConfig.verifyToken && clean === globalConfig.verifyToken) return true;
+  for (const cfg of byTenant.values()) {
+    if (cfg.verifyToken && clean === cfg.verifyToken) return true;
+  }
+  return false;
+}
+
+function belongsToWhatsAppTenant(itemTenantId?: string, requestedTenantId?: string, defaultTenantId?: string): boolean {
+  const reqTid = normalizeTenantIdParam(requestedTenantId);
+  if (!reqTid) return true;
+  const itemTid = normalizeTenantIdParam(itemTenantId);
+  if (itemTid) return itemTid === reqTid;
+  // Legacy untagged logs belong to the primary default hospital
+  const defTid = normalizeTenantIdParam(defaultTenantId);
+  return !defTid || reqTid === defTid;
+}
+
+function getScopedPhoneKey(phone: string, tenantId?: string): string {
+  const clean = normalizePhone(phone);
+  const tid = normalizeTenantIdParam(tenantId);
+  return tid ? `${tid}__${clean}` : clean;
 }
 
 interface WhatsAppHandover {
   phone: string;
+  tenantId?: string;
   mode: 'AI' | 'HUMAN';
   assignedStaffName?: string;
   assignedStaffId?: string;
@@ -1571,18 +1757,31 @@ interface WhatsAppHandover {
 
 const memoryHandovers = new Map<string, WhatsAppHandover>();
 
-async function getHandoverStatus(phone: string): Promise<WhatsAppHandover | null> {
+async function getHandoverStatus(phone: string, tenantId?: string): Promise<WhatsAppHandover | null> {
   const clean = normalizePhone(phone);
   if (!clean) return null;
-  const inMem = memoryHandovers.get(clean);
+  const scopedKey = getScopedPhoneKey(clean, tenantId);
+  const inMem = memoryHandovers.get(scopedKey) || (!tenantId ? memoryHandovers.get(clean) : undefined);
   if (inMem) return inMem;
 
   try {
-    const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_handovers', clean)), 1200);
+    const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_handovers', scopedKey)), 1500);
     if (snap.exists()) {
       const data = snap.data() as WhatsAppHandover;
-      memoryHandovers.set(clean, data);
+      memoryHandovers.set(scopedKey, data);
       return data;
+    }
+    // Backwards-compat fallback to legacy unscoped doc for the default primary hospital
+    if (scopedKey !== clean) {
+      const globalCfg = cachedWhatsAppConfig;
+      if (!globalCfg?.tenantId || globalCfg.tenantId === normalizeTenantIdParam(tenantId)) {
+        const legacySnap = await withFastTimeout(getDoc(doc(db, 'whatsapp_handovers', clean)), 1500);
+        if (legacySnap.exists()) {
+          const data = legacySnap.data() as WhatsAppHandover;
+          memoryHandovers.set(scopedKey, data);
+          return data;
+        }
+      }
     }
   } catch {}
   return null;
@@ -1592,28 +1791,38 @@ async function setHandoverStatus(
   phone: string,
   mode: 'AI' | 'HUMAN',
   staffName?: string,
-  staffId?: string
+  staffId?: string,
+  tenantId?: string
 ): Promise<WhatsAppHandover> {
   const clean = normalizePhone(phone);
+  const tid = normalizeTenantIdParam(tenantId);
+  const scopedKey = getScopedPhoneKey(clean, tid);
   const handover: WhatsAppHandover = {
     phone: clean,
+    ...(tid ? { tenantId: tid } : {}),
     mode,
     assignedStaffName: staffName || undefined,
     assignedStaffId: staffId || undefined,
     updatedAt: new Date().toISOString()
   };
-  memoryHandovers.set(clean, handover);
+  memoryHandovers.set(scopedKey, handover);
 
   const cleanDoc: any = {
     phone: clean,
     mode,
     updatedAt: handover.updatedAt
   };
+  if (tid) cleanDoc.tenantId = tid;
   if (staffName) cleanDoc.assignedStaffName = staffName;
   if (staffId) cleanDoc.assignedStaffId = staffId;
 
   try {
-    setDoc(doc(db, 'whatsapp_handovers', clean), cleanDoc, { merge: true }).catch(() => {});
+    setDoc(doc(db, 'whatsapp_handovers', scopedKey), cleanDoc, { merge: true }).catch(() => {});
+    // Keep legacy key synced for primary default hospital so old clients remain consistent
+    if (!tid || (cachedWhatsAppConfig?.tenantId && tid === cachedWhatsAppConfig.tenantId)) {
+      memoryHandovers.set(clean, handover);
+      setDoc(doc(db, 'whatsapp_handovers', clean), cleanDoc, { merge: true }).catch(() => {});
+    }
   } catch {}
   return handover;
 }
@@ -1636,6 +1845,8 @@ async function logWhatsAppMessage(entry: {
   mediaDurationSec?: number;
   campaignId?: string;
   metaStatus?: 'sent' | 'delivered' | 'read' | 'failed';
+  tenantId?: string;
+  phoneNumberId?: string;
 }) {
   const cleanLogItem: any = {
     id: `wa_log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1646,6 +1857,8 @@ async function logWhatsAppMessage(entry: {
     createdAt: new Date().toISOString()
   };
 
+  if (entry.tenantId) cleanLogItem.tenantId = normalizeTenantIdParam(entry.tenantId);
+  if (entry.phoneNumberId) cleanLogItem.phoneNumberId = String(entry.phoneNumberId).trim();
   if (entry.staffId !== undefined && entry.staffId !== null) cleanLogItem.staffId = entry.staffId;
   if (entry.staffName !== undefined && entry.staffName !== null) cleanLogItem.staffName = entry.staffName;
   if (entry.staffRole !== undefined && entry.staffRole !== null) cleanLogItem.staffRole = entry.staffRole;
@@ -1679,19 +1892,38 @@ async function logWhatsAppMessage(entry: {
   return cleanLogItem;
 }
 
-async function findStaffByPhoneOrId(phone?: string, staffId?: string): Promise<any | null> {
+async function findStaffByPhoneOrId(phone?: string, staffId?: string, tenantId?: string): Promise<any | null> {
   try {
-    const snap = await withFastTimeout(getDocs(collection(db, 'hospital_users')), 1800);
-    const users = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+    const snap = await withFastTimeout(getDocs(collection(db, 'hospital_users')), 4500);
+    const allUsers = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+    const tid = normalizeTenantIdParam(tenantId);
+    const scopedUsers = tid
+      ? allUsers.filter(u => {
+          const uTid = normalizeTenantIdParam(u.hospital_id || u.clinicId || u.tenantId || u.structureId);
+          return !uTid || uTid === tid;
+        })
+      : allUsers;
 
     if (staffId) {
-      const byId = users.find(u => u.id === staffId || u.username === staffId);
+      const byId = scopedUsers.find(u => u.id === staffId || u.username === staffId);
       if (byId) return byId;
     }
 
     if (phone) {
-      const byPhone = users.find(u => u.phone && phonesMatch(u.phone, phone));
-      if (byPhone) return byPhone;
+      // Strictly prefer staff matching the active tenant first when multiple tenants share a phone
+      const matches = scopedUsers.filter(u => {
+        const uPhone = u.whatsappPhone || u.whatsapp || u.phone || u.telephone;
+        return uPhone && phonesMatch(uPhone, phone);
+      });
+      if (matches.length > 0) {
+        if (tid) {
+          const exactTenant = matches.find(
+            u => normalizeTenantIdParam(u.hospital_id || u.clinicId || u.tenantId || u.structureId) === tid
+          );
+          if (exactTenant) return exactTenant;
+        }
+        return matches[0];
+      }
     }
   } catch {}
   return null;
@@ -4245,33 +4477,50 @@ export interface BookingSession {
   updatedAt: string;
 }
 
-export async function getBookingSession(phone: string): Promise<BookingSession> {
+export async function getBookingSession(phone: string, tenantId?: string): Promise<BookingSession> {
   const clean = normalizePhone(phone);
+  const tid = normalizeTenantIdParam(tenantId);
+  const scopedKey = getScopedPhoneKey(clean, tid);
   try {
-    const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_booking_sessions', clean)), 1500);
+    const snap = await withFastTimeout(getDoc(doc(db, 'whatsapp_booking_sessions', scopedKey)), 1500);
     if (snap && snap.exists()) {
       return snap.data() as BookingSession;
+    }
+    if (scopedKey !== clean && (!cachedWhatsAppConfig?.tenantId || cachedWhatsAppConfig.tenantId === tid)) {
+      const legacySnap = await withFastTimeout(getDoc(doc(db, 'whatsapp_booking_sessions', clean)), 1500);
+      if (legacySnap && legacySnap.exists()) {
+        return legacySnap.data() as BookingSession;
+      }
     }
   } catch (err) {
     console.warn('Error reading booking session:', err);
   }
-  return { phone: clean, step: 'IDLE', updatedAt: new Date().toISOString() };
+  return { phone: clean, ...(tid ? { tenantId: tid } : {}), step: 'IDLE', updatedAt: new Date().toISOString() };
 }
 
-export async function saveBookingSession(session: BookingSession): Promise<void> {
+export async function saveBookingSession(session: BookingSession, tenantId?: string): Promise<void> {
   const clean = normalizePhone(session.phone);
+  const tid = normalizeTenantIdParam(tenantId || session.tenantId);
+  const scopedKey = getScopedPhoneKey(clean, tid);
   try {
+    if (tid) session.tenantId = tid;
     session.updatedAt = new Date().toISOString();
-    await setDoc(doc(db, 'whatsapp_booking_sessions', clean), session, { merge: true });
+    await setDoc(doc(db, 'whatsapp_booking_sessions', scopedKey), session, { merge: true });
   } catch (err) {
     console.warn('Error saving booking session:', err);
   }
 }
 
-export async function clearBookingSession(phone: string): Promise<void> {
+export async function clearBookingSession(phone: string, tenantId?: string): Promise<void> {
   const clean = normalizePhone(phone);
+  const tid = normalizeTenantIdParam(tenantId);
+  const scopedKey = getScopedPhoneKey(clean, tid);
   try {
-    await setDoc(doc(db, 'whatsapp_booking_sessions', clean), { phone: clean, step: 'IDLE', updatedAt: new Date().toISOString() });
+    await setDoc(
+      doc(db, 'whatsapp_booking_sessions', scopedKey),
+      { phone: clean, ...(tid ? { tenantId: tid } : {}), step: 'IDLE', updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
   } catch (err) {
     console.warn('Error clearing booking session:', err);
   }
@@ -4396,24 +4645,31 @@ export async function hasRecentInboundWhatsAppSession(phone: string): Promise<bo
   return false;
 }
 
-export async function findPatientByPhone(phone: string): Promise<any | null> {
+export async function findPatientByPhone(phone: string, tenantId?: string): Promise<any | null> {
   if (!phone) return null;
   const clean = normalizePhone(phone);
+  const tid = normalizeTenantIdParam(tenantId);
   try {
     const snap = await withFastTimeout(getDocs(collection(db, 'patients')), 2200);
     const matches: any[] = [];
     for (const d of snap.docs) {
       const data = d.data();
+      if (tid) {
+        const pTid = normalizeTenantIdParam(data.clinicId || data.hospital_id || data.structureId || data.tenantId);
+        if (pTid && pTid !== tid) continue;
+      }
       const pPhone = data.phone || data.telephone || data.contact;
       if (pPhone && phonesMatch(pPhone, clean)) {
         matches.push({ id: d.id, ...data });
       }
     }
     if (matches.length > 0) {
-      // Prefer records with formal DME ID and tenantId
+      // Prefer records with formal DME ID and matching tenantId
       matches.sort((a, b) => {
-        const aScore = (String(a.id || '').startsWith('DME-') ? 2 : 0) + (a.clinicId || a.hospital_id ? 1 : 0);
-        const bScore = (String(b.id || '').startsWith('DME-') ? 2 : 0) + (b.clinicId || b.hospital_id ? 1 : 0);
+        const aExact = tid && normalizeTenantIdParam(a.clinicId || a.hospital_id || a.structureId || a.tenantId) === tid ? 4 : 0;
+        const bExact = tid && normalizeTenantIdParam(b.clinicId || b.hospital_id || b.structureId || b.tenantId) === tid ? 4 : 0;
+        const aScore = aExact + (String(a.id || '').startsWith('DME-') ? 2 : 0) + (a.clinicId || a.hospital_id ? 1 : 0);
+        const bScore = bExact + (String(b.id || '').startsWith('DME-') ? 2 : 0) + (b.clinicId || b.hospital_id ? 1 : 0);
         return bScore - aScore;
       });
       return matches[0];
@@ -4516,15 +4772,16 @@ export async function notifyPatientAppointmentUpdate(params: {
   doctor?: string;
   reason?: string;
   note?: string;
+  tenantId?: string;
 }): Promise<{ sent: boolean; deliveryMode?: 'INTERACTIVE' | 'TEMPLATE'; metaMessageId?: string; error?: string }> {
   const cleanPhone = normalizePhone(params.phone);
   if (!cleanPhone) {
     return { sent: false, error: 'Numéro de téléphone patient manquant' };
   }
 
-  const config = await getWhatsAppConfig();
+  const config = await getWhatsAppConfig(false, params.tenantId);
   if (!config.enabled || !config.phoneNumberId || !config.accessToken) {
-    return { sent: false, error: 'Configuration Meta WhatsApp non active' };
+    return { sent: false, error: 'Configuration Meta WhatsApp non active pour cet établissement' };
   }
 
   const hospCtx = await resolveWhatsAppHospitalContext(config);
@@ -4661,7 +4918,9 @@ export async function notifyPatientAppointmentUpdate(params: {
     phone: cleanPhone,
     message: deliveryMode === 'TEMPLATE' ? `[Modèle ${config.notificationTemplateName || 'smarthosto_notification'}] ${templateLabel} (${rdvRef})` : bodyText,
     source: 'RDV_UPDATE',
-    metaMessageId: sendResult.metaMessageId
+    metaMessageId: sendResult.metaMessageId,
+    tenantId: params.tenantId || config.tenantId,
+    phoneNumberId: config.phoneNumberId
   });
 
   return {
@@ -4680,11 +4939,12 @@ export async function startPatientInteractiveBooking(
 ): Promise<{ success: boolean; deliveryMode?: 'INTERACTIVE' | 'TEMPLATE'; metaMessageId?: string; error?: string }> {
   const cleanPhone = normalizePhone(toPhone);
   if (!cleanPhone) return { success: false, error: 'Numéro invalide' };
-  const currentConfig = config || (await getWhatsAppConfig());
+  const currentConfig = config || (await getWhatsAppConfig(false, tenantIdOverride));
+  const targetTid = normalizeTenantIdParam(tenantIdOverride || currentConfig.tenantId);
 
-  const existingPatient = await findPatientByPhone(cleanPhone);
+  const existingPatient = await findPatientByPhone(cleanPhone, targetTid);
   const hospCtx = await resolveWhatsAppHospitalContext(currentConfig, existingPatient);
-  const resolvedTenant = tenantIdOverride || hospCtx.tenantId;
+  const resolvedTenant = targetTid || hospCtx.tenantId;
   const resolvedName =
     patientName ||
     (existingPatient
@@ -4731,7 +4991,9 @@ export async function startPatientInteractiveBooking(
       phone: cleanPhone,
       message: welcomeText,
       source: 'BOOKING_FLOW',
-      metaMessageId: res.metaMessageId
+      metaMessageId: res.metaMessageId,
+      tenantId: resolvedTenant,
+      phoneNumberId: currentConfig.phoneNumberId
     });
 
     return { success: res.sent, deliveryMode: 'INTERACTIVE', metaMessageId: res.metaMessageId, error: res.error };
@@ -4755,7 +5017,9 @@ export async function startPatientInteractiveBooking(
     phone: cleanPhone,
     message: `[Modèle ${tplName}] Invitation Prise de Rendez-vous Médical (${hospCtx.hospitalName})`,
     source: 'BOOKING_FLOW',
-    metaMessageId: tplRes.metaMessageId
+    metaMessageId: tplRes.metaMessageId,
+    tenantId: resolvedTenant,
+    phoneNumberId: currentConfig.phoneNumberId
   });
 
   return { success: tplRes.sent, deliveryMode: 'TEMPLATE', metaMessageId: tplRes.metaMessageId, error: tplRes.error };
@@ -4776,7 +5040,8 @@ export async function handlePatientInteractiveBookingStep(
     return false;
   }
 
-  let session = await getBookingSession(cleanPhone);
+  const activeTid = normalizeTenantIdParam(config.tenantId);
+  let session = await getBookingSession(cleanPhone, activeTid);
   const lowerText = (textBody || '').trim().toLowerCase();
 
   // If user is registered staff and didn't click a booking button and is IDLE, only enter booking on explicit command
@@ -4792,7 +5057,7 @@ export async function handlePatientInteractiveBookingStep(
     }
   }
 
-  const existingPatient = await findPatientByPhone(cleanPhone);
+  const existingPatient = await findPatientByPhone(cleanPhone, activeTid);
   const hospCtx = await resolveWhatsAppHospitalContext(config, existingPatient);
 
   const logOutboundPatientMsg = async (msgText: string, metaMessageId?: string) => {
@@ -4803,13 +5068,15 @@ export async function handlePatientInteractiveBookingStep(
       phone: cleanPhone,
       message: msgText,
       source: 'BOOKING_FLOW',
-      metaMessageId
+      metaMessageId,
+      tenantId: activeTid || hospCtx.tenantId,
+      phoneNumberId: config.phoneNumberId
     });
   };
 
   // 1. Main Menu
   if (interactiveId === 'btn_main_menu' || lowerText === 'menu' || lowerText === 'accueil') {
-    await clearBookingSession(cleanPhone);
+    await clearBookingSession(cleanPhone, activeTid);
     const displayName =
       existingPatient
         ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
@@ -5484,11 +5751,10 @@ app.get(['/api/whatsapp/reports/download', '/reports/download'], async (req, res
 // 1. Meta WhatsApp Cloud API Webhook Verification (GET)
 app.get(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
   const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
+  const token = String(req.query['hub.verify_token'] || '');
   const challenge = req.query['hub.challenge'];
 
-  const config = await getWhatsAppConfig();
-  if (mode === 'subscribe' && token === config.verifyToken) {
+  if (mode === 'subscribe' && (await isValidWhatsAppVerifyToken(token))) {
     console.log('✅ Meta WhatsApp Cloud API Webhook verified successfully.');
     return res.status(200).send(String(challenge || ''));
   }
@@ -5532,14 +5798,20 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
   const safetyAckTimer = setTimeout(ackMeta, 17000);
 
   try {
-    const config = await getWhatsAppConfig();
-    if (!config.enabled) return;
-
     const entries = Array.isArray(body.entry) ? body.entry : [];
     for (const entry of entries) {
       const changes = Array.isArray(entry.changes) ? entry.changes : [];
       for (const change of changes) {
         const value = change?.value;
+        const incomingPhoneNumberId = String(value?.metadata?.phone_number_id || '').trim();
+        const config = await getWhatsAppConfigByPhoneNumberId(incomingPhoneNumberId);
+        if (!config.enabled) continue;
+        const activeTenantId = normalizeTenantIdParam(config.tenantId);
+        if (incomingPhoneNumberId) {
+          console.log(
+            `[WhatsApp Webhook] Routed phone_number_id=${incomingPhoneNumberId} -> tenant=${activeTenantId || 'default'} (${config.hospitalName || 'SMART-HOSTO'})`
+          );
+        }
         const messages = Array.isArray(value?.messages) ? value.messages : [];
         const contacts = Array.isArray(value?.contacts) ? value.contacts : [];
         const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
@@ -5712,7 +5984,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
 
           if (!fromPhone || (!textBody && !audioPayload && !interactiveId && !inboundMediaId)) continue;
 
-          let staffDoc = await findStaffByPhoneOrId(fromPhone, undefined);
+          let staffDoc = await findStaffByPhoneOrId(fromPhone, undefined, activeTenantId);
 
           await logWhatsAppMessage({
             direction: 'INBOUND',
@@ -5726,7 +5998,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             mediaType: inboundMediaType,
             metaMediaId: inboundMediaId,
             mediaFilename: inboundMediaFilename,
-            mediaMimeType: inboundMediaMimeType
+            mediaMimeType: inboundMediaMimeType,
+            tenantId: activeTenantId,
+            phoneNumberId: config.phoneNumberId
           });
 
           // Handle campaign opt-out / opt-in keywords cleanly (STOP / REPRENDRE)
@@ -5735,7 +6009,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
           if (['STOP', 'ARRET', 'ARRÊT', 'DESABONNER', 'DÉSABONNER', 'UNSUBSCRIBE'].includes(normalizedCmd)) {
             await setDoc(
               doc(db, 'whatsapp_optouts', cleanFrom),
-              { phone: cleanFrom, name: contactName, optedOut: true, updatedAt: new Date().toISOString() },
+              { phone: cleanFrom, name: contactName, optedOut: true, ...(activeTenantId ? { tenantId: activeTenantId } : {}), updatedAt: new Date().toISOString() },
               { merge: true }
             ).catch(() => {});
             const optOutMsg =
@@ -5750,14 +6024,16 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               phone: cleanFrom,
               message: optOutMsg,
               source: 'META_WEBHOOK',
-              metaMessageId: r.metaMessageId
+              metaMessageId: r.metaMessageId,
+              tenantId: activeTenantId,
+              phoneNumberId: config.phoneNumberId
             });
             continue;
           }
           if (['REPRENDRE', 'START', 'SUBSCRIBE', 'REABONNER', 'RÉABONNER'].includes(normalizedCmd)) {
             await setDoc(
               doc(db, 'whatsapp_optouts', cleanFrom),
-              { phone: cleanFrom, name: contactName, optedOut: false, updatedAt: new Date().toISOString() },
+              { phone: cleanFrom, name: contactName, optedOut: false, ...(activeTenantId ? { tenantId: activeTenantId } : {}), updatedAt: new Date().toISOString() },
               { merge: true }
             ).catch(() => {});
             const optInMsg = "Merci ! Vous êtes réinscrit(e) aux campagnes d'information santé de notre établissement.";
@@ -5769,13 +6045,15 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               phone: cleanFrom,
               message: optInMsg,
               source: 'META_WEBHOOK',
-              metaMessageId: r.metaMessageId
+              metaMessageId: r.metaMessageId,
+              tenantId: activeTenantId,
+              phoneNumberId: config.phoneNumberId
             });
             continue;
           }
 
-          // Check if human handover is active for this phone
-          const handover = await getHandoverStatus(fromPhone);
+          // Check if human handover is active for this phone in this hospital
+          const handover = await getHandoverStatus(fromPhone, activeTenantId);
           if (handover && handover.mode === 'HUMAN') {
             console.log(
               `[WHATSAPP HANDOVER] Skipping AI reply for +${fromPhone} because human agent (${handover.assignedStaffName || 'soignant'}) has taken over.`
@@ -5843,7 +6121,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                 message: agentReply.reply,
                 source: 'META_WEBHOOK',
                 aiModel: agentReply.modelUsed,
-                metaMessageId: sendRes.metaMessageId
+                metaMessageId: sendRes.metaMessageId,
+                tenantId: activeTenantId,
+                phoneNumberId: config.phoneNumberId
               });
 
               // If voice note was received or voice is enabled, also dispatch vocal audio reply
@@ -5918,7 +6198,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                   message: `[DOCUMENT ENVOYÉ] ${filename}`,
                   source: 'META_WEBHOOK',
                   aiModel: 'dynamic-report-engine',
-                  metaMessageId: docRes.metaMessageId
+                  metaMessageId: docRes.metaMessageId,
+                  tenantId: activeTenantId,
+                  phoneNumberId: config.phoneNumberId
                 });
               }
             } catch (docErr) {
@@ -5937,7 +6219,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               message: reply,
               source: 'META_WEBHOOK',
               aiModel: modelUsed,
-              metaMessageId: sendRes.metaMessageId
+              metaMessageId: sendRes.metaMessageId,
+              tenantId: activeTenantId,
+              phoneNumberId: config.phoneNumberId
             });
 
             // If voice note was received or voice is enabled in settings, also send the audio voice note
@@ -5969,7 +6253,9 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                       message: `[NOTE VOCALE AUDIO ENVOYÉE] (${config.voiceName || 'Aoede'})`,
                       source: 'META_WEBHOOK',
                       aiModel: 'gemini-2.5-flash-tts',
-                      metaMessageId: voiceRes.metaMessageId
+                      metaMessageId: voiceRes.metaMessageId,
+                      tenantId: activeTenantId,
+                      phoneNumberId: config.phoneNumberId
                     });
                   }
                 }
@@ -5989,15 +6275,20 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
   }
 });
 
-// 2.4 Meta Cloud API Live Connection & Account Status Endpoint
-app.get(['/api/whatsapp/status', '/whatsapp/status'], async (_req, res) => {
+// 2.4 Meta Cloud API Live Connection & Account Status Endpoint (Multi-Tenant)
+app.get(['/api/whatsapp/status', '/whatsapp/status'], async (req, res) => {
   try {
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
     if (!config.accessToken || !config.phoneNumberId) {
       return res.json({
         success: true,
         connected: false,
-        reason: 'Identifiants Meta Cloud API incomplets (Phone Number ID ou Access Token manquant).'
+        tenantId: reqTenantId || config.tenantId || '',
+        isDedicatedConfig: Boolean(config.isDedicatedConfig),
+        reason: reqTenantId
+          ? 'Aucun numéro WhatsApp dédié configuré pour cet établissement (renseignez le Phone Number ID dans Paramètres → WhatsApp).'
+          : 'Identifiants Meta Cloud API incomplets (Phone Number ID ou Access Token manquant).'
       });
     }
 
@@ -6027,6 +6318,9 @@ app.get(['/api/whatsapp/status', '/whatsapp/status'], async (_req, res) => {
     return res.json({
       success: true,
       connected: true,
+      tenantId: reqTenantId || config.tenantId || '',
+      isDedicatedConfig: Boolean(config.isDedicatedConfig),
+      usingSharedToken: Boolean(config.isDedicatedConfig && !config.hasOwnAccessToken),
       phone: {
         id: phoneData.id,
         displayPhoneNumber: phoneData.display_phone_number || '',
@@ -6049,10 +6343,11 @@ app.get(['/api/whatsapp/status', '/whatsapp/status'], async (_req, res) => {
   }
 });
 
-// 2.5 Meta WhatsApp Templates Listing Endpoint
-app.get(['/api/whatsapp/templates', '/whatsapp/templates'], async (_req, res) => {
+// 2.5 Meta WhatsApp Templates Listing Endpoint (Multi-Tenant)
+app.get(['/api/whatsapp/templates', '/whatsapp/templates'], async (req, res) => {
   try {
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
     const wabaId = config.businessAccountId;
     if (!config.accessToken || !wabaId) {
       return res.status(400).json({
@@ -6424,16 +6719,39 @@ app.post(['/api/ai/transcribe', '/ai/transcribe'], async (req, res) => {
   }
 });
 
-// 3. Get & Save WhatsApp Agent Configuration
-app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
+// 3. Get & Save WhatsApp Agent Configuration (Per-Hospital Multi-Tenant)
+app.get(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
   try {
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(true);
+    const config = await getWhatsAppConfig(true, reqTenantId);
+    let hospitalName = config.hospitalName || '';
+    let hospitalAddress = config.hospitalAddress || '';
+    let emergencyPhone = config.emergencyPhone || '';
+
+    // Auto-fill hospital metadata from hospital_config if not yet saved in whatsapp_config
+    if (reqTenantId && (!hospitalName || !hospitalAddress || !emergencyPhone)) {
+      const ctx = await resolveWhatsAppHospitalContext({ ...config, tenantId: reqTenantId });
+      if (!hospitalName && ctx.hospitalName && ctx.hospitalName !== 'SMART-HOSTO') hospitalName = ctx.hospitalName;
+      if (!hospitalAddress && ctx.hospitalAddress) hospitalAddress = ctx.hospitalAddress;
+      if (!emergencyPhone && ctx.emergencyPhone) emergencyPhone = ctx.emergencyPhone;
+    }
+
     return res.json({
       success: true,
+      primaryTenantId: globalConfig.tenantId || '',
       config: {
         ...config,
+        tenantId: reqTenantId || config.tenantId || '',
+        hospitalName,
+        hospitalAddress,
+        emergencyPhone,
+        // Never leak another hospital's or platform's accessToken back if this hospital hasn't set its own
+        accessToken: config.hasOwnAccessToken || !config.isDedicatedConfig ? config.accessToken : '',
         nvidiaApiKey: '', // Never expose secret key in GET responses
         hasAccessToken: Boolean(config.accessToken),
+        hasOwnAccessToken: Boolean(config.hasOwnAccessToken),
+        usingSharedToken: Boolean(config.isDedicatedConfig && !config.hasOwnAccessToken && config.accessToken),
         hasNvidiaKey: Boolean(config.nvidiaApiKey || process.env.NVIDIA_API_KEY),
         hasGeminiKey: Boolean(config.geminiApiKey)
       }
@@ -6445,22 +6763,35 @@ app.get(['/api/whatsapp/config', '/whatsapp/config'], async (_req, res) => {
 
 app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
   try {
-    const current = await getWhatsAppConfig(true);
-    const updated: WhatsAppAgentConfig = {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(true);
+    const current = await getWhatsAppConfig(true, reqTenantId);
+    const isDedicated = Boolean(reqTenantId);
+
+    const incomingToken = req.body.accessToken !== undefined ? String(req.body.accessToken).trim() : undefined;
+    const storedDoc: Record<string, any> = {
       enabled: req.body.enabled ?? current.enabled,
       phoneNumberId: req.body.phoneNumberId !== undefined ? String(req.body.phoneNumberId).trim() : current.phoneNumberId,
       businessAccountId: req.body.businessAccountId !== undefined ? String(req.body.businessAccountId).trim() : current.businessAccountId,
-      accessToken: req.body.accessToken !== undefined ? String(req.body.accessToken).trim() : current.accessToken,
+      // For dedicated hospital configs, allow empty accessToken to inherit shared platform token
+      accessToken:
+        incomingToken !== undefined
+          ? incomingToken
+          : current.hasOwnAccessToken || !isDedicated
+          ? current.accessToken
+          : '',
       verifyToken: req.body.verifyToken !== undefined ? String(req.body.verifyToken).trim() : current.verifyToken,
       nvidiaApiKey:
         req.body.nvidiaApiKey !== undefined && String(req.body.nvidiaApiKey).trim()
           ? String(req.body.nvidiaApiKey).trim()
-          : current.nvidiaApiKey,
+          : !isDedicated
+          ? current.nvidiaApiKey
+          : '',
       nvidiaModel:
         req.body.nvidiaModel !== undefined && String(req.body.nvidiaModel).trim()
           ? String(req.body.nvidiaModel).trim()
           : current.nvidiaModel || DEFAULT_NVIDIA_MODEL,
-      geminiApiKey: req.body.geminiApiKey !== undefined ? String(req.body.geminiApiKey).trim() : current.geminiApiKey,
+      geminiApiKey: req.body.geminiApiKey !== undefined ? String(req.body.geminiApiKey).trim() : (!isDedicated ? current.geminiApiKey : ''),
       geminiModel: req.body.geminiModel !== undefined ? String(req.body.geminiModel).trim() : current.geminiModel,
       voiceEnabled: req.body.voiceEnabled !== undefined ? Boolean(req.body.voiceEnabled) : current.voiceEnabled,
       voiceName: req.body.voiceName !== undefined ? String(req.body.voiceName).trim() : current.voiceName,
@@ -6468,7 +6799,7 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
       patientBookingEnabled: req.body.patientBookingEnabled !== undefined ? Boolean(req.body.patientBookingEnabled) : (current.patientBookingEnabled ?? true),
       documentTemplateName: req.body.documentTemplateName !== undefined ? String(req.body.documentTemplateName).trim() : (current.documentTemplateName || 'smarthosto_document_patient'),
       notificationTemplateName: req.body.notificationTemplateName !== undefined ? String(req.body.notificationTemplateName).trim() : (current.notificationTemplateName || 'smarthosto_notification'),
-      tenantId: req.body.tenantId !== undefined ? String(req.body.tenantId).trim() : (current.tenantId || ''),
+      tenantId: reqTenantId || (req.body.tenantId !== undefined ? String(req.body.tenantId).trim() : (current.tenantId || '')),
       hospitalName: req.body.hospitalName !== undefined ? String(req.body.hospitalName).trim() : (current.hospitalName || ''),
       hospitalAddress: req.body.hospitalAddress !== undefined ? String(req.body.hospitalAddress).trim() : (current.hospitalAddress || ''),
       emergencyPhone: req.body.emergencyPhone !== undefined ? String(req.body.emergencyPhone).trim() : (current.emergencyPhone || ''),
@@ -6476,19 +6807,31 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
       updatedAt: new Date().toISOString()
     };
 
-    cachedWhatsAppConfig = updated;
-    cachedWhatsAppConfigAt = Date.now();
-    await setDoc(doc(db, 'whatsapp_config', 'settings'), updated, { merge: true }).catch(() => {});
+    const targetDocId = isDedicated ? reqTenantId : 'settings';
+    await setDoc(doc(db, 'whatsapp_config', targetDocId), storedDoc, { merge: true }).catch(() => {});
+    // Also keep legacy global settings synced ONLY when saving the primary default hospital
+    if (!isDedicated || (!globalConfig.tenantId || globalConfig.tenantId === reqTenantId)) {
+      await setDoc(doc(db, 'whatsapp_config', 'settings'), storedDoc, { merge: true }).catch(() => {});
+    }
+
+    // Invalidate multi-tenant cache so inbound webhooks immediately route the new Phone Number ID!
+    cachedAllConfigsLoadedAt = 0;
+    const resolved = await getWhatsAppConfig(true, reqTenantId);
 
     return res.json({
       success: true,
-      message: 'Configuration Agent & NVIDIA Nemotron enregistrée avec succès',
+      message: isDedicated
+        ? `Configuration WhatsApp enregistrée pour ${resolved.hospitalName || reqTenantId}`
+        : 'Configuration Agent & NVIDIA Nemotron enregistrée avec succès',
       config: {
-        ...updated,
+        ...resolved,
+        accessToken: resolved.hasOwnAccessToken || !resolved.isDedicatedConfig ? resolved.accessToken : '',
         nvidiaApiKey: '',
-        hasAccessToken: Boolean(updated.accessToken),
-        hasNvidiaKey: Boolean(updated.nvidiaApiKey || process.env.NVIDIA_API_KEY),
-        hasGeminiKey: Boolean(updated.geminiApiKey)
+        hasAccessToken: Boolean(resolved.accessToken),
+        hasOwnAccessToken: Boolean(resolved.hasOwnAccessToken),
+        usingSharedToken: Boolean(resolved.isDedicatedConfig && !resolved.hasOwnAccessToken && resolved.accessToken),
+        hasNvidiaKey: Boolean(resolved.nvidiaApiKey || process.env.NVIDIA_API_KEY),
+        hasGeminiKey: Boolean(resolved.geminiApiKey)
       }
     });
   } catch (err: any) {
@@ -6496,16 +6839,17 @@ app.post(['/api/whatsapp/config', '/whatsapp/config'], async (req, res) => {
   }
 });
 
-// 5. Proactive Outbound Notification to Staff via Meta Cloud API
+// 5. Proactive Outbound Notification to Staff via Meta Cloud API (Multi-Tenant)
 app.post(['/api/whatsapp/send-notification', '/whatsapp/send-notification'], async (req, res) => {
   try {
     const { phone, staffId, message } = req.body || {};
+    const reqTenantId = extractTenantIdFromReq(req);
     if (!message) {
       return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Le message à envoyer est obligatoire' });
     }
 
-    const config = await getWhatsAppConfig();
-    const staffDoc = await findStaffByPhoneOrId(phone, staffId);
+    const config = await getWhatsAppConfig(false, reqTenantId);
+    const staffDoc = await findStaffByPhoneOrId(phone, staffId, reqTenantId || config.tenantId);
     const targetPhone = phone || staffDoc?.phone;
 
     if (!targetPhone) {
@@ -6524,7 +6868,9 @@ app.post(['/api/whatsapp/send-notification', '/whatsapp/send-notification'], asy
       phone: targetPhone,
       message: String(message).trim(),
       source: 'NOTIFICATION',
-      metaMessageId: sendRes.metaMessageId
+      metaMessageId: sendRes.metaMessageId,
+      tenantId: reqTenantId || config.tenantId,
+      phoneNumberId: config.phoneNumberId
     });
 
     if (!sendRes.sent) {
@@ -6545,16 +6891,17 @@ app.post(['/api/whatsapp/send-notification', '/whatsapp/send-notification'], asy
   }
 });
 
-// 5b. Send Interactive Patient Booking Invitation via Meta Cloud API
+// 5b. Send Interactive Patient Booking Invitation via Meta Cloud API (Multi-Tenant)
 app.post(['/api/whatsapp/send-booking-invitation', '/whatsapp/send-booking-invitation'], async (req, res) => {
   try {
-    const { phone, patientName, tenantId } = req.body || {};
+    const { phone, patientName } = req.body || {};
+    const reqTenantId = extractTenantIdFromReq(req);
     if (!phone) {
       return res.status(400).json({ error: 'MISSING_PHONE', message: 'Le numéro de téléphone est obligatoire.' });
     }
 
-    const config = await getWhatsAppConfig();
-    const result = await startPatientInteractiveBooking(phone, patientName, config, tenantId);
+    const config = await getWhatsAppConfig(false, reqTenantId);
+    const result = await startPatientInteractiveBooking(phone, patientName, config, reqTenantId || config.tenantId);
 
     if (!result.success) {
       return res.status(400).json({
@@ -6579,10 +6926,11 @@ app.post(['/api/whatsapp/send-booking-invitation', '/whatsapp/send-booking-invit
   }
 });
 
-// 5c. Notify Patient on Appointment Status Change (Accueil Check-in, Doctor Consultation, Update, Cancel, Reminder)
+// 5c. Notify Patient on Appointment Status Change (Multi-Tenant)
 app.post(['/api/whatsapp/notify-appointment-update', '/whatsapp/notify-appointment-update'], async (req, res) => {
   try {
     const { phone, patientName, rdvId, eventType, date, time, department, doctor, reason, note } = req.body || {};
+    const reqTenantId = extractTenantIdFromReq(req);
     if (!phone || !eventType) {
       return res.status(400).json({
         success: false,
@@ -6601,7 +6949,8 @@ app.post(['/api/whatsapp/notify-appointment-update', '/whatsapp/notify-appointme
       department,
       doctor,
       reason,
-      note
+      note,
+      tenantId: reqTenantId || undefined
     });
 
     if (!result.sent) {
@@ -6623,21 +6972,27 @@ app.post(['/api/whatsapp/notify-appointment-update', '/whatsapp/notify-appointme
   }
 });
 
-// 6. Get Recent WhatsApp Agent Logs (Production logs only)
-app.get(['/api/whatsapp/logs', '/whatsapp/logs'], async (_req, res) => {
+// 6. Get Recent WhatsApp Agent Logs (Multi-Tenant Scoped)
+app.get(['/api/whatsapp/logs', '/whatsapp/logs'], async (req, res) => {
   try {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(false);
     let logs: Array<any> = [...memoryWhatsAppLogs];
     try {
-      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(100))), 1500);
+      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(150))), 1500);
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
       [...logs, ...dbLogs].forEach(item => {
-        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+        if (item.source !== 'SIMULATOR' && belongsToWhatsAppTenant(item.tenantId, reqTenantId, globalConfig.tenantId)) {
+          mergedMap.set(item.id, item);
+        }
       });
       logs = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
-    } catch {}
+    } catch {
+      logs = logs.filter(item => item.source !== 'SIMULATOR' && belongsToWhatsAppTenant(item.tenantId, reqTenantId, globalConfig.tenantId));
+    }
 
     return res.json({
       success: true,
@@ -6648,28 +7003,34 @@ app.get(['/api/whatsapp/logs', '/whatsapp/logs'], async (_req, res) => {
   }
 });
 
-// 7. Get WhatsApp Conversation Threads (for Live Inbox & Handover — Production threads only)
-app.get(['/api/whatsapp/threads', '/whatsapp/threads'], async (_req, res) => {
+// 7. Get WhatsApp Conversation Threads (Multi-Tenant Scoped)
+app.get(['/api/whatsapp/threads', '/whatsapp/threads'], async (req, res) => {
   try {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(false);
     let logs: Array<any> = [...memoryWhatsAppLogs];
     try {
-      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(200))), 1500);
+      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(250))), 1500);
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
       [...logs, ...dbLogs].forEach(item => {
-        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+        if (item.source !== 'SIMULATOR' && belongsToWhatsAppTenant(item.tenantId, reqTenantId, globalConfig.tenantId)) {
+          mergedMap.set(item.id, item);
+        }
       });
       logs = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
-    } catch {}
+    } catch {
+      logs = logs.filter(item => item.source !== 'SIMULATOR' && belongsToWhatsAppTenant(item.tenantId, reqTenantId, globalConfig.tenantId));
+    }
 
     const threadsMap = new Map<string, any>();
     for (const log of logs) {
       const phone = normalizePhone(log.phone);
       if (!phone || phone === '237600000000') continue;
       if (!threadsMap.has(phone)) {
-        const handover = (await getHandoverStatus(phone)) || { mode: 'AI' as const };
+        const handover = (await getHandoverStatus(phone, reqTenantId)) || { mode: 'AI' as const };
         threadsMap.set(phone, {
           phone,
           contactName: log.staffName || `+${phone}`,
@@ -6698,30 +7059,38 @@ app.get(['/api/whatsapp/threads', '/whatsapp/threads'], async (_req, res) => {
   }
 });
 
-// 8. Get Messages for a specific Conversation Thread
+// 8. Get Messages for a specific Conversation Thread (Multi-Tenant Scoped)
 app.get(['/api/whatsapp/threads/:phone/messages', '/whatsapp/threads/:phone/messages'], async (req, res) => {
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(false);
+
     let logs: Array<any> = memoryWhatsAppLogs.filter(
-      l => normalizePhone(l.phone) === cleanPhone && l.source !== 'SIMULATOR'
+      l =>
+        normalizePhone(l.phone) === cleanPhone &&
+        l.source !== 'SIMULATOR' &&
+        belongsToWhatsAppTenant(l.tenantId, reqTenantId, globalConfig.tenantId)
     );
 
     try {
       const snap = await withFastTimeout(
-        getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', cleanPhone), limit(120))),
+        getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', cleanPhone), limit(150))),
         1500
       );
       const dbLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
       const mergedMap = new Map<string, any>();
       [...logs, ...dbLogs].forEach(item => {
-        if (item.source !== 'SIMULATOR') mergedMap.set(item.id, item);
+        if (item.source !== 'SIMULATOR' && belongsToWhatsAppTenant(item.tenantId, reqTenantId, globalConfig.tenantId)) {
+          mergedMap.set(item.id, item);
+        }
       });
       logs = Array.from(mergedMap.values());
     } catch {}
 
     logs.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-    const handover = await getHandoverStatus(cleanPhone);
+    const handover = await getHandoverStatus(cleanPhone, reqTenantId);
 
     return res.json({
       success: true,
@@ -6735,28 +7104,30 @@ app.get(['/api/whatsapp/threads/:phone/messages', '/whatsapp/threads/:phone/mess
   }
 });
 
-// 9. Switch Thread Handover Mode ('AI' vs 'HUMAN')
+// 9. Switch Thread Handover Mode ('AI' vs 'HUMAN', Multi-Tenant Scoped)
 app.post(['/api/whatsapp/threads/:phone/mode', '/whatsapp/threads/:phone/mode'], async (req, res) => {
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
+    const reqTenantId = extractTenantIdFromReq(req);
     const { mode, staffName, staffId } = req.body || {};
     if (mode !== 'AI' && mode !== 'HUMAN') {
       return res.status(400).json({ error: 'INVALID_MODE', message: 'Mode doit être AI ou HUMAN' });
     }
 
-    const handover = await setHandoverStatus(cleanPhone, mode, staffName, staffId);
+    const handover = await setHandoverStatus(cleanPhone, mode, staffName, staffId, reqTenantId);
     return res.json({ success: true, handover });
   } catch (err: any) {
     return res.status(500).json({ error: 'SET_MODE_ERROR', message: err?.message });
   }
 });
 
-// 10. Send Human Staff Reply to a WhatsApp Thread (Text OR Approved Meta Template)
+// 10. Send Human Staff Reply to a WhatsApp Thread (Text OR Approved Meta Template, Multi-Tenant)
 app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'], async (req, res) => {
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
+    const reqTenantId = extractTenantIdFromReq(req);
     const {
       message,
       staffName,
@@ -6772,7 +7143,7 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
       return res.status(400).json({ error: 'PHONE_REQUIRED', message: 'Numéro de téléphone invalide' });
     }
 
-    const config = await getWhatsAppConfig();
+    const config = await getWhatsAppConfig(false, reqTenantId);
     let sendRes: { sent: boolean; metaMessageId?: string; error?: string };
     let loggedText = String(message || '').trim();
 
@@ -6811,7 +7182,9 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
       phone: cleanPhone,
       message: loggedText,
       source: 'HUMAN_AGENT',
-      metaMessageId: sendRes.metaMessageId
+      metaMessageId: sendRes.metaMessageId,
+      tenantId: reqTenantId || config.tenantId,
+      phoneNumberId: config.phoneNumberId
     });
 
     return res.json({
@@ -6824,10 +7197,11 @@ app.post(['/api/whatsapp/threads/:phone/reply', '/whatsapp/threads/:phone/reply'
   }
 });
 
-// 10b. Secure Media Proxy Endpoint (Streams inbound & outbound WhatsApp images, docs, audio, video to UI)
+// 10b. Secure Media Proxy Endpoint (Multi-Tenant Token Aware)
 app.get(['/api/whatsapp/media/:mediaId', '/whatsapp/media/:mediaId'], async (req, res) => {
   try {
     const mediaId = Array.isArray(req.params.mediaId) ? req.params.mediaId[0] : String(req.params.mediaId || '');
+    const reqTenantId = extractTenantIdFromReq(req);
     if (!mediaId) {
       return res.status(400).json({ error: 'MEDIA_ID_REQUIRED' });
     }
@@ -6843,7 +7217,7 @@ app.get(['/api/whatsapp/media/:mediaId', '/whatsapp/media/:mediaId'], async (req
       return res.status(200).send(cached.buffer);
     }
 
-    const config = await getWhatsAppConfig();
+    const config = await getWhatsAppConfig(false, reqTenantId);
     if (!config.accessToken) {
       return res.status(503).json({ error: 'META_TOKEN_MISSING' });
     }
@@ -6869,11 +7243,12 @@ app.get(['/api/whatsapp/media/:mediaId', '/whatsapp/media/:mediaId'], async (req
   }
 });
 
-// 10c. Send Rich Attachment or Voice Note (Image, Document, Video, Audio/Voice) to a WhatsApp Thread
+// 10c. Send Rich Attachment or Voice Note (Multi-Tenant)
 app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'], async (req, res) => {
   try {
     const rawPhone = Array.isArray(req.params.phone) ? req.params.phone[0] : String(req.params.phone || '');
     const cleanPhone = normalizePhone(rawPhone);
+    const reqTenantId = extractTenantIdFromReq(req);
     const {
       mediaBase64,
       mimeType,
@@ -6900,7 +7275,7 @@ app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'
       return res.status(400).json({ success: false, error: 'EMPTY_MEDIA', message: 'Le fichier envoyé est vide.' });
     }
 
-    const config = await getWhatsAppConfig();
+    const config = await getWhatsAppConfig(false, reqTenantId);
     const resolvedType: 'image' | 'document' | 'audio' | 'video' =
       ['image', 'document', 'audio', 'video'].includes(requestedType)
         ? requestedType
@@ -6990,7 +7365,7 @@ app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'
     const logEntry = await logWhatsAppMessage({
       direction: 'OUTBOUND',
       staffId: staffId || undefined,
-      staffName: staffName || 'Soignant SMART-HOSTO',
+      staffName: staffName || `Soignant ${config.hospitalName || 'SMART-HOSTO'}`,
       staffRole: staffRole || 'STAFF',
       phone: cleanPhone,
       message: cleanCaption || fallbackLabel,
@@ -7001,7 +7376,9 @@ app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'
       mediaFilename: safeFilename,
       mediaMimeType: uploadRes.cleanMime || cleanMime,
       mediaSize: buffer.length,
-      mediaDurationSec: durationSec ? Number(durationSec) : undefined
+      mediaDurationSec: durationSec ? Number(durationSec) : undefined,
+      tenantId: reqTenantId || config.tenantId,
+      phoneNumberId: config.phoneNumberId
     });
 
     return res.json({
@@ -7017,10 +7394,11 @@ app.post(['/api/whatsapp/threads/:phone/media', '/whatsapp/threads/:phone/media'
   }
 });
 
-// 10d. Create New Meta WhatsApp Message Template (Marketing / Advert / Utility)
+// 10d. Create New Meta WhatsApp Message Template (Multi-Tenant)
 app.post(['/api/whatsapp/templates/create', '/whatsapp/templates/create'], async (req, res) => {
   try {
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
     const wabaId = config.businessAccountId;
     if (!config.accessToken || !wabaId) {
       return res.status(400).json({
@@ -7166,10 +7544,104 @@ app.post(['/api/whatsapp/templates/create', '/whatsapp/templates/create'], async
   }
 });
 
-// 10e. Delete Meta WhatsApp Template
+// 10d-bis. One-Click Bootstrap Standard Hospital Utility Templates on a Hospital's WABA
+app.post(['/api/whatsapp/templates/bootstrap', '/whatsapp/templates/bootstrap'], async (req, res) => {
+  try {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
+    const wabaId = config.businessAccountId;
+    if (!config.accessToken || !wabaId) {
+      return res.status(400).json({
+        success: false,
+        error: 'CONFIG_REQUIRED',
+        message: 'Access Token et WABA ID requis pour initialiser les modèles Meta de cet établissement.'
+      });
+    }
+
+    const hospitalLabel = (config.hospitalName || 'SMART-HOSTO SIH').slice(0, 60);
+    const baseUrl = getPublicBaseUrl(req);
+    const notifName = config.notificationTemplateName || 'smarthosto_notification';
+    const docName = config.documentTemplateName || 'smarthosto_document_patient';
+
+    const specs = [
+      {
+        name: notifName,
+        category: 'UTILITY',
+        language: 'fr',
+        components: [
+          { type: 'HEADER', format: 'TEXT', text: hospitalLabel },
+          {
+            type: 'BODY',
+            text: 'Bonjour {{1}}, votre notification ({{2}}) réf {{3}} est disponible. Répondez à ce message pour échanger avec notre service.',
+            example: { body_text: [['Patient', 'Confirmation de rendez-vous', 'RDV-001']] }
+          }
+        ]
+      },
+      {
+        name: docName,
+        category: 'UTILITY',
+        language: 'fr',
+        components: [
+          {
+            type: 'BODY',
+            text: `Bonjour {{1}},\n\nVotre document médical ${hospitalLabel} est disponible :\n\n• Document : {{2}}\n• Référence : {{3}}\n• Date : {{4}}\n\nConsultez votre document certifié en cliquant ci-dessous.`,
+            example: { body_text: [['Patient', 'Reçu de Caisse', 'REC-001', '11/12/2026']] }
+          },
+          {
+            type: 'BUTTONS',
+            buttons: [
+              {
+                type: 'URL',
+                text: 'Télécharger le PDF',
+                url: `${baseUrl}/api/whatsapp/reports/download?id={{1}}`,
+                example: ['doc_sample']
+              }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const results: Array<{ name: string; ok: boolean; status?: string; detail?: string }> = [];
+    for (const spec of specs) {
+      const resp = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${config.accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(spec)
+        }
+      );
+      const data: any = await resp.json().catch(() => ({}));
+      if (resp.ok && !data?.error) {
+        results.push({ name: spec.name, ok: true, status: data.status || 'PENDING' });
+      } else {
+        const msg = String(data?.error?.error_user_msg || data?.error?.message || `HTTP ${resp.status}`);
+        const alreadyExists = /already exists|existe déjà|duplicate/i.test(msg);
+        results.push({ name: spec.name, ok: alreadyExists, status: alreadyExists ? 'EXISTING' : 'ERROR', detail: msg });
+      }
+    }
+
+    return res.json({
+      success: results.some(r => r.ok),
+      results,
+      message: results
+        .map(r => `${r.name}: ${r.status || (r.ok ? 'OK' : 'Erreur')}${r.detail && !r.ok ? ` (${r.detail})` : ''}`)
+        .join(' • ')
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err?.message });
+  }
+});
+
+// 10e. Delete Meta WhatsApp Template (Multi-Tenant)
 app.delete(['/api/whatsapp/templates/:name', '/whatsapp/templates/:name'], async (req, res) => {
   try {
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
     const wabaId = config.businessAccountId;
     const tplName = Array.isArray(req.params.name) ? req.params.name[0] : String(req.params.name || '');
     if (!config.accessToken || !wabaId || !tplName) {
@@ -7239,12 +7711,13 @@ app.post(['/api/whatsapp/campaigns/send', '/whatsapp/campaigns/send'], async (re
       });
     }
 
-    const config = await getWhatsAppConfig(true);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const config = await getWhatsAppConfig(true, reqTenantId);
     if (!config.phoneNumberId || !config.accessToken) {
       return res.status(400).json({
         success: false,
         error: 'META_NOT_CONFIGURED',
-        message: 'Connexion Meta Cloud API non configurée.'
+        message: 'Connexion Meta Cloud API non configurée pour cet établissement.'
       });
     }
 
@@ -7535,6 +8008,8 @@ app.post(['/api/whatsapp/campaigns/send', '/whatsapp/campaigns/send'], async (re
             source: 'CAMPAIGN',
             campaignId,
             metaMessageId,
+            tenantId: reqTenantId || config.tenantId,
+            phoneNumberId: config.phoneNumberId,
             mediaType: deliveryMethod.startsWith('DIRECT_') ? resolvedMediaType : undefined,
             metaMediaId: deliveryMethod.startsWith('DIRECT_') ? uploadedMediaId : undefined,
             mediaFilename: uploadedFilename,
@@ -7591,12 +8066,15 @@ app.post(['/api/whatsapp/campaigns/send', '/whatsapp/campaigns/send'], async (re
   }
 });
 
-// 10g. List Recent WhatsApp Broadcast Campaigns
-app.get(['/api/whatsapp/campaigns', '/whatsapp/campaigns'], async (_req, res) => {
+// 10g. List Recent WhatsApp Broadcast Campaigns (Multi-Tenant Scoped)
+app.get(['/api/whatsapp/campaigns', '/whatsapp/campaigns'], async (req, res) => {
   try {
-    const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_campaigns'), limit(40))), 2000);
+    const reqTenantId = extractTenantIdFromReq(req);
+    const { globalConfig } = await loadAllWhatsAppConfigs(false);
+    const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_campaigns'), limit(60))), 2000);
     const campaigns = snap.docs
       .map(d => ({ id: d.id, ...(d.data() as any) }))
+      .filter(c => belongsToWhatsAppTenant(c.tenantId, reqTenantId, globalConfig.tenantId))
       .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
     return res.json({ success: true, campaigns });
   } catch (err: any) {
@@ -7604,9 +8082,10 @@ app.get(['/api/whatsapp/campaigns', '/whatsapp/campaigns'], async (_req, res) =>
   }
 });
 
-// 11. Send Clinical/Administrative Document (Receipt, Prescription, Lab Results, Appointment)
+// 11. Send Clinical/Administrative Document (Multi-Tenant Branded & Routed)
 app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req, res) => {
   try {
+    const reqTenantId = extractTenantIdFromReq(req);
     const {
       phone,
       documentType, // 'RECEIPT' | 'PRESCRIPTION' | 'LAB_RESULTS' | 'APPOINTMENT' | 'GENERIC'
@@ -7629,7 +8108,8 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       return res.status(400).json({ error: 'PHONE_REQUIRED', message: 'Numéro de téléphone WhatsApp requis' });
     }
 
-    const config = await getWhatsAppConfig();
+    const config = await getWhatsAppConfig(false, reqTenantId);
+    const hospBrand = config.hospitalName || 'SMART-HOSTO';
     const typeLabel =
       documentType === 'RECEIPT' ? '🎫 TICKET DE CAISSE / REÇU DE PAIEMENT' :
       documentType === 'PRESCRIPTION' ? '💊 ORDONNANCE MÉDICALE OFFICIELLE' :
@@ -7686,7 +8166,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
     let msg = '';
     if (actualPdfUrl) {
       // Short, elegant message introducing the attached styled PDF
-      msg = `🏥 *SMART-HOSTO — Service Médical*\n`;
+      msg = `🏥 *${hospBrand} — Service Médical*\n`;
       msg += `_${typeLabel}_\n\n`;
       msg += `Bonjour *${patientName || 'Cher patient'}*,\n`;
       msg += `Veuillez trouver ci-joint votre document officiel au format PDF certifié.\n\n`;
@@ -7698,10 +8178,10 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       }
       if (detailsText) msg += `\n${detailsText}\n`;
       msg += `\n📄 _Le document officiel ci-joint est téléchargeable et certifié conforme._\n`;
-      msg += `_SMART-HOSTO SIH • Service d'Information Médicale_`;
+      msg += `_${hospBrand} • Service d'Information Médicale_`;
     } else {
       // Detailed text layout fallback
-      msg = `🏥 *SMART-HOSTO — Service Médical*\n`;
+      msg = `🏥 *${hospBrand} — Service Médical*\n`;
       msg += `_${typeLabel}_\n\n`;
 
       if (patientName) {
@@ -7734,7 +8214,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
         msg += `\n${detailsText}\n`;
       }
 
-      msg += `\n✅ _Document officiel enregistré dans votre dossier SMART-HOSTO._\n`;
+      msg += `\n✅ _Document officiel enregistré dans votre dossier ${hospBrand}._\n`;
       msg += `_Pour toute question, contactez le standard de l'établissement._`;
     }
 
@@ -7751,7 +8231,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       const bodyParams = [
         patientName || 'Patient',
         title || typeLabel,
-        patientId || 'Dossier SMART-HOSTO',
+        patientId || `Dossier ${hospBrand}`,
         nowFormatted
       ];
       const templateNameToUse = config.documentTemplateName || 'smarthosto_document_patient';
@@ -7774,7 +8254,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
     const sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
     let docRes = null;
     if (actualPdfUrl) {
-      const caption = `📄 ${title || typeLabel} — SMART-HOSTO (Certifié)`;
+      const caption = `📄 ${title || typeLabel} — ${hospBrand} (Certifié)`;
       docRes = await sendMetaWhatsAppDocument(cleanPhone, actualPdfUrl, cleanFilename, caption, config);
     }
 
@@ -7787,7 +8267,9 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       phone: cleanPhone,
       message: actualPdfUrl ? `[DOCUMENT PDF ENVOYÉ: ${cleanFilename}]\n${msg}` : msg,
       source: 'DOCUMENT_DISPATCH',
-      metaMessageId: primaryMetaMessageId
+      metaMessageId: primaryMetaMessageId,
+      tenantId: reqTenantId || config.tenantId,
+      phoneNumberId: config.phoneNumberId
     });
 
     return res.json({
