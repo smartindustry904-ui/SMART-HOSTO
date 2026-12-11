@@ -748,6 +748,10 @@ export interface LabExamRequest {
     actId: string;
     name: string;
     price: number;
+    originalPrice?: number;
+    isExempt?: boolean;
+    exemptionReason?: string;
+    exemptionRuleId?: string;
     category: string;
     sampleType?: string;
     technique?: string;
@@ -757,6 +761,10 @@ export interface LabExamRequest {
     consommables?: string[];
   }[];
   totalAmount: number;
+  totalExemptedAmount?: number;
+  isExonerated?: boolean;
+  exemptionSummary?: string;
+  patientIsPregnant?: boolean;
   comments?: string;
   billingStatus: 'pending' | 'partial' | 'paid' | 'exonéré';
   
@@ -876,6 +884,17 @@ export interface HistoriqueLaboratoirePatient {
   rapports: RapportLaboratoirePDF[];
 }
 
+export type ActExemptionConditionType = 'AGE_UNDER' | 'AGE_OVER' | 'PREGNANT_WOMAN';
+
+export interface ActExemptionRule {
+  id: string;
+  type: ActExemptionConditionType;
+  ageYears?: number;
+  discountPercent?: number;
+  label?: string;
+  active?: boolean;
+}
+
 export interface MedicalAct {
   id: string;
   name: string;
@@ -909,6 +928,7 @@ export interface MedicalAct {
   requiresPrescription?: boolean;
   soumisOrdonnance?: boolean;
   validite_jours?: number;
+  exemptionRules?: ActExemptionRule[];
   
   modeTarification?: string;
   factureA?: string;
@@ -955,6 +975,7 @@ export interface Medication {
   requiresPrescription?: boolean;
   soumisOrdonnance?: boolean;
   validite_jours?: number;
+  exemptionRules?: ActExemptionRule[];
   
   // New fields from AddMedicationForm
   codeInterne?: string;

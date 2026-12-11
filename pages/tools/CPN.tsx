@@ -4,7 +4,8 @@ import { Baby, Activity, Heart, Clock, Clipboard, Save, TrendingUp, AlertTriangl
 import LabExamRequestForm from '../../components/LabExamRequestForm';
 import LabResultViewer from '../../components/LabResultViewer';
 import { collection, query, where, onSnapshot, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { db } from '../../src/firebase';
+import { db, sanitizeData } from '../../src/firebase';
+import { stampTenantData } from '../../src/utils/tenant';
 
 interface CPNProps {
   user: User;
@@ -1013,6 +1014,7 @@ export const CPN: React.FC<CPNProps> = ({ user, patientId, patientName, dossierI
           patientAge="28 ans"
           patientSex="F"
           patientDossier={selectedPregnancy.id}
+          isPregnant={true}
           prescriberId={user?.id || 'unknown'}
           prescriberName={user?.name || 'Dr. Inconnu'}
           requestingService="Maternité (CPN)"
@@ -1020,15 +1022,17 @@ export const CPN: React.FC<CPNProps> = ({ user, patientId, patientName, dossierI
           onSave={async (request) => {
             try {
               const reqId = `REQ-${Date.now()}`;
+              const isAllExempt = (request.exams || []).length > 0 && Number(request.totalAmount || 0) === 0;
               const newRequest: LabExamRequest = {
                 ...request,
                 id: reqId,
                 date: new Date().toISOString(),
                 status: 'en attente',
-                billingStatus: 'pending'
+                billingStatus: isAllExempt ? 'exonéré' : 'pending',
+                isExonerated: isAllExempt,
               };
               
-              await setDoc(doc(db, 'lab_requests', reqId), newRequest);
+              await setDoc(doc(db, 'lab_requests', reqId), sanitizeData(stampTenantData(newRequest, user)));
 
               // Also link to CPN Exams for real-time tracking in dossier
               for (const exam of newRequest.exams) {
@@ -1040,29 +1044,32 @@ export const CPN: React.FC<CPNProps> = ({ user, patientId, patientName, dossierI
                 });
               }
 
-              // Also create a payment request if needed
-              if (newRequest.totalAmount > 0) {
+              // Also create a payment request ONLY for billable (non-exempt) exams
+              const billableItems = newRequest.exams
+                .filter(e => Number(e.price || 0) > 0)
+                .map(e => ({
+                  id: e.actId,
+                  name: e.name,
+                  quantity: 1,
+                  unitPrice: e.price,
+                  totalPrice: e.price
+                }));
+              if (newRequest.totalAmount > 0 && billableItems.length > 0) {
                 const payId = `PAY-${Date.now()}`;
-                await setDoc(doc(db, 'payment_requests', payId), {
+                await setDoc(doc(db, 'payment_requests', payId), sanitizeData(stampTenantData({
                   id: payId,
                   patientId: newRequest.patientId,
                   patientName: newRequest.patientName,
                   requestingService: 'Maternité',
                   sourceModule: 'Labo',
                   type: 'LABORATOIRE',
-                  items: newRequest.exams.map(e => ({
-                    id: e.actId,
-                    name: e.name,
-                    quantity: 1,
-                    unitPrice: e.price,
-                    totalPrice: e.price
-                  })),
+                  items: billableItems,
                   totalAmount: newRequest.totalAmount,
                   amountPaid: 0,
                   status: 'PENDING',
                   createdAt: new Date().toISOString(),
                   createdBy: user.name
-                });
+                }, user)));
               }
 
               setShowLabExamForm(false);

@@ -82,6 +82,7 @@ import { db, sanitizeData, handleFirestoreError, OperationType } from '../src/fi
 import { collection, onSnapshot, doc, setDoc, deleteDoc, query, orderBy, where, addDoc, updateDoc, getDocs, limit, getDoc } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { seedCommonReferentials } from '../src/utils/seedReferentials';
+import { getActExemptionBadges } from '../src/utils/actExemptionEngine';
 
 interface SettingsProps {
   activeTab: 'users' | 'roles' | 'establishment' | 'appearance' | 'referentials' | 'hospitalisation' | 'cashier_settings' | 'services' | 'protocols' | 'whatsapp_agent' | 'licence' | 'partenaires';
@@ -2765,6 +2766,14 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                                       Validité : {a.validite_jours} j
                                     </span>
                                   )}
+                                  {getActExemptionBadges(a).map((badge, bIdx) => (
+                                    <span
+                                      key={bIdx}
+                                      className="text-[9px] font-black uppercase tracking-wider bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-full"
+                                    >
+                                      ✦ {badge}
+                                    </span>
+                                  ))}
                                 </div>
                                 {a.codeInterne && (
                                   <span className="inline-block mt-0.5 text-[9px] font-mono font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">

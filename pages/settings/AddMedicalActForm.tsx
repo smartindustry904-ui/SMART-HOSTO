@@ -20,6 +20,8 @@ import { db } from '../../src/firebase';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
 import { MultiStepForm, WizardStep } from '../../components/common/MultiStepForm';
+import { ActExemptionConditionType, ActExemptionRule } from '../../types';
+import { formatExemptionRuleBadge } from '../../src/utils/actExemptionEngine';
 
 export interface AttachedItem {
   id: string;
@@ -139,6 +141,9 @@ const AddMedicalActForm: React.FC<AddMedicalActFormProps> = ({
       0,
       Math.floor(Number(initialData?.validite_jours ?? initialData?.validityDays ?? 0) || 0)
     ),
+    exemptionRules: (Array.isArray(initialData?.exemptionRules)
+      ? initialData.exemptionRules
+      : []) as ActExemptionRule[],
 
     // Tarification
     prixBase:
@@ -238,6 +243,39 @@ const AddMedicalActForm: React.FC<AddMedicalActFormProps> = ({
 
   const handleInputChange = (field: string, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const addExemptionRule = (
+    type: ActExemptionConditionType,
+    ageYears?: number,
+    defaultLabel?: string
+  ) => {
+    const newRule: ActExemptionRule = {
+      id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      type,
+      ageYears,
+      discountPercent: 100,
+      label: defaultLabel || '',
+      active: true,
+    };
+    setFormData((prev) => ({
+      ...prev,
+      exemptionRules: [...prev.exemptionRules, newRule],
+    }));
+  };
+
+  const updateExemptionRule = (id: string, patch: Partial<ActExemptionRule>) => {
+    setFormData((prev) => ({
+      ...prev,
+      exemptionRules: prev.exemptionRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const removeExemptionRule = (id: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      exemptionRules: prev.exemptionRules.filter((r) => r.id !== id),
+    }));
   };
 
   const toggleProfession = (prof: string) => {
@@ -738,6 +776,155 @@ const AddMedicalActForm: React.FC<AddMedicalActFormProps> = ({
               </div>
             )}
           </div>
+
+          {/* Règles de Gratuité / Exonérations Conditionnelles */}
+          <div className="p-5 rounded-2xl bg-[#0B1222] border border-emerald-500/30 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                  <Sparkles size={14} /> Règles de Gratuité / Exonération Conditionnelle
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Applique automatiquement 0 FCFA (ou une réduction) selon l&apos;âge ou le statut clinique (ex: enfants &lt; 5 ans, femmes enceintes).
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addExemptionRule('AGE_UNDER', 5, 'Gratuit enfants < 5 ans')}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus size={12} /> Enfants &lt; 5 ans
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addExemptionRule('PREGNANT_WOMAN', undefined, 'Gratuit femmes enceintes')}
+                  className="px-2.5 py-1.5 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 text-pink-300 border border-pink-500/35 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus size={12} /> Femmes enceintes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addExemptionRule('AGE_OVER', 65, 'Gratuit seniors ≥ 65 ans')}
+                  className="px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus size={12} /> Seniors ≥ 65 ans
+                </button>
+              </div>
+            </div>
+
+            {formData.exemptionRules.length > 0 ? (
+              <div className="space-y-2.5">
+                {formData.exemptionRules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-[#0D1425] border border-slate-700/80"
+                  >
+                    <div className="sm:col-span-4">
+                      <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">
+                        Condition
+                      </label>
+                      <select
+                        value={rule.type}
+                        onChange={(e) => {
+                          const nextType = e.target.value as ActExemptionConditionType;
+                          updateExemptionRule(rule.id, {
+                            type: nextType,
+                            ageYears:
+                              nextType === 'AGE_UNDER'
+                                ? rule.ageYears || 5
+                                : nextType === 'AGE_OVER'
+                                ? rule.ageYears || 65
+                                : undefined,
+                          });
+                        }}
+                        className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white outline-none focus:border-emerald-400"
+                      >
+                        <option value="AGE_UNDER">Âge inférieur à (&lt; X ans)</option>
+                        <option value="PREGNANT_WOMAN">Femme enceinte (Grossesse / CPN)</option>
+                        <option value="AGE_OVER">Âge supérieur ou égal (≥ X ans)</option>
+                      </select>
+                    </div>
+
+                    {rule.type !== 'PREGNANT_WOMAN' ? (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">
+                          Seuil (ans)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={rule.ageYears ?? 5}
+                          onChange={(e) =>
+                            updateExemptionRule(rule.id, {
+                              ageYears: Math.max(1, parseInt(e.target.value, 10) || 5),
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                    ) : (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">
+                          Critère
+                        </label>
+                        <div className="px-3 py-2 bg-slate-900/60 border border-slate-800 rounded-lg text-[11px] font-bold text-pink-300">
+                          Patiente enceinte
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">
+                        Remise (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={rule.discountPercent ?? 100}
+                        onChange={(e) =>
+                          updateExemptionRule(rule.id, {
+                            discountPercent: Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 100)),
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-emerald-400 outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">
+                        Libellé affiché
+                      </label>
+                      <input
+                        type="text"
+                        value={rule.label || ''}
+                        onChange={(e) => updateExemptionRule(rule.id, { label: e.target.value })}
+                        placeholder={formatExemptionRuleBadge({ ...rule, label: '' })}
+                        className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-semibold text-white outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => removeExemptionRule(rule.id)}
+                        title="Supprimer cette règle"
+                        className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 cursor-pointer"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 italic">
+                Aucune exonération conditionnelle configurée — le tarif normal s&apos;applique à tous les patients.
+              </p>
+            )}
+          </div>
         </div>
       )}
 
@@ -1045,11 +1232,28 @@ const AddMedicalActForm: React.FC<AddMedicalActFormProps> = ({
                     {formData.modeTarification} • {formData.factureA}
                   </span>
                 </div>
-                <div className="flex justify-between py-1.5">
+                <div className="flex justify-between py-1.5 border-b border-slate-800/80">
                   <span className="text-slate-400">Remboursable PEC</span>
                   <span className="font-bold text-slate-200">
                     {formData.remboursable ? 'Oui' : 'Non'}
                   </span>
+                </div>
+                <div className="flex justify-between items-start gap-2 py-1.5">
+                  <span className="text-slate-400 shrink-0">Gratuités conditionnelles</span>
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {formData.exemptionRules.length > 0 ? (
+                      formData.exemptionRules.map((r) => (
+                        <span
+                          key={r.id}
+                          className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
+                        >
+                          {formatExemptionRuleBadge(r)}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="font-bold text-slate-500">Aucune</span>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

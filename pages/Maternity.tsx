@@ -706,22 +706,27 @@ const Maternity: React.FC<MaternityProps> = ({
             <LabExamRequestForm
               patientId={prescriptionPatient.id}
               patientName={`${prescriptionPatient.lastName} ${prescriptionPatient.firstName}`}
-              patientAge="28 ans"
+              patientAge={prescriptionPatient.age ? `${prescriptionPatient.age} ans` : '28 ans'}
+              patientBirthDate={prescriptionPatient.birthDate}
               patientSex="F"
+              patientDossier={prescriptionPatient.id}
+              isPregnant={true}
               prescriberId={user?.id || 'maternity_doc'}
               prescriberName={user?.name || 'Sage-femme / Obstétricien'}
               requestingService="Maternité"
               onClose={() => setShowLabExamForm(false)}
               onSave={async (request) => {
                 const reqId = `REQ-${Date.now()}`;
+                const isAllExempt = (request.exams || []).length > 0 && Number(request.totalAmount || 0) === 0;
                 const newRequest: LabExamRequest = {
                   ...request,
                   id: reqId,
                   date: new Date().toISOString(),
                   status: 'en attente',
-                  billingStatus: 'pending'
+                  billingStatus: isAllExempt ? 'exonéré' : 'pending',
+                  isExonerated: isAllExempt,
                 };
-                await setDoc(doc(db, 'lab_requests', reqId), sanitizeData(newRequest));
+                await setDoc(doc(db, 'lab_requests', reqId), sanitizeData(stampTenantData(newRequest, user, establishment)));
                 setShowLabExamForm(false);
               }}
             />

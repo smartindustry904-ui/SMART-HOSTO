@@ -1,8 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { X, Search, Filter, AlertCircle, FileText, CheckCircle2, Clock, Activity, Send, Beaker, Star, Loader2 } from 'lucide-react';
+import { X, Search, Filter, AlertCircle, FileText, CheckCircle2, Clock, Activity, Send, Beaker, Star, Loader2, Sparkles, Baby, ShieldCheck } from 'lucide-react';
 import { MedicalAct, LabExamRequest } from '../types';
 import { useSettings } from '../hooks/useSettings';
 import { getActiveTenantId, belongsToTenant } from '../src/utils/tenant';
+import {
+  evaluateActExemption,
+  getActExemptionBadges,
+  isFemaleGender,
+  isMaternityOrCpnContext,
+  parsePatientAgeYears,
+} from '../src/utils/actExemptionEngine';
 import { db } from '../src/firebase';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 
@@ -10,8 +17,10 @@ interface LabExamRequestFormProps {
   patientId: string;
   patientName: string;
   patientAge: string;
+  patientBirthDate?: string;
   patientSex: string;
-  patientDossier: string;
+  patientDossier?: string;
+  isPregnant?: boolean;
   prescriberId: string;
   prescriberName: string;
   requestingService: string;
@@ -42,8 +51,10 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
   patientId,
   patientName,
   patientAge,
+  patientBirthDate,
   patientSex,
-  patientDossier,
+  patientDossier = '',
+  isPregnant: isPregnantProp,
   prescriberId,
   prescriberName,
   requestingService,
@@ -53,6 +64,37 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
   const { establishment } = useSettings();
   const activeTenantId = useMemo(() => getActiveTenantId(null, establishment), [establishment]);
   const currency = establishment?.currency || 'FCFA';
+
+  const canBePregnant = useMemo(
+    () => !String(patientSex || '').trim() || isFemaleGender(patientSex),
+    [patientSex]
+  );
+  const defaultPregnant = useMemo(() => {
+    if (typeof isPregnantProp === 'boolean') return canBePregnant && isPregnantProp;
+    return canBePregnant && isMaternityOrCpnContext(requestingService);
+  }, [isPregnantProp, canBePregnant, requestingService]);
+  const [patientIsPregnant, setPatientIsPregnant] = useState<boolean>(defaultPregnant);
+
+  useEffect(() => {
+    setPatientIsPregnant(defaultPregnant);
+  }, [defaultPregnant]);
+
+  const resolvedAgeYears = useMemo(
+    () => parsePatientAgeYears({ age: patientAge, birthDate: patientBirthDate }),
+    [patientAge, patientBirthDate]
+  );
+
+  const exemptionContext = useMemo(
+    () => ({
+      age: patientAge,
+      birthDate: patientBirthDate,
+      gender: patientSex,
+      isPregnant: canBePregnant ? patientIsPregnant : false,
+      serviceName: requestingService,
+      department: requestingService,
+    }),
+    [patientAge, patientBirthDate, patientSex, canBePregnant, patientIsPregnant, requestingService]
+  );
 
   const [motif, setMotif] = useState('');
   const [diagnostic, setDiagnostic] = useState('');
@@ -159,12 +201,39 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
     setExpandedCategories(newExpanded);
   };
 
-  const totalAmount = useMemo(() => {
-    return Array.from(selectedExams).reduce((total: number, examId: string) => {
-      const exam = acts.find(a => a.id === examId);
-      return total + (exam?.price || 0);
-    }, 0);
-  }, [selectedExams, acts]);
+  const actEvaluations = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateActExemption>>();
+    acts.forEach((act) => {
+      map.set(act.id, evaluateActExemption(act, exemptionContext));
+    });
+    return map;
+  }, [acts, exemptionContext]);
+
+  const { totalAmount, totalExemptedAmount, exemptedExamCount, exemptionReasons } = useMemo(() => {
+    let payable = 0;
+    let exempted = 0;
+    let count = 0;
+    const reasons = new Set<string>();
+    Array.from(selectedExams).forEach((examId: string) => {
+      const act = acts.find((a) => a.id === examId);
+      if (!act) return;
+      const ev = actEvaluations.get(act.id) || evaluateActExemption(act, exemptionContext);
+      payable += ev.effectivePrice;
+      exempted += ev.exemptedAmount;
+      if (ev.isExempt) {
+        count += 1;
+        if (ev.reason) reasons.add(ev.reason);
+      }
+    });
+    return {
+      totalAmount: payable,
+      totalExemptedAmount: exempted,
+      exemptedExamCount: count,
+      exemptionReasons: Array.from(reasons),
+    };
+  }, [selectedExams, acts, actEvaluations, exemptionContext]);
+
+  const isAllExempt = selectedExams.size > 0 && totalAmount === 0 && totalExemptedAmount > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,10 +247,15 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
     try {
       const selectedExamDetails = Array.from(selectedExams).map(id => {
         const act = acts.find(a => a.id === id)!;
+        const ev = actEvaluations.get(act.id) || evaluateActExemption(act, exemptionContext);
         return {
           actId: act.id,
           name: act.name,
-          price: act.price,
+          price: ev.effectivePrice,
+          originalPrice: ev.originalPrice,
+          isExempt: ev.isExempt,
+          ...(ev.reason ? { exemptionReason: ev.reason } : {}),
+          ...(ev.matchedRule?.id ? { exemptionRuleId: ev.matchedRule.id } : {}),
           category: act.category
         };
       });
@@ -189,7 +263,7 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
       await onSave({
         patientId,
         patientName,
-        patientAge: parseInt(patientAge) || 0,
+        patientAge: resolvedAgeYears !== null ? Math.floor(resolvedAgeYears) : (parseInt(patientAge) || 0),
         patientGender: patientSex,
         prescriberId,
         prescriberName,
@@ -202,6 +276,10 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
         },
         exams: selectedExamDetails,
         totalAmount,
+        totalExemptedAmount,
+        isExonerated: isAllExempt,
+        ...(exemptionReasons.length > 0 ? { exemptionSummary: exemptionReasons.join(' • ') } : {}),
+        patientIsPregnant: canBePregnant ? patientIsPregnant : false,
         comments
       });
     } catch (error) {
@@ -248,8 +326,37 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
                 <div>
                   <p className="text-xs text-slate-500 font-medium">Patient</p>
                   <p className="font-bold text-slate-900">{patientName}</p>
-                  <p className="text-xs text-slate-600">{patientAge} • {patientSex} • Dossier: {patientDossier}</p>
+                  <p className="text-xs text-slate-600">{patientAge} • {patientSex}{patientDossier ? ` • Dossier: ${patientDossier}` : ''}</p>
                 </div>
+
+                {resolvedAgeYears !== null && resolvedAgeYears < 5 && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                    <Baby size={15} className="shrink-0 text-emerald-600" />
+                    <span>Enfant &lt; 5 ans • Exonération pédiatrique active</span>
+                  </div>
+                )}
+
+                {canBePregnant && (
+                  <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                    patientIsPregnant
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}>
+                    <input
+                      type="checkbox"
+                      checked={patientIsPregnant}
+                      onChange={(e) => setPatientIsPregnant(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-xs font-bold">Femme enceinte (Grossesse / CPN)</span>
+                      <span className="block text-[11px] opacity-80 leading-tight mt-0.5">
+                        Applique automatiquement les gratuités grossesse configurées
+                      </span>
+                    </div>
+                  </label>
+                )}
+
                 <div className="pt-3 border-t border-slate-100">
                   <p className="text-xs text-slate-500 font-medium">Prescripteur</p>
                   <p className="font-bold text-slate-900 text-sm">{prescriberName}</p>
@@ -390,28 +497,75 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
                     
                     {isExpanded && (
                       <div className="p-2 border-t border-slate-100">
-                        {categoryActs.map(act => (
-                          <label 
-                            key={act.id} 
-                            className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-colors ${
-                              selectedExams.has(act.id) ? 'bg-blue-50 border border-blue-200' : 'hover:bg-slate-100 border border-transparent'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3">
-                              <input 
-                                type="checkbox"
-                                checked={selectedExams.has(act.id)}
-                                onChange={() => toggleExam(act.id)}
-                                className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-                              />
-                              <div>
-                                <p className={`text-sm font-bold ${selectedExams.has(act.id) ? 'text-blue-900' : 'text-slate-700'}`}>{act.name}</p>
-                                {act.codeInterne && <p className="text-xs text-slate-500">{act.codeInterne}</p>}
+                        {categoryActs.map(act => {
+                          const ev = actEvaluations.get(act.id) || evaluateActExemption(act, exemptionContext);
+                          const ruleBadges = getActExemptionBadges(act);
+                          const isSelected = selectedExams.has(act.id);
+
+                          return (
+                            <label 
+                              key={act.id} 
+                              className={`flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer transition-colors ${
+                                isSelected
+                                  ? ev.isExempt
+                                    ? 'bg-emerald-50 border border-emerald-200'
+                                    : 'bg-blue-50 border border-blue-200'
+                                  : ev.isExempt
+                                    ? 'hover:bg-emerald-50/50 border border-emerald-100/80'
+                                    : 'hover:bg-slate-100 border border-transparent'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <input 
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleExam(act.id)}
+                                  className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className={`text-sm font-bold ${isSelected ? (ev.isExempt ? 'text-emerald-900' : 'text-blue-900') : 'text-slate-700'}`}>
+                                    {act.name}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    {act.codeInterne && <span className="text-xs text-slate-500">{act.codeInterne}</span>}
+                                    {ev.isExempt ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black uppercase tracking-wide">
+                                        <Sparkles size={10} /> Exonéré : {ev.reason}
+                                      </span>
+                                    ) : (
+                                      ruleBadges.map((badge, idx) => (
+                                        <span
+                                          key={idx}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-bold"
+                                        >
+                                          {badge}
+                                        </span>
+                                      ))
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                            <span className="text-sm font-black text-slate-600">{(act.price || 0).toLocaleString()} {currency}</span>
-                          </label>
-                        ))}
+                              <div className="text-right shrink-0">
+                                {ev.isExempt ? (
+                                  <div className="flex flex-col items-end">
+                                    <span className="text-[11px] font-semibold text-slate-400 line-through">
+                                      {ev.originalPrice.toLocaleString()} {currency}
+                                    </span>
+                                    <span className="text-xs font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-200">
+                                      {ev.isFullFree
+                                        ? `0 ${currency} • GRATUIT`
+                                        : `${ev.effectivePrice.toLocaleString()} ${currency} (-${ev.discountPercent}%)`}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-sm font-black text-slate-600">
+                                    {(act.price || 0).toLocaleString()} {currency}
+                                  </span>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -444,10 +598,35 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
                 </button>
               )}
             </div>
-            <div className="bg-blue-50 px-4 py-2 rounded-xl border border-blue-100">
-              <span className="text-sm text-blue-600 font-medium">Total estimé : </span>
-              <span className="text-lg font-black text-blue-700">{(totalAmount || 0).toLocaleString()} {currency}</span>
-            </div>
+            {isAllExempt ? (
+              <div className="bg-emerald-50 px-4 py-2 rounded-xl border border-emerald-200 flex items-center gap-3">
+                <ShieldCheck size={20} className="text-emerald-600 shrink-0" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg font-black text-emerald-700">0 {currency}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">
+                      GRATUIT — ACCÈS DIRECT LABO
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-emerald-700/80">
+                    Exonération appliquée : -{totalExemptedAmount.toLocaleString()} {currency} ({exemptedExamCount} examen{exemptedExamCount > 1 ? 's' : ''})
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <div className="bg-blue-50 px-4 py-2 rounded-xl border border-blue-100">
+                  <span className="text-sm text-blue-600 font-medium">Total estimé : </span>
+                  <span className="text-lg font-black text-blue-700">{(totalAmount || 0).toLocaleString()} {currency}</span>
+                </div>
+                {totalExemptedAmount > 0 && (
+                  <div className="bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-200 text-xs font-black text-emerald-700 flex items-center gap-1.5">
+                    <Sparkles size={14} />
+                    <span>Exonéré : -{totalExemptedAmount.toLocaleString()} {currency}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex gap-3">
             <button 
@@ -466,7 +645,9 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
                   ? 'bg-slate-300 cursor-not-allowed shadow-none' 
                   : isUrgent 
                     ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20' 
-                    : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20'
+                    : isAllExempt
+                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
+                      : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20'
               }`}
             >
               {localSubmitting ? (
@@ -475,7 +656,14 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
                 </>
               ) : (
                 <>
-                  <Send size={18} /> {isUrgent ? 'Prescrire (URGENT)' : 'Prescrire les examens'}
+                  <Send size={18} />{' '}
+                  {isAllExempt
+                    ? isUrgent
+                      ? 'Valider URGENT (Exonéré)'
+                      : 'Valider (Exonéré — Direct Labo)'
+                    : isUrgent
+                      ? 'Prescrire (URGENT)'
+                      : 'Prescrire les examens'}
                 </>
               )}
             </button>

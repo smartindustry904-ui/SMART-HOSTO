@@ -43,6 +43,12 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
       const doctorName = user?.name || user?.username || 'Docteur';
       const doctorId = user?.id || '';
 
+      const computedTotalAmount = (request.exams || []).reduce(
+        (sum: number, e: any) => sum + (Number(e.price ?? e.unitPrice ?? 0) || 0),
+        0
+      );
+      const isAllExempt = (request.exams || []).length > 0 && computedTotalAmount === 0;
+
       const newRequest: any = sanitizeData(
         stampTenantData(
           {
@@ -52,7 +58,9 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
             date: today.toISOString(),
             createdAt: today.toISOString(),
             status: 'en attente',
-            billingStatus: 'pending',
+            billingStatus: isAllExempt ? 'exonéré' : 'pending',
+            isExonerated: isAllExempt,
+            totalAmount: computedTotalAmount,
             doctor: doctorName,
             doctorName,
             doctorId,
@@ -63,7 +71,7 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
             practitionerRole: user?.role || 'MEDECIN',
             exams: (request.exams || []).map((e: any) => ({
               ...e,
-              acte_id: e.acte_id || e.id || null,
+              acte_id: e.acte_id || e.actId || e.id || null,
               practitionerId: doctorId,
               practitionerName: doctorName,
             })),
@@ -140,7 +148,9 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
       setShowNewRequest(false);
       window.dispatchEvent(
         new CustomEvent('app-notification', {
-          detail: '✓ Bulletin d\'examens transmis au Laboratoire et à la Caisse.',
+          detail: isAllExempt
+            ? '✓ Examens exonérés (0 FCFA) — transmis directement au Laboratoire sans passage Caisse.'
+            : "✓ Bulletin d'examens transmis au Laboratoire et à la Caisse.",
         })
       );
 
@@ -193,8 +203,10 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
           patientId={patient.id}
           patientName={`${patient.firstName} ${patient.lastName}`}
           patientAge={calculateAge(patient.birthDate)}
+          patientBirthDate={patient.birthDate}
           patientSex={patient.gender}
           patientDossier={patient.id}
+          isPregnant={Boolean((patient as any).isPregnant || (patient as any).enceinte)}
           prescriberId={user?.id || 'unknown'}
           prescriberName={user?.name || 'Inconnu'}
           requestingService="Consultation"

@@ -56,6 +56,7 @@ import { Breadcrumbs } from '../components/common/Breadcrumbs';
 import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { evaluateActExemption } from '../src/utils/actExemptionEngine';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
 import { getApiUrl } from '../src/utils/apiConfig';
 import { Partenaire, PartenaireAvantageRule } from '../src/types/partenaires';
@@ -310,7 +311,8 @@ export const buildMotifsFromMedicalActsAndServices = (
       codeInterne: act.codeInterne || (act as any).code || '',
       description: act.description || matchedService?.description || '',
       requiresPrescription: Boolean(act.requiresPrescription || act.soumisOrdonnance),
-      validite_jours: Math.max(0, Math.floor(Number(act.validite_jours ?? (act as any).validityDays ?? 0) || 0))
+      validite_jours: Math.max(0, Math.floor(Number(act.validite_jours ?? (act as any).validityDays ?? 0) || 0)),
+      exemptionRules: Array.isArray((act as any).exemptionRules) ? (act as any).exemptionRules : []
     } as any);
   }
 
@@ -2264,17 +2266,28 @@ const Reception: React.FC<ReceptionProps> = ({
   };
 
   const totalToPay = useMemo(() => {
+    const patCtx = {
+      age: currentPatient?.age,
+      birthDate: currentPatient?.birthDate,
+      gender: currentPatient?.gender,
+      isPregnant: Boolean((currentPatient as any)?.isPregnant || (currentPatient as any)?.enceinte),
+      serviceName: selectedMotif?.queueName || currentMotifCategory,
+      department: currentMotifCategory,
+    };
+    const effectiveFeeForMotif = (m: any) =>
+      evaluateActExemption({ price: m?.fee || 0, exemptionRules: m?.exemptionRules }, patCtx).effectivePrice;
+
     if (selectedSoinsMotifs.length > 0 && currentMotifCategory === 'SOINS') {
-      const soinsTotal = selectedSoinsMotifs.reduce((sum, m) => sum + (m.fee || 0), 0);
+      const soinsTotal = selectedSoinsMotifs.reduce((sum, m) => sum + effectiveFeeForMotif(m), 0);
       return (activeFollowUpCheck.isFreeFollowUp ? 0 : soinsTotal) + (notebookAdded ? 1000 : 0);
     }
     if (selectedMotif) {
-      const baseFee = activeFollowUpCheck.isFreeFollowUp ? 0 : selectedMotif.fee;
+      const baseFee = activeFollowUpCheck.isFreeFollowUp ? 0 : effectiveFeeForMotif(selectedMotif);
       return baseFee + (notebookAdded ? 1000 : 0);
     }
     if (!visitMotif) return 0;
     return getOrientationData(visitMotif).fee + (notebookAdded ? 1000 : 0);
-  }, [selectedSoinsMotifs, currentMotifCategory, selectedMotif, visitMotif, notebookAdded, activeFollowUpCheck.isFreeFollowUp]);
+  }, [selectedSoinsMotifs, currentMotifCategory, selectedMotif, visitMotif, notebookAdded, activeFollowUpCheck.isFreeFollowUp, currentPatient]);
 
   const paymentStats = useMemo(() => {
     const received = parseFloat(amountReceived) || 0;
@@ -6340,8 +6353,10 @@ const Reception: React.FC<ReceptionProps> = ({
           patientId={currentPatient.id || 'unknown'}
           patientName={`${currentPatient.lastName} ${currentPatient.firstName}`}
           patientAge={calculateAge(currentPatient.birthDate || '')}
+          patientBirthDate={currentPatient.birthDate || ''}
           patientSex={currentPatient.gender || 'M'}
           patientDossier={currentPatient.id || 'unknown'}
+          isPregnant={Boolean((currentPatient as any).isPregnant || (currentPatient as any).enceinte)}
           prescriberId={user?.id || 'unknown'}
           prescriberName={user?.name || 'Réceptionniste'}
           requestingService="Accueil"
@@ -6351,12 +6366,14 @@ const Reception: React.FC<ReceptionProps> = ({
               alert("Action non autorisée en mode lecture seule.");
               return;
             }
+            const isAllExempt = (request.exams || []).length > 0 && Number(request.totalAmount || 0) === 0;
             const newRequest: LabExamRequest = {
               ...request,
               id: `REQ-${Date.now()}`,
               date: new Date().toISOString(),
               status: 'en attente',
-              billingStatus: 'pending'
+              billingStatus: isAllExempt ? 'exonéré' : 'pending',
+              isExonerated: isAllExempt,
             };
             
             // Save to localStorage
@@ -6367,27 +6384,32 @@ const Reception: React.FC<ReceptionProps> = ({
             // 1. Save to Firebase Firestore custom collection `laboratory_requests` and standard `lab_requests`
             try {
               const notifDocRef = doc(collection(db, 'notifications'));
+              const stampedReq = sanitizeData(stampTenantData(newRequest, user, establishment));
 
-              const p1 = setDoc(doc(db, 'laboratory_requests', newRequest.id), sanitizeData({
+              const p1 = setDoc(doc(db, 'laboratory_requests', newRequest.id), sanitizeData(stampTenantData({
                 ...newRequest,
                 user: user?.name || 'Agent Accueil',
                 createdAt: new Date().toISOString()
-              }));
-              const p2 = setDoc(doc(db, 'lab_requests', newRequest.id), sanitizeData(newRequest));
-              const p3 = setDoc(notifDocRef, sanitizeData({
+              }, user, establishment)));
+              const p2 = setDoc(doc(db, 'lab_requests', newRequest.id), stampedReq);
+              const p3 = setDoc(notifDocRef, sanitizeData(stampTenantData({
                 id: notifDocRef.id,
-                message: `Prescription d'analyses de laboratoire pour ${newRequest.patientName}`,
+                message: isAllExempt
+                  ? `Examens labo EXONÉRÉS (0 FCFA) pour ${newRequest.patientName} — Prêt pour prélèvement`
+                  : `Prescription d'analyses de laboratoire pour ${newRequest.patientName}`,
                 module: 'Reception',
                 targetModules: ['Lab'],
                 createdAt: new Date().toISOString()
-              }));
-              const p4 = logAudit(`Création bulletin d'examens`, { reqId: newRequest.id, exams: newRequest.exams });
+              }, user, establishment)));
+              const p4 = logAudit(`Création bulletin d'examens`, { reqId: newRequest.id, exams: newRequest.exams, isExonerated: isAllExempt });
 
               await Promise.all([p1, p2, p3, p4]);
 
               // 3. Dispatch local notification as toast
               window.dispatchEvent(new CustomEvent('app-notification', { 
-                detail: `Nouvelle prescription d'examens labo pour ${newRequest.patientName}` 
+                detail: isAllExempt
+                  ? `✓ Examens exonérés (0 FCFA) transmis directement au Laboratoire pour ${newRequest.patientName}`
+                  : `Nouvelle prescription d'examens labo pour ${newRequest.patientName}` 
               }));
 
             } catch (error) {
@@ -6398,7 +6420,9 @@ const Reception: React.FC<ReceptionProps> = ({
             handleGeneratePDF('bulletin_examens', newRequest);
 
             setShowLabExamForm(false);
-            setStep('payment'); // Move to payment after prescribing
+            if (!isAllExempt) {
+              setStep('payment'); // Move to payment only if a payable balance remains
+            }
           }}
         />
       )}
