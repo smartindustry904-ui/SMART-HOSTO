@@ -135,6 +135,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { id: 'module_pharmacie', label: 'Pharmacie', serviceId: 'SRV-PHARMACIE' },
   { id: 'module_caisse', label: 'Caisse', serviceId: 'SRV-CAISSE' },
   { id: 'module_comptabilite', label: 'Comptabilité', serviceId: 'SRV-COMPTABILITE' },
+  { id: 'module_partenaires', label: 'Partenaires & Conventions', serviceId: 'SRV-PARTENAIRES' },
   { id: 'module_urgence', label: 'Urgence', serviceId: 'SRV-URGENCES' },
   { id: 'module_laboratoire', label: 'Laboratoire', serviceId: 'SRV-LABO' },
   { id: 'module_imagerie', label: 'Imagerie', serviceId: 'SRV-IMAGERIE' },

@@ -3,6 +3,7 @@ import { EstablishmentConfig, ParametresCaisse, Role, Service, MedicalAct } from
 import { db, sanitizeData } from '../src/firebase';
 import { collection, onSnapshot, query, limit, getDocs, addDoc, updateDoc, doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { computeStructureEntitlements, SAAS_PLANS } from '../src/config/plans';
 
 export const PREDEFINED_MEDICAL_ACTS: Partial<MedicalAct>[] = [
   // CONSULTATIONS
@@ -541,16 +542,37 @@ export const useHospitalServices = () => {
           const cData = cSnap.data();
           const servicesConfig = cData.servicesConfig || {};
           const activatedModules = cData.activatedModules || {};
+          const featureFlags = cData.featureFlags || {};
           const defaultList = getDefaultServices();
+
+          // Compute entitlements with the exact same engine as Super Admin (plan + custom grants/revocations)
+          const entitlements = computeStructureEntitlements(
+            String(cData.licenseType || 'STANDARD').toUpperCase(),
+            servicesConfig,
+            [],
+            SAAS_PLANS
+          );
+          const entById = new Map(entitlements.map(e => [e.serviceId.toUpperCase(), e]));
 
           const formatted = defaultList.map(s => {
             const hasModule = hasImplementedModule(s.id);
-            let active = hasModule && (s.status === 'active');
+            const upperId = s.id.toUpperCase();
+            const ent = entById.get(upperId);
+            let active = hasModule && (ent ? ent.is_active : s.status === 'active');
+
             if (servicesConfig[s.id] !== undefined) {
-              active = hasModule && (servicesConfig[s.id].status === 'active' || servicesConfig[s.id].is_active === true);
+              active =
+                hasModule &&
+                !servicesConfig[s.id].isRevoked &&
+                (servicesConfig[s.id].status === 'active' || servicesConfig[s.id].is_active === true);
             } else if (activatedModules[s.id] !== undefined) {
               active = hasModule && Boolean(activatedModules[s.id]);
             }
+
+            if (upperId === 'SRV-PARTENAIRES' && typeof featureFlags.module_partenaires === 'boolean') {
+              active = hasModule && featureFlags.module_partenaires;
+            }
+
             return {
               ...s,
               status: (active ? 'active' : 'inactive') as 'active' | 'inactive',

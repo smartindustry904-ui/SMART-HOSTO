@@ -355,18 +355,32 @@ export const isUserAuthorizedForModule = (
 
   const rolesList = (customRoles && customRoles.length > 0) ? customRoles : getCachedCustomRoles();
 
+  let hasExplicitModuleRbac = false;
   for (const roleId of userRoles) {
     const roleDef = rolesList.find(r => r.id === roleId);
     if (roleDef && roleDef.permissions) {
+      if (roleDef.permissions['global']?.includes('full_admin')) {
+        return true;
+      }
+      const moduleKeys = Object.keys(roleDef.permissions).filter(k => k.startsWith('module_'));
+      if (moduleKeys.length > 0) {
+        hasExplicitModuleRbac = true;
+      }
       let actions = roleDef.permissions[targetRbacKey];
       // Only fall back to consultation for legacy nursing roles if unconfigured
-      if ((!actions || actions.length === 0) && targetRbacKey === 'module_soins_infirmiers') {
+      if ((!actions || actions.length === 0) && targetRbacKey === 'module_soins_infirmiers' && roleId === 'role_infirmier') {
         actions = roleDef.permissions['module_consultation'];
       }
       if (Array.isArray(actions) && actions.length > 0) {
         return true;
       }
     }
+  }
+
+  // If the user's assigned role(s) have explicit module permissions configured by the Hospital Admin,
+  // enforce them strictly so revoking a module from a role immediately removes access for those users.
+  if (hasExplicitModuleRbac) {
+    return false;
   }
 
   // 2. Resolve effective primary role for standard role enforcement

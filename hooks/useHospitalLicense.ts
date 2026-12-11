@@ -3,7 +3,7 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../src/firebase';
 import { User, EstablishmentConfig, Licence } from '../types';
 import { getActiveTenantId, belongsToTenant } from '../src/utils/tenant';
-import { SAAS_PLANS, SaaSPlanId } from '../src/config/plans';
+import { SAAS_PLANS, SaaSPlanId, computeStructureEntitlements } from '../src/config/plans';
 
 export interface HospitalLicenseInfo {
   clinicId: string;
@@ -27,8 +27,10 @@ export interface HospitalLicenseInfo {
 }
 
 export function useHospitalLicense(user?: User | null, establishment?: EstablishmentConfig | null) {
-  const [activeHospitalRecord, setActiveHospitalRecord] = useState<any>(null);
+  const [hospitalDocRecord, setHospitalDocRecord] = useState<any>(null);
+  const [clinicDocRecord, setClinicDocRecord] = useState<any>(null);
   const [licencesCatalog, setLicencesCatalog] = useState<Licence[]>([]);
+  const [saasPlansCatalog, setSaasPlansCatalog] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
 
   const activeTenantId = getActiveTenantId(user, establishment);
@@ -38,6 +40,19 @@ export function useHospitalLicense(user?: User | null, establishment?: Establish
     const unsubLicences = onSnapshot(collection(db, 'licences'), (snap) => {
       setLicencesCatalog(snap.docs.map(d => ({ id: d.id, ...d.data() } as Licence)));
     }, (err) => console.warn('useHospitalLicense: Error listening to licences', err));
+
+    // 1b. Listen to live saas_plans (same source of truth as Super Admin)
+    const unsubPlans = onSnapshot(collection(db, 'saas_plans'), (snap) => {
+      if (!snap.empty) {
+        const map: Record<string, any> = {};
+        snap.docs.forEach(d => {
+          const data = d.data() as any;
+          const id = String(data.id || d.id).toUpperCase();
+          map[id] = { id, ...data };
+        });
+        setSaasPlansCatalog(map);
+      }
+    }, () => {});
 
     // 2. Listen to hospitals collection
     const unsubHospitals = onSnapshot(collection(db, 'hospitals'), (snap) => {
@@ -49,9 +64,7 @@ export function useHospitalLicense(user?: User | null, establishment?: Establish
           (activeTenantId === 'default_hospital' && (d.data().isDefault || d.id === 'default_hospital'))
         );
         if (found) {
-          setActiveHospitalRecord({ id: found.id, ...found.data() });
-          setLoading(false);
-          return;
+          setHospitalDocRecord({ id: found.id, ...found.data() });
         }
       }
       setLoading(false);
@@ -60,26 +73,50 @@ export function useHospitalLicense(user?: User | null, establishment?: Establish
       setLoading(false);
     });
 
-    // 3. Fallback listen to saas_clinics
+    // 3. Listen to saas_clinics (authoritative Super Admin entitlement store)
     const unsubClinics = onSnapshot(collection(db, 'saas_clinics'), (snap) => {
       if (!snap.empty) {
         const found = snap.docs.find(d => 
           d.id === activeTenantId || 
           d.data().clinicId === activeTenantId || 
-          d.data().tenantId === activeTenantId
+          d.data().tenantId === activeTenantId ||
+          (activeTenantId === 'default_hospital' && (d.data().isDefault || d.id === 'default_hospital'))
         );
         if (found) {
-          setActiveHospitalRecord((prev: any) => prev || { id: found.id, ...found.data() });
+          setClinicDocRecord({ id: found.id, ...found.data() });
         }
       }
+      setLoading(false);
     }, () => {});
 
     return () => {
       unsubLicences();
+      unsubPlans();
       unsubHospitals();
       unsubClinics();
     };
   }, [activeTenantId]);
+
+  // Merge hospitals + saas_clinics so Super Admin changes in either collection apply immediately
+  const activeHospitalRecord = useMemo(() => {
+    if (!hospitalDocRecord && !clinicDocRecord) return null;
+    return {
+      ...(hospitalDocRecord || {}),
+      ...(clinicDocRecord || {}),
+      servicesConfig: {
+        ...(hospitalDocRecord?.servicesConfig || {}),
+        ...(clinicDocRecord?.servicesConfig || {}),
+      },
+      activatedModules: {
+        ...(hospitalDocRecord?.activatedModules || {}),
+        ...(clinicDocRecord?.activatedModules || {}),
+      },
+      featureFlags: {
+        ...(hospitalDocRecord?.featureFlags || {}),
+        ...(clinicDocRecord?.featureFlags || {}),
+      },
+    };
+  }, [hospitalDocRecord, clinicDocRecord]);
 
   const licenseInfo = useMemo<HospitalLicenseInfo>(() => {
     const rawName = activeHospitalRecord?.nom_licence || activeHospitalRecord?.licenseType || 'Standard';
@@ -135,46 +172,44 @@ export function useHospitalLicense(user?: User | null, establishment?: Establish
         ? 'WARNING' 
         : 'ACTIVE';
 
-    // Compute authorized/licensed service IDs for this hospital
-    let licensedServiceIds: string[] = [];
+    // Compute authorized/licensed service IDs using the EXACT same entitlement engine as Super Admin
+    const effectivePlans: Record<string, any> = { ...SAAS_PLANS, ...saasPlansCatalog };
+    const planKey = String(activeHospitalRecord?.licenseType || cleanPlanName || 'STANDARD').toUpperCase() as SaaSPlanId;
+    const mergedServicesConfig = activeHospitalRecord?.servicesConfig || {};
 
-    // 1. Check servicesConfig in record
-    if (activeHospitalRecord?.servicesConfig) {
-      Object.entries(activeHospitalRecord.servicesConfig).forEach(([srvId, cfg]: [string, any]) => {
-        if (cfg?.is_active === true || cfg?.status === 'active' || cfg?.isAuthorized === true) {
-          licensedServiceIds.push(srvId.toUpperCase());
-        }
-      });
-    }
+    const entitlements = computeStructureEntitlements(
+      planKey,
+      mergedServicesConfig,
+      [],
+      effectivePlans
+    );
 
-    // 2. Check activatedModules
+    const licensedSet = new Set<string>(
+      entitlements
+        .filter(e => e.isImplemented && e.isAuthorized && e.is_active)
+        .map(e => e.serviceId.toUpperCase())
+    );
+
+    // Also respect explicit activatedModules SRV-* flags (unless explicitly revoked in servicesConfig)
     if (activeHospitalRecord?.activatedModules) {
       Object.entries(activeHospitalRecord.activatedModules).forEach(([modKey, isActive]) => {
-        if (isActive && modKey.startsWith('SRV-')) {
-          licensedServiceIds.push(modKey.toUpperCase());
+        const upperKey = modKey.toUpperCase();
+        if (isActive && upperKey.startsWith('SRV-') && !mergedServicesConfig[upperKey]?.isRevoked) {
+          licensedSet.add(upperKey);
         }
       });
     }
 
-    // 3. Check includedServiceIds in activeHospitalRecord
-    if (Array.isArray(activeHospitalRecord?.includedServiceIds) && activeHospitalRecord.includedServiceIds.length > 0) {
-      licensedServiceIds.push(...activeHospitalRecord.includedServiceIds.map((s: string) => s.toUpperCase()));
+    // Respect explicit Super Admin featureFlags.module_partenaires toggle
+    if (activeHospitalRecord?.featureFlags && typeof activeHospitalRecord.featureFlags.module_partenaires === 'boolean') {
+      if (activeHospitalRecord.featureFlags.module_partenaires) {
+        licensedSet.add('SRV-PARTENAIRES');
+      } else {
+        licensedSet.delete('SRV-PARTENAIRES');
+      }
     }
 
-    // 4. Check matchedLicence
-    if (Array.isArray(matchedLicence?.includedServiceIds) && matchedLicence.includedServiceIds.length > 0) {
-      licensedServiceIds.push(...matchedLicence.includedServiceIds.map((s: string) => s.toUpperCase()));
-    }
-
-    // 5. Check SaaS plan catalog fallback
-    const planKey = (activeHospitalRecord?.licenseType || cleanPlanName) as SaaSPlanId;
-    const planDef = SAAS_PLANS[planKey] || SAAS_PLANS[cleanPlanName as SaaSPlanId] || SAAS_PLANS.STANDARD;
-    if (licensedServiceIds.length === 0 && planDef?.includedServiceIds) {
-      licensedServiceIds = [...planDef.includedServiceIds];
-    }
-
-    // Deduplicate
-    licensedServiceIds = Array.from(new Set(licensedServiceIds));
+    const licensedServiceIds = Array.from(licensedSet);
 
     return {
       clinicId: activeTenantId,
@@ -208,7 +243,7 @@ export function useHospitalLicense(user?: User | null, establishment?: Establish
       contactPhone: '+237 222 33 44 55',
       loading
     };
-  }, [activeHospitalRecord, licencesCatalog, activeTenantId, establishment, loading]);
+  }, [activeHospitalRecord, licencesCatalog, saasPlansCatalog, activeTenantId, establishment, loading]);
 
   return licenseInfo;
 }

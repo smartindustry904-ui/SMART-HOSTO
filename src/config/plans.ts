@@ -229,6 +229,7 @@ export const computeStructureEntitlements = (
     { id: 'SRV-PHARMACIE', name: 'Pharmacie', type: 'technique', description: 'Gestion des stocks et délivrance d\'ordonnances' },
     { id: 'SRV-CAISSE', name: 'Caisse & Facturation', type: 'administratif', description: 'Facturation, encaissements et reçus' },
     { id: 'SRV-COMPTABILITE', name: 'Comptabilité', type: 'administratif', description: 'Gestion financière, trésorerie et bilans' },
+    { id: 'SRV-PARTENAIRES', name: 'Partenaires & Conventions', type: 'administratif', description: 'Assurances, mutuelles, entreprises et conventions tarifaires' },
     // Un-implemented services
     { id: 'SRV-DERMATOLOGIE', name: 'Dermatologie', type: 'specialise', description: 'Maladies de la peau (intégré aux consultations)' },
     { id: 'SRV-CARDIOLOGIE', name: 'Cardiologie', type: 'specialise', description: 'Maladies cardiovasculaires' },

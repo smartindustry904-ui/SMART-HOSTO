@@ -26,26 +26,35 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
   const licenseInfo = useHospitalLicense(currentUser);
   const { services } = useHospitalServices();
 
-  // Strict license-based filtering: only modules included in the hospital's active license are visible in Roles
+  // Synced with Super Admin & Hospital active modules (computeStructureEntitlements + active services)
   const visiblePermissionModules = useMemo(() => {
-    return PERMISSION_MODULES.filter(module => {
-      if (!module.serviceId) return true;
+    const licensedSet = new Set((licenseInfo.licensedServiceIds || []).map(s => s.toUpperCase()));
+    const activeServiceSet = new Set(
+      (services || [])
+        .filter(s => s.status === 'active' && s.is_active !== false)
+        .map(s => s.id.toUpperCase())
+    );
 
-      const licensedServices = licenseInfo.licensedServiceIds || [];
-      if (licensedServices.length > 0) {
-        const isLicensed = licensedServices.some(sId => sId.toUpperCase() === module.serviceId?.toUpperCase());
-        if (!isLicensed) return false;
+    const filtered = PERMISSION_MODULES.filter(module => {
+      if (!module.serviceId) return true;
+      const upperSrv = module.serviceId.toUpperCase();
+
+      // If Super Admin license entitlements are loaded, include modules authorized & active in Super Admin OR active in hospital services
+      if (licensedSet.size > 0) {
+        if (licensedSet.has(upperSrv)) return true;
+        // Also allow if explicitly active in hospital_services (except unimplemented modules)
+        if (activeServiceSet.has(upperSrv)) return true;
+        return false;
       }
 
-      if (services && services.length > 0) {
-        const matchingService = services.find(s => s.id.toUpperCase() === module.serviceId?.toUpperCase());
-        if (matchingService && matchingService.status === 'inactive' && matchingService.is_active === false) {
-          return false;
-        }
+      if (activeServiceSet.size > 0) {
+        return activeServiceSet.has(upperSrv);
       }
 
       return true;
     });
+
+    return filtered;
   }, [licenseInfo.licensedServiceIds, services]);
 
   // Initialize default roles if empty
@@ -175,6 +184,21 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
         ...editingRole.permissions,
         [module]: newModulePerms
       }
+    });
+  };
+
+  const toggleAllModuleActions = (moduleId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!editingRole) return;
+    const current = editingRole.permissions[moduleId] || [];
+    const allIds = MODULE_ACTIONS.map(a => a.id);
+    const next = current.length === allIds.length ? [] : allIds;
+    setEditingRole({
+      ...editingRole,
+      permissions: {
+        ...editingRole.permissions,
+        [moduleId]: next,
+      },
     });
   };
 
@@ -341,6 +365,16 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
                         >
                           <span className="font-bold text-slate-700">{module.label}</span>
                           <div className="flex items-center gap-3">
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => toggleAllModuleActions(module.id, e)}
+                              className="px-2 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-[10px] font-bold text-slate-600 hover:text-emerald-700 transition-colors"
+                            >
+                              {(editingRole.permissions[module.id]?.length || 0) === MODULE_ACTIONS.length
+                                ? 'Tout retirer'
+                                : 'Tout activer'}
+                            </span>
                             {editingRole.permissions[module.id]?.length > 0 && (
                               <span className="px-2 py-1 bg-emerald-100 text-emerald-700 text-[10px] font-black rounded-lg">
                                 {editingRole.permissions[module.id].length} / {MODULE_ACTIONS.length}
