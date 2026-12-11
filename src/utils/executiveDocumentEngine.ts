@@ -678,7 +678,7 @@ function buildExecutivePdfInstance(docAtt: StudioDocumentAttachment): { pdf: jsP
 
   if (docAtt.rows && docAtt.rows.length > 0 && docAtt.columns && docAtt.columns.length > 0) {
     renderRecordTable(
-      `Journal Detaille des Operations (${docAtt.rows.length} enregistrements)`,
+      docAtt.tableTitle || `Données Détaillées (${docAtt.rows.length} enregistrements)`,
       docAtt.columns,
       docAtt.rows
     );
@@ -690,6 +690,24 @@ function buildExecutivePdfInstance(docAtt: StudioDocumentAttachment): { pdf: jsP
       docAtt.secondaryTable.columns,
       docAtt.secondaryTable.rows
     );
+  }
+
+  // Optional concise closing summary box enclosing the table
+  if (docAtt.closingSummary && docAtt.closingSummary.trim()) {
+    const cleanClosing = sanitizePdfText(docAtt.closingSummary.trim());
+    const wrapped = pdf.splitTextToSize(cleanClosing, cw - 8);
+    const boxH = Math.max(11, wrapped.length * 4.5 + 6);
+    ensureSpace(boxH + 4);
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(203, 213, 225);
+    pdf.roundedRect(m, y, cw, boxH, 2, 2, 'FD');
+    pdf.setFillColor(37, 99, 235);
+    pdf.rect(m, y + 1, 1.5, boxH - 2, 'F');
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(51, 65, 85);
+    pdf.text(wrapped, m + 4.5, y + 5.5);
+    y += boxH + 4;
   }
 
   // ==================== 6. FOOTER WITH PAGE NUMBERS ON EVERY PAGE ====================

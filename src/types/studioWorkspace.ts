@@ -138,6 +138,8 @@ export interface StudioDocumentAttachment {
   subtitle?: string;
   periodLabel?: string;
   markdownContent: string;
+  tableTitle?: string;
+  closingSummary?: string;
   rows: Record<string, any>[];
   columns?: { key: string; label: string }[];
   kpis?: StudioDocumentKpi[];

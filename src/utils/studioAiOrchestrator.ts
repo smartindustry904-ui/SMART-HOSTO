@@ -1647,8 +1647,9 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
    - RESTE STRICTEMENT CIBLÉ SUR LA DEMANDE : Sois clair et légèrement explicatif, mais JAMAIS verbeux et n'ajoute JAMAIS d'informations non demandées d'autres modules (ex: ne mets JAMAIS de KPIs Caisse, Recettes ou Lits dans un document sur le Personnel, les Patients ou les Stocks !).
    - PRÉSENTATION DANS LA DISCUSSION : L'interface convertit automatiquement tes titres (\`##\`, \`###\`) et tableaux Markdown (\`| Colonne 1 | Colonne 2 |\`) en blocs visuels propres. Adapte la longueur à la question.
    - DOCUMENTS TÉLÉCHARGEABLES (\`generate_document\`) :
-     * Si l'utilisateur demande une liste simple ou précise *"uniquement la liste"*, *"sans résumé exécutif"*, *"just the list"*, *"no executive summary"* : rédige uniquement une phrase courte de confirmation (PAS de Synthèse Exécutive, PAS de Recommandations) et passe OBLIGATOIREMENT \`"includeSummary": false, "includeKpis": false\` dans \`generate_document\`.
-     * Si l'utilisateur demande un rapport analytique complet sur un domaine précis, rédige une synthèse courte et ciblée UNIQUEMENT sur ce domaine (sans données d'autres modules) et passe \`"includeSummary": true\`.
+     * Vérifie TOUJOURS que \`"entity"\` correspond EXACTEMENT au sujet du document (ex: \`"personnel"\` pour un rapport du personnel — JAMAIS \`"factures"\` !).
+     * Si la demande est générale/non spécifique (ex: *"create a pdf doc with the staff and tier info"*, *"rapport détaillé du personnel"*), rédige une courte introduction et une brève synthèse ciblée UNIQUEMENT sur ce sujet (jamais de données d'autres modules) et passe \`"includeSummary": true\`.
+     * Si l'utilisateur demande explicitement *"uniquement la liste"*, *"sans résumé exécutif"*, *"just the list"*, *"no executive summary"* : reste très bref (une phrase d'introduction courte) et passe \`"includeSummary": false, "includeKpis": false\`.
      * **INTERDICTION ABSOLUE** : N'écris JAMAIS \`[Document généré : ...]\` ou \`[Document régénéré : ...]\` en texte brut ! Pour créer, modifier, simplifier ou **régénérer** un fichier téléchargeable (PDF, Excel, Word, CSV), tu DOIS OBLIGATOIREMENT inclure le bloc \`\`\`studio_tool\`\`\` avec \`"tool": "generate_document"\` — sinon aucun bouton Télécharger n'apparaîtra pour l'utilisateur !
    - Pour une simple salutation ou question analytique sans modification du canevas ni export, réponds naturellement avec les vrais chiffres SANS bloc JSON.
    - Pour toute action sur le canevas ou export, inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` :
@@ -2527,7 +2528,7 @@ async function buildLiveDocumentAttachment(params: {
   const {
     format,
     title,
-    entity,
+    entity: rawEntity,
     dateRange,
     tenantId,
     hospitalName,
@@ -2539,13 +2540,30 @@ async function buildLiveDocumentAttachment(params: {
     includeKpis,
   } = params;
 
-  const minimalRequestedByPrompt = Boolean(
+  // Guard against entity mismatch (e.g. LLM passing entity="factures" when title/prompt is clearly "Rapport du personnel")
+  const subjectText = `${title || ''} ${userPrompt || ''}`;
+  const detectedFromSubject = detectEntity(subjectText);
+  const explicitlyFinancialSubject = /(caisse|facture|recette|chiffre|revenu|paiement|encaissement|tr[eé]sorerie|compta|d[eé]pense|bilan financier)/i.test(
+    subjectText
+  );
+  const entity: LiveQueryEntity =
+    rawEntity === 'factures' && !explicitlyFinancialSubject && detectedFromSubject !== 'factures'
+      ? detectedFromSubject
+      : rawEntity;
+
+  const tableOnlyRequested = Boolean(
     userPrompt &&
-      /(juste|uniquement|only|no\s+executive|no\s+summary|noexcutive|sans\s+synth[eè]se|sans\s+r[eé]sum[eé]|pas\s+de\s+r[eé]sum[eé]|simple\s+liste|list\s+only|sans\s+kpi|without\s+summary|just\s+the\s+)/i.test(
+      /(only\s+the\s+table|just\s+the\s+table|uniquement\s+le\s+tableau|juste\s+le\s+tableau|tableau\s+seul)/i.test(
         userPrompt
       )
   );
-  const isMinimalListMode = includeSummary === false || minimalRequestedByPrompt;
+  const minimalRequestedByPrompt = Boolean(
+    userPrompt &&
+      /(juste\s+la\s+liste|uniquement\s+la\s+liste|list\s+only|only\s+the\s+list|no\s+executive|no\s+summary|noexcutive|sans\s+synth[eè]se|sans\s+r[eé]sum[eé]|pas\s+de\s+r[eé]sum[eé]|sans\s+kpi|without\s+summary)/i.test(
+        userPrompt
+      )
+  );
+  const isMinimalListMode = includeSummary === false || minimalRequestedByPrompt || tableOnlyRequested;
   const isDirectoryEntity = [
     'personnel',
     'patients',
@@ -2568,7 +2586,9 @@ async function buildLiveDocumentAttachment(params: {
     ALL: 'Historique complet',
   };
   const effectiveRange: LiveQueryDateRange =
-    entity === 'pharmacie_stock' || entity === 'hospitalisations' ? 'ALL' : dateRange;
+    ['pharmacie_stock', 'hospitalisations', 'personnel', 'patients', 'services', 'partenaires', 'dettes'].includes(entity)
+      ? 'ALL'
+      : dateRange;
   const periodLabel = periodLabels[effectiveRange] || '30 derniers jours';
 
   // For revenue reports ('factures'), reconcile strictly: PAID cashier transactions in primary table, PENDING in secondary table!
@@ -2843,10 +2863,42 @@ async function buildLiveDocumentAttachment(params: {
   const defaultScopedMd =
     entity === 'factures' || entity === 'comptabilite'
       ? `## Synthèse Financière (${periodLabel})\n- **Recettes 30 jours :** ${formatFcfaAscii(snap.finance.revenue30d)} (${snap.finance.txCount30d} factures)\n- **En attente Caisse :** ${formatFcfaAscii(snap.finance.pendingCaisseAmount)} (${snap.finance.pendingCaisseCount} dossiers)\n- **Solde Net (30j) :** ${formatFcfaAscii(snap.finance.netBalance30d)}${cashierTableMd}`
-      : `Ce document présente les données temps réel pour **${cleanTitle}** (${live.tableRows.length} enregistrement(s)) — **${hospitalName}**.`;
+      : entity === 'personnel'
+      ? `Ce document présente l'effectif enregistré de **${hospitalName}** (**${live.tableRows.length} membre(s)** répartis par rôle et statut), extrait en temps réel de l'annuaire interne.`
+      : `Ce document présente la synthèse temps réel pour **${cleanTitle}** (**${live.tableRows.length} enregistrement(s)**) — **${hospitalName}**.`;
 
-  const finalMarkdown = isMinimalListMode
+  // Entity-specific dynamic table title (never show "Journal Detaille des Operations" for Personnel/Patients/Stock!)
+  const entityTableTitles: Partial<Record<LiveQueryEntity, string>> = {
+    personnel: `Liste du Personnel (${live.tableRows.length} membre${live.tableRows.length > 1 ? 's' : ''})`,
+    patients: `Répertoire des Patients (${live.tableRows.length} dossier${live.tableRows.length > 1 ? 's' : ''})`,
+    pharmacie_stock: `Inventaire Pharmacie (${live.tableRows.length} référence${live.tableRows.length > 1 ? 's' : ''})`,
+    hospitalisations: `État des Hospitalisations & Lits (${live.tableRows.length})`,
+    labo_examens: `Examens de Laboratoire (${live.tableRows.length})`,
+    soins: `Actes de Soins Infirmiers (${live.tableRows.length})`,
+    partenaires: `Liste des Partenaires & Conventions (${live.tableRows.length})`,
+    services: `Services Hospitaliers (${live.tableRows.length})`,
+    consultations: `Consultations Enregistrées (${live.tableRows.length})`,
+    ordonnances: `Ordonnances Médicales (${live.tableRows.length})`,
+    factures: `Journal des Opérations Caisse (${live.tableRows.length})`,
+    comptabilite: `Écritures Comptables (${live.tableRows.length})`,
+  };
+  const tableTitle = entityTableTitles[entity] || `Données Détaillées (${live.tableRows.length} enregistrements)`;
+
+  // Concise closing summary enclosing the table (omitted only if user explicitly demanded "only the table")
+  const activeStaffCount =
+    entity === 'personnel'
+      ? live.tableRows.filter((r) => String(r.statut || '').toUpperCase().includes('ACT')).length
+      : 0;
+  const closingSummary = tableOnlyRequested
+    ? undefined
+    : entity === 'personnel'
+    ? `Synthèse : ${live.tableRows.length} membre(s) du personnel répertorié(s) (${activeStaffCount} actif(s)) au sein de ${hospitalName}.`
+    : `Synthèse : ${live.tableRows.length} enregistrement(s) consolidé(s) en temps réel pour ${cleanTitle} (${periodLabel}).`;
+
+  const finalMarkdown = tableOnlyRequested
     ? ''
+    : isMinimalListMode
+    ? `Liste officielle générée en temps réel pour **${cleanTitle}** — **${hospitalName}**.`
     : cleanedAiNarrative.length > 0
     ? `${cleanedAiNarrative}${cashierTableMd && !cleanedAiNarrative.toLowerCase().includes('caissier') ? cashierTableMd : ''}`
     : defaultScopedMd;
@@ -2865,6 +2917,8 @@ async function buildLiveDocumentAttachment(params: {
       : `Établissement ${hospitalName} • Données consolidées en temps réel`,
     periodLabel,
     markdownContent: finalMarkdown,
+    tableTitle,
+    closingSummary,
     rows: live.tableRows,
     columns: live.columns,
     kpis,
