@@ -750,98 +750,98 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
     const sanitizedBaseSalary = Math.max(0, Math.floor(Number(newUser.salaire_de_base) || 0));
 
+    const derivePrimaryRole = (selectedRoleIds: string[], fallbackRole?: Role): Role => {
+      if (selectedRoleIds.includes('role_admin')) return Role.ADMIN;
+      if (selectedRoleIds.includes('role_medecin') || selectedRoleIds.includes('role_chef_service')) return Role.DOCTOR;
+      if (selectedRoleIds.includes('role_infirmier')) return Role.NURSE;
+      if (selectedRoleIds.includes('role_caissier')) return Role.CASHIER;
+      if (selectedRoleIds.includes('role_pharmacien')) return Role.PHARMACY;
+      if (selectedRoleIds.includes('role_laborantin')) return Role.LAB;
+      if (selectedRoleIds.includes('role_comptable')) return Role.ACCOUNTANT;
+      if (selectedRoleIds.includes('role_secretaire')) return Role.RECEPTION;
+      return fallbackRole || Role.RECEPTION;
+    };
+
+    const resolvedRoleIds = Array.isArray(newUser.roles) ? newUser.roles : [];
+    const resolvedPrimaryRole = derivePrimaryRole(resolvedRoleIds, newUser.role as Role);
+
     try {
       if (isEditingUser && newUser.id) {
         const photoUrl = newUser.profile_image_url || newUser.profileImage;
-        await setDoc(doc(db, 'hospital_users', newUser.id), sanitizeData({
-          ...newUser,
-          username: cleanUsername,
-          name: finalName,
-          email: finalEmail,
-          salaire_de_base: sanitizedBaseSalary,
-          profile_image_url: photoUrl || null,
-          profileImage: photoUrl || null,
-          updatedAt: new Date().toISOString()
-        }), { merge: true });
-        showMessage('success', 'Utilisateur modifié avec succès');
-      } else {
-        const photoUrl = newUser.profile_image_url || newUser.profileImage;
-        const currentClinicId = (user as any)?.clinicId || (user as any)?.hospital_id || (user as any)?.structureId || establishment.tenantId || establishment.hospital_id || '';
-        const currentStructureName = (user as any)?.structureName || establishment.name || '';
-        
-        // 1. Call Backend Quota Guard (The Hard Lock)
-        try {
-          const apiRes = await fetch('/api/hospital/staff', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const editPayload = sanitizeData(
+          stampTenantData(
+            {
+              ...newUser,
               username: cleanUsername,
               name: finalName,
               email: finalEmail,
-              password: autoPass,
-              role: (newUser.role as Role) || Role.DOCTOR,
-              roles: newUser.roles || [],
-              status: newUser.status || 'ACTIVE',
-              profession: newUser.profession || '',
+              role: resolvedPrimaryRole,
+              roles: resolvedRoleIds,
               salaire_de_base: sanitizedBaseSalary,
-              hospital_id: currentClinicId,
-              clinicId: currentClinicId,
-              structureName: currentStructureName,
-              forcePasswordChange: newUser.forcePasswordChange ?? true,
-              profileImage: photoUrl,
-              profile_image_url: photoUrl
-            })
-          });
-
-          if (!apiRes.ok) {
-            const errData = await apiRes.json().catch(() => ({}));
-            if (apiRes.status === 403 && errData.error === 'QUOTA_REACHED') {
-              showMessage('error', "Vous avez atteint la limite d'utilisateurs pour votre licence actuelle. Veuillez contacter l'administrateur système pour passer à une licence supérieure.");
-              return;
-            }
-            throw new Error(errData.message || "Erreur de quota ou de validation serveur");
-          }
-        } catch (fetchErr: any) {
-          if (fetchErr?.message?.includes('QUOTA_REACHED') || fetchErr?.message?.includes('limite')) {
-            showMessage('error', "Vous avez atteint la limite d'utilisateurs pour votre licence actuelle. Veuillez contacter l'administrateur système pour passer à une licence supérieure.");
-            return;
-          }
-          console.warn("Backend API call failed, verifying local quota before fallback:", fetchErr);
-          if (isQuotaReached) {
-            showMessage('error', "Vous avez atteint la limite d'utilisateurs pour votre licence actuelle. Veuillez contacter l'administrateur système pour passer à une licence supérieure.");
-            return;
-          }
-          const userId = Math.random().toString(36).substr(2, 9);
-          const userToAdd: User = {
-            id: userId,
-            username: cleanUsername,
-            email: finalEmail,
-            password: autoPass,
-            forcePasswordChange: newUser.forcePasswordChange ?? true,
-            name: finalName,
-            role: (newUser.role as Role) || Role.DOCTOR,
-            roles: newUser.roles || [],
-            status: newUser.status || 'ACTIVE',
-            token: 'fake',
-            profession: newUser.profession || '',
-            salaire_de_base: sanitizedBaseSalary,
-            profileImage: photoUrl,
-            profile_image_url: photoUrl,
-            createdAt: new Date().toISOString()
-          };
-          await setDoc(doc(db, 'hospital_users', userId), sanitizeData({
-            ...userToAdd,
-            clinicId: currentClinicId,
-            hospital_id: currentClinicId,
-            structureName: currentStructureName,
-            createdById: user?.id || '',
-            createdByUsername: user?.username || '',
-            createdBySuperAdmin: false,
-            isMainAdmin: false
-          }));
+              profile_image_url: photoUrl || null,
+              profileImage: photoUrl || null,
+              updatedAt: new Date().toISOString(),
+            },
+            user,
+            establishment
+          )
+        );
+        await setDoc(doc(db, 'hospital_users', newUser.id), editPayload, { merge: true });
+        showMessage('success', 'Utilisateur modifié avec succès');
+      } else {
+        const duplicate = users.some(
+          (u) => (u.username || '').trim().toLowerCase() === cleanUsername.toLowerCase()
+        );
+        if (duplicate) {
+          showMessage('error', `L'identifiant "${cleanUsername}" est déjà utilisé dans cet établissement.`);
+          return;
         }
 
-        showMessage('success', `Utilisateur "${cleanUsername}" créé avec succès ! Mot de passe généré : ${autoPass}`);
+        const photoUrl = newUser.profile_image_url || newUser.profileImage;
+        const currentClinicId = getActiveTenantId(user, establishment);
+        const currentStructureName = (user as any)?.structureName || establishment.name || '';
+        const userId = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        const userRecord = sanitizeData(
+          stampTenantData(
+            {
+              id: userId,
+              username: cleanUsername,
+              email: finalEmail,
+              password: autoPass,
+              forcePasswordChange: newUser.forcePasswordChange ?? true,
+              name: finalName,
+              role: resolvedPrimaryRole,
+              roles: resolvedRoleIds,
+              status: newUser.status || 'ACTIVE',
+              token: 'local',
+              profession: newUser.profession || '',
+              salaire_de_base: sanitizedBaseSalary,
+              profileImage: photoUrl || null,
+              profile_image_url: photoUrl || null,
+              clinicId: currentClinicId,
+              hospital_id: currentClinicId,
+              tenantId: currentClinicId,
+              structureName: currentStructureName,
+              createdById: user?.id || '',
+              createdByUsername: user?.username || '',
+              createdBySuperAdmin: false,
+              isMainAdmin: false,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+            user,
+            establishment
+          )
+        );
+
+        // Persist directly to Firestore `hospital_users` (never rely on relative /api/hospital/staff which Firebase Hosting rewrites to index.html)
+        await setDoc(doc(db, 'hospital_users', userId), userRecord);
+        setUsers((prev) =>
+          prev.some((u) => u.id === userId) ? prev : [...prev, userRecord as unknown as User]
+        );
+
+        showMessage('success', `Utilisateur "${cleanUsername}" créé avec succès ! Mot de passe : ${autoPass}`);
       }
       
       setNewUser({ role: Role.RECEPTION, roles: [], status: 'ACTIVE' });
