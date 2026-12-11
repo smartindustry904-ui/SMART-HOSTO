@@ -42,10 +42,16 @@ import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { getApiUrl } from '../src/utils/apiConfig';
 import {
   atomicSyncPatientTransferToHospitalisation,
+  detectPatientActiveLocation,
+  DetectedActiveLocation,
+  executeAtomicPatientTransfer,
+  formatStageDisplayName,
+  mapServiceNameToStage,
   navigateToInpatientPatientFile,
   reconcileHospitalisationSplitBrain,
   subscribeUnifiedActiveHospitalisations,
 } from '../src/utils/patientAtomicity';
+import { TransferConfirmationModal } from '../components/common/TransferConfirmationModal';
 
 interface ConsultationProps {
   user?: UserType;
@@ -1237,151 +1243,108 @@ const Consultation: React.FC<ConsultationProps> = ({
     }
   };
 
-  // Callback to handle patient reorientation (Point 1.2)
-  const handleReorientPatient = async (patient: any, targetService: string) => {
+  // Callback to handle patient reorientation with mandatory confirmation & atomic single-location transfer
+  const [pendingReorientation, setPendingReorientation] = useState<{
+    patient: any;
+    targetService: string;
+    targetLabel: string;
+    detected: DetectedActiveLocation | null;
+    currentLabel: string;
+  } | null>(null);
+  const [isExecutingReorientation, setIsExecutingReorientation] = useState(false);
+
+  const executeConfirmedReorientation = async (
+    patient: any,
+    targetService: string,
+    detected: DetectedActiveLocation | null
+  ) => {
+    setIsExecutingReorientation(true);
     try {
-      const today = new Date();
-      const dateStr = today.toLocaleDateString('fr-FR');
-      const timeStr = today.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      const targetStage = mapServiceNameToStage(targetService);
+      const targetLabel =
+        targetStage === 'URGENCES'
+          ? 'Urgences'
+          : targetStage === 'MATERNITE'
+          ? 'Maternité'
+          : targetStage === 'SOINS'
+          ? 'Soins Infirmiers'
+          : targetService;
+      const fullName = `${patient.lastName || ''} ${patient.firstName || ''}`.trim() || patient.patientName || 'Patient';
 
-      // 1. Trace audit
-      await setDoc(doc(collection(db, 'audit_logs')), {
-        user: user?.name || user?.email || 'Médecin d\'Orientation',
-        role: 'DOCTOR',
-        date: dateStr,
-        time: timeStr,
-        timestamp: today.toISOString(),
-        action: `Réorientation du patient : ${patient.lastName} ${patient.firstName} vers ${targetService}`,
-        details: { patientId: patient.id, targetService },
-        module: 'Consultation'
-      });
-
-      const isUrgencesTarget = targetService === 'Urgences' || targetService === 'Emergency';
-      if (isUrgencesTarget) {
-        // Inter-Module Transfer: Flag the existing active Visit Cycle to appear in Urgences triage queue
-        // without creating a new ER ticket or duplicate visit cycle.
-        const pids = [patient.id, patient.patientId, patient.dmeId].filter(Boolean) as string[];
-        const activeVisit = patient.visite_id
-          ? { visite_id: patient.visite_id }
-          : await findActiveVisitForPatient(pids, activeTenantId);
-
-        if (activeVisit?.visite_id) {
-          await flagActiveVisitForUrgences({
-            visiteId: activeVisit.visite_id,
-            sourceModule: 'Consultation',
-            motif: patient.motif || 'Transfert médical vers Urgences',
-            user,
-            vitals: patient.vitals,
-          });
-          fetch(`/api/visites/${encodeURIComponent(activeVisit.visite_id)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              inUrgencesQueue: true,
-              urgencesStatus: 'En attente',
-              urgencesSource: 'Consultation',
-              urgencesMotif: patient.motif || 'Transfert médical vers Urgences',
-            }),
-          }).catch(() => {});
-        } else {
-          // Fallback if patient has no active visit cycle yet
-          const erRef = doc(collection(db, 'emergency_patients'));
-          await setDoc(erRef, sanitizeData(stampTenantData({
-            id: erRef.id,
-            patientId: patient.patientId || patient.id,
-            patientDme: patient.dmeId || patient.id,
-            firstName: patient.firstName || '',
-            lastName: patient.lastName || '',
-            patientName: `${patient.lastName || ''} ${patient.firstName || ''}`.trim(),
-            age: patient.age || 30,
-            gender: patient.gender || 'M',
-            arrivalDate: today.toISOString().split('T')[0],
-            arrivalTime: timeStr,
-            arrivalTimestamp: today.toISOString(),
-            arrivalMotif: patient.motif || 'Transfert depuis Consultation',
-            orientationSource: 'Consultation',
-            status: 'En attente',
-            vitals: patient.vitals ? [{ ...patient.vitals, id: `vit_${Date.now()}`, timestamp: today.toISOString(), date: today.toISOString().split('T')[0], time: timeStr, measuredBy: user?.name || 'Médecin' }] : [],
-          }, user)));
-        }
-
-        if (activePatient && activePatient.id === patient.id) {
-          const q = query(collection(db, 'service_queues'), where('patientId', '==', patient.id), where('status', '!=', 'waiting'));
-          const snaps = await getDocs(q);
-          for (const dSnap of snaps.docs) {
-            await updateDoc(doc(db, 'service_queues', dSnap.id), { status: 'reoriented' });
-          }
-          if (setWaitingQueue) {
-            setWaitingQueue(prev => prev.filter(p => p.id !== patient.id));
-          }
-          setActivePatient(null);
-          setActiveMenu('WAITING_ROOM');
-        }
-
-        window.dispatchEvent(new CustomEvent('app-notification', {
-          detail: `⚡ ${patient.lastName} ${patient.firstName} transféré aux Urgences sur son cycle actif (données cliniques & facturation conservées).`
-        }));
-        return;
-      }
-
-      // 2. Create target queue document with strict multi-tenant isolation
-      const queueDocRef = doc(collection(db, 'service_queues'));
-      await setDoc(queueDocRef, sanitizeData(stampTenantData({
-        id: queueDocRef.id,
-        patientId: patient.id,
+      await executeAtomicPatientTransfer({
+        tenantId: activeTenantId,
+        patientId: patient.patientId || patient.id,
+        patientIds: [patient.id, patient.patientId, patient.dmeId],
+        patientName: fullName,
         firstName: patient.firstName || '',
         lastName: patient.lastName || '',
-        age: patient.age || 0,
-        gender: patient.gender || 'M',
-        time: timeStr,
-        date: dateStr,
-        motif: `Réorientation médicale de Consultation vers ${targetService}`,
-        speciality: targetService,
-        queueName: targetService,
-        service: targetService,
-        status: 'waiting',
-        paymentStatus: 'PENDING',
-        priority: (targetService === 'Emergency' || targetService === 'Urgences') ? 'critique' : 'normal',
-        vitals: patient.vitals || {},
-        createdAt: today.toISOString()
-      }, user)));
+        age: patient.age,
+        gender: patient.gender,
+        dmeId: patient.dmeId || patient.patientId || patient.id,
+        visiteId: patient.visite_id || detected?.visiteId,
+        targetStage,
+        targetServiceLabel: targetLabel,
+        sourceModule: 'Consultation',
+        motif: patient.motif || `Réorientation médicale vers ${targetLabel}`,
+        vitals: patient.vitals,
+        user,
+        establishment,
+        detectedLocation: detected,
+        createDestinationEntry: true,
+      });
 
-      // 3. Update patient's service and motif in global queue so they land in the corresponding service's salle d'attente
       if (setWaitingQueue) {
-        setWaitingQueue(prev => prev.map(p => {
-          if (p.id === patient.id) {
-            return {
-              ...p,
-              service: targetService,
-              speciality: targetService,
-              queueName: targetService,
-              motif: `Réorientation médicale vers ${targetService}`
-            };
-          }
-          return p;
-        }));
+        setWaitingQueue((prev) =>
+          prev.filter((p) => p.id !== patient.id && p.patientId !== (patient.patientId || patient.id))
+        );
       }
-
-      // If activePatient is being reoriented, clean active session and direct back to WAITING_ROOM
-      if (activePatient && activePatient.id === patient.id) {
-        const q = query(collection(db, 'service_queues'), where('patientId', '==', patient.id), where('status', '!=', 'waiting'));
-        const snaps = await getDocs(q);
-        for (const dSnap of snaps.docs) {
-          await updateDoc(doc(db, 'service_queues', dSnap.id), { status: 'reoriented' });
-        }
-        
-        if (setWaitingQueue) {
-          setWaitingQueue(prev => prev.filter(p => p.id !== patient.id));
-        }
+      if (activePatient && (activePatient.id === patient.id || activePatient.patientId === patient.id)) {
         setActivePatient(null);
         setActiveMenu('WAITING_ROOM');
       }
 
-      window.dispatchEvent(new CustomEvent('app-notification', { 
-        detail: `Réorientation médicale réussie de ${patient.lastName} ${patient.firstName} vers ${targetService}.` 
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: `⚡ ${fullName} transféré(e) vers ${targetLabel} (transfert atomique validé).`
       }));
+      setPendingReorientation(null);
     } catch (e) {
-      console.error("Reorientation error: ", e);
+      console.error('Reorientation error: ', e);
+    } finally {
+      setIsExecutingReorientation(false);
+    }
+  };
+
+  const handleReorientPatient = async (patient: any, targetService: string) => {
+    try {
+      const detected = await detectPatientActiveLocation({
+        tenantId: activeTenantId,
+        patientIds: [patient.id, patient.patientId, patient.dmeId],
+        visiteId: patient.visite_id,
+      });
+      const targetStage = mapServiceNameToStage(targetService);
+      const targetLabel =
+        targetStage === 'URGENCES'
+          ? 'Urgences'
+          : targetStage === 'MATERNITE'
+          ? 'Maternité'
+          : targetStage === 'SOINS'
+          ? 'Soins Infirmiers'
+          : formatStageDisplayName(targetStage) || targetService;
+      const currentLabel =
+        detected?.fullLocationLabel ||
+        patient.locationLabel ||
+        patient.service ||
+        'Consultation';
+
+      setPendingReorientation({
+        patient,
+        targetService,
+        targetLabel,
+        detected,
+        currentLabel,
+      });
+    } catch (e) {
+      console.error('Reorientation pre-check error:', e);
     }
   };
 
@@ -1811,6 +1774,121 @@ const Consultation: React.FC<ConsultationProps> = ({
           updated_at: today.toISOString(),
           data: labPayload as any,
         }).catch(() => {});
+      }
+
+      // 3b. Route any untransmitted Soins Infirmiers (e.g. segmented from Catalogue Protocoles) to nursing_acts & Caisse
+      const untransmittedSoins = Array.isArray(compilationData.soinsDemandes)
+        ? compilationData.soinsDemandes.filter((s: any) => s && !s.isTransmitted)
+        : [];
+      if (untransmittedSoins.length > 0) {
+        const grossSoins = untransmittedSoins.reduce(
+          (sum: number, s: any) => sum + Number(s.price || 0) * Math.max(1, Number(s.quantity || 1)),
+          0
+        );
+        let soinsPrId = '';
+        if (grossSoins > 0) {
+          soinsPrId = `PR-SOIN-${Date.now()}`;
+          const soinsPartnerEval = await resolvePatientPartnerAndPricing({
+            tenantId: activeTenantId,
+            patientId: activePatient.id,
+            visiteId: activePatient.visite_id || '',
+            patientRecord: activePatient,
+            moduleCode: 'SOINS_INFIRMIERS',
+            prixInitial: grossSoins,
+          });
+          const soinsPricing = soinsPartnerEval.pricing;
+          const netSoins = soinsPricing ? soinsPricing.net_a_payer_patient : grossSoins;
+          batch.set(
+            doc(db, 'payment_requests', soinsPrId),
+            sanitizeData(
+              stampTenantData(
+                {
+                  id: soinsPrId,
+                  visite_id: activePatient.visite_id || '',
+                  patientId: activePatient.id,
+                  patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+                  requestingService: 'Consultation',
+                  sourceModule: 'Consultation',
+                  type: 'SOIN',
+                  items: untransmittedSoins.map((s: any, idx: number) => ({
+                    id: `item-soin-${soinsPrId}-${idx}`,
+                    acte_id: s.acte_id || s.id || null,
+                    name: `Soin Infirmier : ${s.name}`,
+                    quantity: Math.max(1, Number(s.quantity || 1)),
+                    unitPrice: Number(s.price || 0),
+                    totalPrice: Number(s.price || 0) * Math.max(1, Number(s.quantity || 1)),
+                    practitionerId,
+                    practitionerName,
+                    practitionerRole: user?.role || 'MEDECIN',
+                  })),
+                  totalAmount: netSoins,
+                  amountPaid: 0,
+                  remainingAmount: netSoins,
+                  status: netSoins <= 0 ? 'PAID' : 'PENDING',
+                  ...(soinsPricing
+                    ? {
+                        partenaire_id: soinsPricing.partenaire_id,
+                        partenaire_nom: soinsPricing.partenaire_nom,
+                        partenaire_code: soinsPricing.partenaire_code,
+                        partenaire_matricule: soinsPartnerEval.matricule || '',
+                        mode_avantage: soinsPricing.mode_avantage,
+                        partenaire_module_code: 'SOINS',
+                        prix_unitaire_initial: soinsPricing.prix_unitaire_initial,
+                        taux_avantage_applique: soinsPricing.taux_avantage_applique,
+                        montant_avantage: soinsPricing.montant_avantage,
+                        net_a_payer_patient: soinsPricing.net_a_payer_patient,
+                      }
+                    : {}),
+                  createdAt: today.toISOString(),
+                  createdBy: practitionerName,
+                  practitionerId,
+                  practitionerName,
+                  practitionerRole: user?.role || 'MEDECIN',
+                },
+                user,
+                establishment
+              )
+            )
+          );
+        }
+
+        untransmittedSoins.forEach((s: any) => {
+          const actRef = doc(collection(db, 'nursing_acts'));
+          const lineGross = Number(s.price || 0) * Math.max(1, Number(s.quantity || 1));
+          batch.set(
+            actRef,
+            sanitizeData(
+              stampTenantData(
+                {
+                  id: actRef.id,
+                  visite_id: activePatient.visite_id || '',
+                  consultationId,
+                  patientId: activePatient.id,
+                  patientDme: targetDmeId,
+                  patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+                  acte_id: s.acte_id || null,
+                  careName: s.name,
+                  actName: s.name,
+                  name: s.name,
+                  actType: s.name,
+                  quantity: Math.max(1, Number(s.quantity || 1)),
+                  unitPrice: Number(s.price || 0),
+                  instructions: s.instructions || '',
+                  source: 'CONSULTATION',
+                  status: 'EN ATTENTE',
+                  paymentStatus: lineGross > 0 ? 'AWAITING_PAYMENT' : 'EXONERE',
+                  payment_status: lineGross > 0 ? 'EN_ATTENTE_CAISSE' : 'EXONERE',
+                  paymentRequestId: soinsPrId,
+                  prescriberId: practitionerId,
+                  prescriberName: practitionerName,
+                  createdAt: today.toISOString(),
+                },
+                user,
+                establishment
+              )
+            )
+          );
+        });
       }
 
       // 4. Update appointment status to COMPLETED asynchronously (offline-first, non-blocking)
@@ -4283,6 +4361,32 @@ const Consultation: React.FC<ConsultationProps> = ({
           </div>
         </div>
       )}
+      <TransferConfirmationModal
+        isOpen={Boolean(pendingReorientation)}
+        patientName={
+          pendingReorientation
+            ? `${pendingReorientation.patient.lastName || ''} ${pendingReorientation.patient.firstName || ''}`.trim() ||
+              pendingReorientation.patient.patientName ||
+              'Patient'
+            : ''
+        }
+        currentLocationLabel={pendingReorientation?.currentLabel || 'Consultation'}
+        targetServiceLabel={pendingReorientation?.targetLabel || ''}
+        isHospitalized={Boolean(pendingReorientation?.detected?.isHospitalized)}
+        isConfirming={isExecutingReorientation}
+        onCancel={() => {
+          if (!isExecutingReorientation) setPendingReorientation(null);
+        }}
+        onConfirm={() => {
+          if (pendingReorientation && !isExecutingReorientation) {
+            executeConfirmedReorientation(
+              pendingReorientation.patient,
+              pendingReorientation.targetService,
+              pendingReorientation.detected
+            );
+          }
+        }}
+      />
     </div>
   );
 };

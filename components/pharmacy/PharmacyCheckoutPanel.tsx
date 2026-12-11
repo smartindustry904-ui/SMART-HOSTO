@@ -60,6 +60,7 @@ interface PharmacyCheckoutPanelProps {
     prescriberName?: string;
     prescriberLicense?: string;
     resolvedTotal?: number;
+    enrichedItems?: any[];
     partnerSummary?: {
       partenaire_id: string;
       partenaire_nom: string;
@@ -151,16 +152,20 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
     [enrichedCart]
   );
 
-  // Automatic Partenaire advantage calculation when a linked patient has an active Partenaire
-  const partnerSummary = useMemo(() => {
+  // Automatic Partenaire advantage calculation per item when a linked patient has an active Partenaire
+  const { partnerSummary, itemPartnerMap } = useMemo(() => {
+    const map = new Map<string, { rate: number; advantage: number; gross: number; net: number }>();
     const pId = String((linkedPatient as any)?.partenaire_id || '').trim();
-    if (!pId || activePartners.length === 0 || enrichedCart.length === 0) return null;
+    if (!pId || activePartners.length === 0 || enrichedCart.length === 0) {
+      return { partnerSummary: null, itemPartnerMap: map };
+    }
     const partner = activePartners.find((p) => p.id === pId);
-    if (!partner) return null;
+    if (!partner) return { partnerSummary: null, itemPartnerMap: map };
 
     let totalInitial = 0;
     let totalAvantage = 0;
-    enrichedCart.forEach(({ invItem, calc }) => {
+    enrichedCart.forEach(({ item, invItem, calc }, idx) => {
+      const key = item.cartLineKey || `${item.id}_${item.selectedUnitKey || 'BASE'}_${idx}`;
       const pricing = computePartnerPricing({
         partner,
         rules: partnerRules,
@@ -172,21 +177,31 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
       if (pricing) {
         totalInitial += pricing.prix_unitaire_initial;
         totalAvantage += pricing.montant_avantage;
+        map.set(key, {
+          rate: pricing.taux_avantage_applique,
+          advantage: pricing.montant_avantage,
+          gross: pricing.prix_unitaire_initial,
+          net: pricing.net_a_payer_patient,
+        });
       } else {
         totalInitial += calc.lineTotal;
+        map.set(key, { rate: 0, advantage: 0, gross: calc.lineTotal, net: calc.lineTotal });
       }
     });
 
-    if (totalAvantage <= 0) return null;
+    if (totalAvantage <= 0) return { partnerSummary: null, itemPartnerMap: map };
     const taux = totalInitial > 0 ? Math.round((totalAvantage / totalInitial) * 100) : 0;
     return {
-      partenaire_id: partner.id,
-      partenaire_nom: partner.nom,
-      mode_avantage: partner.mode_avantage,
-      montant_initial: totalInitial,
-      taux_avantage: taux,
-      montant_avantage: totalAvantage,
-      net_a_payer: Math.max(0, totalInitial - totalAvantage),
+      itemPartnerMap: map,
+      partnerSummary: {
+        partenaire_id: partner.id,
+        partenaire_nom: partner.nom,
+        mode_avantage: partner.mode_avantage,
+        montant_initial: totalInitial,
+        taux_avantage: taux,
+        montant_avantage: totalAvantage,
+        net_a_payer: Math.max(0, totalInitial - totalAvantage),
+      },
     };
   }, [linkedPatient, activePartners, partnerRules, enrichedCart]);
 
@@ -270,6 +285,26 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   };
 
   const handlePayClick = () => {
+    const itemizedWithPartner = enrichedCart.map(({ item, calc }, idx) => {
+      const key = item.cartLineKey || `${item.id}_${item.selectedUnitKey || 'BASE'}_${idx}`;
+      const pInfo = itemPartnerMap.get(key);
+      return {
+        ...item,
+        quantity: calc.qtySelected,
+        unitPrice: calc.unitPrice,
+        price: calc.unitPrice,
+        grossTotal: calc.lineTotal,
+        partnerRate: pInfo?.rate || 0,
+        partnerAdvantage: pInfo?.advantage || 0,
+        netTotal: pInfo ? pInfo.net : calc.lineTotal,
+        totalPrice: pInfo ? pInfo.net : calc.lineTotal,
+        totalBaseUnits: calc.totalBaseUnits,
+        selectedUnitLabel: calc.unitOption.shortLabel,
+        quantiteUniteBase: calc.unitOption.quantiteUniteBase,
+        formattedLineLabel: calc.formattedLineLabel,
+      };
+    });
+
     onSubmitPayment({
       useAvoir: linkedPatient && !isLambdaPatient ? useAvoir : false,
       sendToDebt: linkedPatient && !isLambdaPatient ? sendToDebt : false,
@@ -281,6 +316,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
       prescriberName: prescriberName.trim() || undefined,
       prescriberLicense: prescriberLicense.trim() || undefined,
       resolvedTotal: grossTotal,
+      enrichedItems: itemizedWithPartner,
       partnerSummary,
     });
     if (hasPrescriptionItem) {
@@ -298,36 +334,29 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   ].filter(p => p.value >= netToPay || p.label === 'Exact');
 
   return (
-    <div className="bg-slate-900 rounded-[32px] p-6 text-white shadow-xl flex flex-col justify-between min-h-[620px] relative overflow-hidden border border-slate-800">
-      <div className="absolute top-0 right-0 w-44 h-44 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 left-0 w-36 h-36 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
+    <div className="bg-slate-950 rounded-[32px] p-4 sm:p-5 text-white shadow-2xl flex flex-col justify-between min-h-[620px] relative overflow-hidden border border-slate-800 space-y-4">
+      <div className="absolute top-0 right-0 w-44 h-44 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-0 left-0 w-44 h-44 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="relative z-10 space-y-4">
-        {/* HEADER */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <h3 className="font-black text-xs uppercase tracking-widest flex items-center gap-2 text-white">
-            <ShoppingCart size={17} className="text-blue-400" />
-            Panier Vente Officine
-          </h3>
-          <span className="text-[10px] font-black bg-white/10 px-2.5 py-0.5 rounded-full text-slate-300 font-mono">
-            {cart.length} article(s)
-          </span>
-        </div>
-
-        {/* 1. PATIENT LINKING BAR */}
-        <div className="bg-white/5 p-3.5 rounded-2xl border border-white/10 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <User size={13} className="text-blue-400" />
-              Bénéficiaire / Patient
-            </label>
+      <div className="relative z-10 space-y-3.5">
+        {/* ZONE 2: IDENTIFICATION PATIENT / PARTENAIRE — INDIGO / VIOLET (#6366F1) */}
+        <div className="bg-indigo-950/45 p-3.5 rounded-2xl border-2 border-indigo-500/55 shadow-md shadow-indigo-500/10 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-indigo-400/20">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded-full bg-indigo-500 text-white text-[9.5px] font-black uppercase tracking-wider shrink-0">
+                2 • Patient / Partenaire
+              </span>
+              <span className="text-[10px] font-bold text-indigo-200 truncate hidden sm:inline">
+                Remise &amp; Portefeuille
+              </span>
+            </div>
             {linkedPatient && (
               <button
                 type="button"
                 onClick={handleUnlinkPatient}
-                className="text-[10px] font-bold text-rose-400 hover:text-rose-300 hover:underline cursor-pointer"
+                className="text-[10px] font-bold text-rose-300 hover:text-rose-200 hover:underline cursor-pointer shrink-0"
               >
-                Délier (Client Comptant)
+                Délier
               </button>
             )}
           </div>
@@ -336,7 +365,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
             /* ANONYMOUS CLIENT SEARCH INPUT */
             <div className="relative">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-300" size={14} />
                 <input
                   type="text"
                   placeholder="Lier un patient (Nom, DME, Tél)..."
@@ -346,7 +375,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                     setShowSearchDropdown(true);
                   }}
                   onFocus={() => setShowSearchDropdown(true)}
-                  className="w-full pl-9 pr-3 py-2 bg-white/10 border border-white/10 rounded-xl text-xs font-bold text-white placeholder:text-slate-500 outline-none focus:border-blue-400"
+                  className="w-full pl-9 pr-3 py-2 bg-slate-900/80 border border-indigo-400/40 rounded-xl text-xs font-bold text-white placeholder:text-indigo-300/60 outline-none focus:border-indigo-400"
                 />
               </div>
 
@@ -434,40 +463,63 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
           )}
         </div>
 
-        {/* 2. CART ITEMS LIST (WITH UNIT / PACKAGING SELECTOR & BASE-UNIT STOCK GUARD) */}
-        <div className="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
-          {enrichedCart.map(({ item, invItem, calc, options }, idx) => {
-            const baseLabel = getProductBaseUnitLabel(invItem);
-            const rowKey = item.cartLineKey || `${item.id}_${item.selectedUnitKey || 'BASE'}_${idx}`;
-            const targetKey = item.cartLineKey || item.id;
-            return (
-              <div
-                key={rowKey}
-                className={`p-2.5 rounded-xl space-y-1.5 transition-colors border ${
-                  calc.isInsufficient
-                    ? 'bg-rose-950/50 border-rose-500/60'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10'
-                }`}
-              >
-                <div className="flex justify-between items-start gap-2">
-                  <div className="flex-1 min-w-0">
-                    <p className="font-extrabold text-xs text-white truncate">{item.name}</p>
-                    <p className="text-[10px] text-slate-300 font-mono mt-0.5">
-                      {calc.qtySelected} × {calc.unitPrice.toLocaleString()} F ={' '}
-                      <span className="text-emerald-400 font-bold">{calc.lineTotal.toLocaleString()} F</span>
-                      <span className="text-sky-300 ml-1.5">
-                        ({calc.totalBaseUnits} {pluralizeUnitFr(baseLabel, calc.totalBaseUnits)})
-                      </span>
-                    </p>
+        {/* ZONE 3: PANIER — ARTICLES SÉLECTIONNÉS — AMBRE / BLEU (#F59E0B) */}
+        <div className="bg-amber-950/20 p-3.5 rounded-2xl border-2 border-amber-500/55 shadow-md shadow-amber-500/10 space-y-2.5">
+          <div className="flex items-center justify-between pb-2 border-b border-amber-400/20">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black uppercase tracking-wider">
+                3 • Panier
+              </span>
+              <span className="text-[10.5px] font-black text-amber-200 flex items-center gap-1">
+                <ShoppingCart size={12} /> Articles Sélectionnés
+              </span>
+            </div>
+            <span className="text-[10px] font-black bg-amber-500/20 text-amber-200 border border-amber-400/30 px-2 py-0.5 rounded-full font-mono">
+              {cart.length} ligne{cart.length > 1 ? 's' : ''}
+            </span>
+          </div>
+
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
+            {enrichedCart.map(({ item, invItem, calc, options }, idx) => {
+              const baseLabel = getProductBaseUnitLabel(invItem);
+              const rowKey = item.cartLineKey || `${item.id}_${item.selectedUnitKey || 'BASE'}_${idx}`;
+              const targetKey = item.cartLineKey || item.id;
+              const pInfo = itemPartnerMap.get(rowKey);
+              return (
+                <div
+                  key={rowKey}
+                  className={`p-2.5 rounded-xl space-y-1.5 transition-colors border ${
+                    calc.isInsufficient
+                      ? 'bg-rose-950/60 border-rose-500/70'
+                      : 'bg-slate-900/75 hover:bg-slate-900 border-amber-400/25'
+                  }`}
+                >
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-extrabold text-xs text-white truncate">{item.name}</p>
+                      <p className="text-[10px] text-slate-300 font-mono mt-0.5">
+                        {calc.qtySelected} {calc.unitOption.shortLabel} × {calc.unitPrice.toLocaleString()} F ={' '}
+                        <span className="text-amber-300 font-black">
+                          {(pInfo ? pInfo.net : calc.lineTotal).toLocaleString()} F
+                        </span>
+                        <span className="text-sky-300 ml-1.5">
+                          ({calc.totalBaseUnits} {pluralizeUnitFr(baseLabel, calc.totalBaseUnits)})
+                        </span>
+                      </p>
+                      {pInfo && pInfo.advantage > 0 && (
+                        <p className="text-[9.5px] font-bold text-emerald-300 mt-0.5">
+                          Avantage Partenaire (-{pInfo.rate}%) : -{pInfo.advantage.toLocaleString()} F
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => onRemoveFromCart(targetKey)}
+                      className="text-slate-400 hover:text-rose-400 p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                      title="Retirer du panier"
+                    >
+                      <X size={14} />
+                    </button>
                   </div>
-                  <button
-                    onClick={() => onRemoveFromCart(targetKey)}
-                    className="text-slate-400 hover:text-rose-400 p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
-                    title="Retirer du panier"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
 
                 {/* Packaging Selector + Quantity Input */}
                 {onUpdateCartItem && (
@@ -527,18 +579,27 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
           })}
 
           {cart.length === 0 && (
-            <div className="py-6 text-center text-slate-400 flex flex-col items-center justify-center">
-              <div className="w-10 h-10 rounded-full bg-white/5 text-slate-500 flex items-center justify-center mb-1.5">
+            <div className="py-6 text-center text-amber-200/70 flex flex-col items-center justify-center border border-dashed border-amber-400/25 rounded-xl">
+              <div className="w-10 h-10 rounded-full bg-amber-500/10 text-amber-400 flex items-center justify-center mb-1.5">
                 <ShoppingCart size={18} />
               </div>
-              <p className="text-xs font-semibold italic">Panier vide</p>
+              <p className="text-xs font-bold">Panier vide — cliquez un produit à gauche</p>
             </div>
           )}
+          </div>
         </div>
       </div>
 
-      {/* 3. PAYMENT & RECONCILIATION */}
-      <div className="relative z-10 pt-4 border-t border-white/10 space-y-3">
+      {/* ZONE 4: ENCAISSEMENT & TOTAL — ÉMERAUDE / OR CONTRASTÉ */}
+      <div className="relative z-10 p-4 rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-br from-emerald-950/80 via-slate-900 to-amber-950/35 shadow-lg shadow-emerald-500/10 space-y-3">
+        <div className="flex items-center justify-between pb-2 border-b border-emerald-400/20">
+          <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 text-slate-950 text-[9.5px] font-black uppercase tracking-wider">
+            4 • Encaissement &amp; Total
+          </span>
+          <span className="text-[10px] font-mono font-bold text-amber-300">
+            {currency}
+          </span>
+        </div>
         
         {/* 1. CONSUMING EXISTING CREDIT (UTILISER L'AVANCE) */}
         {linkedPatient && totalAvoirDispo > 0 && (
@@ -798,14 +859,14 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
         <button 
           onClick={handlePayClick}
           disabled={!isPaymentValid || isProcessing}
-          className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-3.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-lg shadow-emerald-600/10 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-98"
+          className="w-full bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white py-3.5 rounded-xl font-black text-xs uppercase tracking-widest transition-all shadow-lg shadow-emerald-500/25 border border-emerald-300/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-98"
         >
           {isProcessing ? (
-            <><Loader2 size={15} className="animate-spin" /> Traitement Caisse...</>
+            <><Loader2 size={15} className="animate-spin" /> Validation rapide...</>
           ) : !isPrescriberValid ? (
             <><Lock size={15} /> Ordonnance / Prescripteur Requis</>
           ) : (
-            <><CheckCircle size={15} /> Payer & Délivrer Médicaments</>
+            <><CheckCircle size={15} /> Valider la vente</>
           )}
         </button>
       </div>

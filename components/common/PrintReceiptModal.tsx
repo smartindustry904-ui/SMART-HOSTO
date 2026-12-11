@@ -113,51 +113,96 @@ const buildReceiptPdfDoc = (
     doc.text(receipt.paymentMethod, 160, 55);
   }
 
-  // 4. Items Table
-  const tableRows = (receipt.items || []).map(it => [
-    it.name,
-    String(it.quantity || 1),
-    it.unitPrice ? `${it.unitPrice.toLocaleString('fr-FR')} ${currency}` : '-',
-    `${(it.totalPrice || 0).toLocaleString('fr-FR')} ${currency}`
-  ]);
+  // 4. Items Table (Detailed Itemized Prestations + Partner Advantage)
+  const tableRows = (receipt.items || []).map(it => {
+    const qty = Math.max(1, Number(it.quantity || 1));
+    const unitP = Number(it.unitPrice ?? Math.round((it.grossTotal ?? it.totalPrice ?? 0) / qty));
+    const descParts = [it.name];
+    if (it.subLabel) descParts.push(it.subLabel);
+    if (it.partnerAdvantage && it.partnerAdvantage > 0) {
+      descParts.push(
+        `Avantage Partenaire${it.partnerRate ? ` -${it.partnerRate}%` : ''} (-${it.partnerAdvantage.toLocaleString('fr-FR')} ${currency})`
+      );
+    }
+    const netLine = it.netTotal !== undefined ? it.netTotal : (it.totalPrice || 0);
+    return [
+      descParts.join('\n'),
+      String(qty),
+      `${unitP.toLocaleString('fr-FR')} ${currency}`,
+      `${netLine.toLocaleString('fr-FR')} ${currency}`
+    ];
+  });
 
   autoTable(doc, {
     startY: 75,
-    head: [['Désignation / Prestation', 'Qté', 'Prix Unitaire', 'Total']],
+    head: [['Désignation / Prestation', 'Qté', 'Prix Unitaire', 'Sous-total Net']],
     body: tableRows,
     theme: 'striped',
     headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9 },
-    styles: { fontSize: 9, cellPadding: 3.5 },
+    styles: { fontSize: 8.5, cellPadding: 3 },
     columnStyles: {
       0: { cellWidth: 90 },
-      1: { halign: 'center', cellWidth: 20 },
-      2: { halign: 'right', cellWidth: 35 },
-      3: { halign: 'right', cellWidth: 35, fontStyle: 'bold' }
+      1: { halign: 'center', cellWidth: 18 },
+      2: { halign: 'right', cellWidth: 36 },
+      3: { halign: 'right', cellWidth: 36, fontStyle: 'bold' }
     }
   });
 
   const finalY = (doc as any).lastAutoTable?.finalY || 120;
+  const pdfGross = Number(receipt.subtotal || receipt.totalAmount || 0);
+  const pdfPartner = Number(receipt.insuranceCoverage || 0);
+  const pdfCredit = Number(receipt.creditApplied || 0);
+  const boxHeight = 32 + (pdfPartner > 0 ? 7 : 0) + (pdfCredit > 0 ? 7 : 0) + (receipt.changeGiven && receipt.changeGiven > 0 ? 7 : 0);
 
   // 5. Totals Section
   doc.setFillColor(241, 245, 249);
-  doc.rect(115, finalY + 6, 80, 28, 'F');
+  doc.rect(110, finalY + 6, 85, boxHeight, 'F');
   doc.setDrawColor(203, 213, 225);
-  doc.rect(115, finalY + 6, 80, 28, 'S');
+  doc.rect(110, finalY + 6, 85, boxHeight, 'S');
+
+  let curY = finalY + 13;
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text('Total Brut :', 115, curY);
+  doc.text(`${pdfGross.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+  curY += 6.5;
+
+  if (pdfPartner > 0) {
+    doc.setTextColor(5, 150, 105);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total Avantage Partenaire :', 115, curY);
+    doc.text(`-${pdfPartner.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+    curY += 6.5;
+  }
+
+  if (pdfCredit > 0) {
+    doc.setTextColor(5, 150, 105);
+    doc.text('Avoir / Avance déduit :', 115, curY);
+    doc.text(`-${pdfCredit.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+    curY += 6.5;
+  }
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
-  doc.text('Total réglé :', 120, finalY + 16);
-  doc.setFontSize(12);
-  doc.setTextColor(16, 185, 129); // emerald-600
-  doc.text(`${(receipt.amountPaid || 0).toLocaleString('fr-FR')} ${currency}`, 190, finalY + 16, { align: 'right' });
+  doc.text('Total Net Encaissé :', 115, curY + 1);
+  doc.setTextColor(16, 185, 129);
+  doc.text(`${(receipt.totalAmount || 0).toLocaleString('fr-FR')} ${currency}`, 190, curY + 1, { align: 'right' });
+  curY += 7;
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text('Montant Reçu :', 115, curY);
+  doc.text(`${(receipt.amountPaid || 0).toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+  curY += 6.5;
 
   if (receipt.changeGiven && receipt.changeGiven > 0) {
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.setFont('helvetica', 'normal');
-    doc.text('Monnaie rendue :', 120, finalY + 24);
-    doc.text(`${receipt.changeGiven.toLocaleString('fr-FR')} ${currency}`, 190, finalY + 24, { align: 'right' });
+    doc.setTextColor(5, 150, 105);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Monnaie Rendue :', 115, curY);
+    doc.text(`${receipt.changeGiven.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
   }
 
   // 6. Security & Custom Hospital Footer
@@ -176,6 +221,10 @@ export interface ReceiptItem {
   subLabel?: string;
   quantity: number;
   unitPrice?: number;
+  grossTotal?: number;
+  partnerRate?: number;
+  partnerAdvantage?: number;
+  netTotal?: number;
   totalPrice: number;
   category?: string;
 }
@@ -574,14 +623,12 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                     <span className="font-bold">{receipt.department}</span>
                   </div>
                 )}
-                {receipt.operatorName && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">
-                      {receipt.staffRoleLabel || (receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '') ? 'Pharmacien(e)' : 'Caissier(e)')} :
-                    </span>
-                    <span className="font-black text-slate-900">{receipt.operatorName}</span>
-                  </div>
-                )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500">
+                    {receipt.staffRoleLabel || (receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '') ? 'Pharmacien(e)' : 'Caissier(e)')} :
+                  </span>
+                  <span className="font-black text-slate-900">{receipt.operatorName || 'Agent de Caisse'}</span>
+                </div>
                 {receipt.doctorName && (
                   <div className="flex justify-between">
                     <span className="text-slate-500">Prescripteur :</span>
@@ -590,55 +637,85 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                 )}
               </div>
 
-              {/* Prestations Table */}
+              {/* Prestations Table — Detailed Itemized Breakdown */}
               <div className="pb-2 border-b border-dashed border-slate-300">
-                <table className="w-full text-[10px]">
+                <table className="w-full text-[9.5px]">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="text-left pb-1">Désignation</th>
-                      <th className="text-center pb-1">Qté</th>
-                      <th className="text-right pb-1">Total</th>
+                    <tr className="border-b border-slate-300 text-slate-600 font-bold">
+                      <th className="text-left pb-1">Désignation / P.U.</th>
+                      <th className="text-center pb-1 px-1">Qté</th>
+                      <th className="text-right pb-1">Net ({currency})</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-dotted divide-slate-200">
-                    {receipt.items.map((item, idx) => (
-                      <tr key={idx}>
-                        <td className="py-1 pr-1 font-semibold leading-tight">
-                          <div>{item.name}</div>
-                          {item.subLabel && (
-                            <div className="text-[8.5px] font-normal text-slate-500 leading-tight">
-                              {item.subLabel}
+                    {receipt.items.map((item, idx) => {
+                      const qty = Math.max(1, Number(item.quantity || 1));
+                      const grossLine = Number(item.grossTotal ?? (item.unitPrice ? item.unitPrice * qty : item.totalPrice));
+                      const unitP = Number(item.unitPrice ?? Math.round(grossLine / qty));
+                      const partnerAdv = Number(item.partnerAdvantage || 0);
+                      const netLine = item.netTotal !== undefined ? Number(item.netTotal) : Number(item.totalPrice || 0);
+                      return (
+                        <tr key={item.id || idx}>
+                          <td className="py-1 pr-1 font-semibold leading-tight">
+                            <div className="text-slate-900">{item.name}</div>
+                            <div className="text-[8px] font-normal text-slate-500 leading-tight">
+                              P.U.: {formatMoney(unitP)} {currency}
+                              {item.subLabel ? ` • ${item.subLabel}` : ''}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-1 text-center font-bold">{item.quantity}</td>
-                        <td className="py-1 text-right font-black">{formatMoney(item.totalPrice)}</td>
-                      </tr>
-                    ))}
+                            {partnerAdv > 0 && (
+                              <div className="text-[8px] font-bold text-emerald-700 leading-tight">
+                                Partenaire{item.partnerRate ? ` (-${item.partnerRate}%)` : ''} : -{formatMoney(partnerAdv)} {currency}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-1 px-1 text-center font-bold align-top">{qty}</td>
+                          <td className="py-1 text-right font-black align-top whitespace-nowrap">
+                            {partnerAdv > 0 && grossLine !== netLine && (
+                              <div className="text-[7.5px] font-normal text-slate-400 line-through">
+                                {formatMoney(grossLine)}
+                              </div>
+                            )}
+                            <div>{formatMoney(netLine)}</div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Financial Recap */}
               <div className="text-[10px] space-y-1 pb-2 border-b border-dashed border-slate-300">
-                {receipt.subtotal !== undefined && receipt.subtotal > 0 && receipt.subtotal !== receipt.totalAmount && (
-                  <div className="flex justify-between text-slate-500">
-                    <span>Sous-total brut :</span>
-                    <span>{formatMoney(receipt.subtotal)} {currency}</span>
-                  </div>
-                )}
+                {(() => {
+                  const computedGross =
+                    receipt.subtotal !== undefined && receipt.subtotal > 0
+                      ? receipt.subtotal
+                      : receipt.items.reduce(
+                          (s, it) => s + Number(it.grossTotal ?? it.totalPrice ?? 0),
+                          0
+                        ) || receipt.totalAmount;
+                  const totalPartnerAdv = Number(receipt.insuranceCoverage || 0);
+                  return (
+                    <>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Total Brut :</span>
+                        <span className="font-bold">{formatMoney(computedGross)} {currency}</span>
+                      </div>
+
+                      {totalPartnerAdv > 0 && (
+                        <div className="flex justify-between text-emerald-700 font-bold">
+                          <span>{receipt.discountLabel || `Total Avantage Partenaire${receipt.insuranceName ? ` (${receipt.insuranceName})` : ''}`} :</span>
+                          <span>-{formatMoney(totalPartnerAdv)} {currency}</span>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {receipt.previousDebt !== undefined && receipt.previousDebt > 0 && (
                   <div className="flex justify-between text-rose-600 font-bold">
                     <span>Dette antérieure incluse :</span>
                     <span>+{formatMoney(receipt.previousDebt)} {currency}</span>
-                  </div>
-                )}
-
-                {receipt.insuranceCoverage !== undefined && receipt.insuranceCoverage > 0 && (
-                  <div className="flex justify-between text-emerald-600 font-bold">
-                    <span>{receipt.discountLabel || `Prise en charge ${receipt.insuranceName || 'Assurance'}`} :</span>
-                    <span>-{formatMoney(receipt.insuranceCoverage)} {currency}</span>
                   </div>
                 )}
 
@@ -650,18 +727,18 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                 )}
 
                 <div className="flex justify-between items-center text-xs font-black pt-1 border-t border-slate-300">
-                  <span>TOTAL NET :</span>
+                  <span>TOTAL NET ENCAISSÉ :</span>
                   <span className="text-sm">{formatMoney(receipt.totalAmount)} {currency}</span>
                 </div>
 
                 <div className="flex justify-between text-slate-700 pt-1">
-                  <span>Montant remis ({receipt.paymentMethod || 'Espèces'}) :</span>
+                  <span>Montant Reçu ({receipt.paymentMethod || 'Espèces'}) :</span>
                   <span className="font-bold">{formatMoney(receipt.amountPaid)} {currency}</span>
                 </div>
 
                 {receipt.changeGiven !== undefined && receipt.changeGiven > 0 && (
                   <div className="flex justify-between text-emerald-700 font-bold">
-                    <span>Monnaie rendue :</span>
+                    <span>Monnaie Rendue :</span>
                     <span>{formatMoney(receipt.changeGiven)} {currency}</span>
                   </div>
                 )}
@@ -784,6 +861,11 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                           <div>{item.name}</div>
                           {item.subLabel && (
                             <div className="text-[10px] font-medium text-slate-500">{item.subLabel}</div>
+                          )}
+                          {item.partnerAdvantage && item.partnerAdvantage > 0 && (
+                            <div className="text-[10px] font-bold text-emerald-600">
+                              Avantage Partenaire{item.partnerRate ? ` (-${item.partnerRate}%)` : ''} : -{formatMoney(item.partnerAdvantage)} {currency}
+                            </div>
                           )}
                         </td>
                         <td className="py-2.5 px-4 text-center font-bold text-slate-700">{item.quantity}</td>

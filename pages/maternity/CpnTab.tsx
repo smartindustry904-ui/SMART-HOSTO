@@ -47,6 +47,8 @@ import {
 import { db, sanitizeData } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
+import { evaluateActExemption } from '../../src/utils/actExemptionEngine';
+import { offlineDb } from '../../src/offline/offlineDb';
 import { 
   User, 
   PregnancyDossier, 
@@ -64,28 +66,36 @@ interface CpnTabProps {
   theme?: 'light' | 'dark';
 }
 
-const COMMON_PRENATAL_EXAMS = [
-  { id: 'nfs', name: 'NFS / Numération Formule Sanguine', category: 'Hématologie', price: 3000 },
-  { id: 'glycemie', name: 'Glycémie à jeun', category: 'Biochimie', price: 1500 },
-  { id: 'gs_rh', name: 'Groupe Sanguin + Facteur Rhésus', category: 'Immuno-Hématologie', price: 2500 },
-  { id: 'vih', name: 'Sérologie VIH 1 & 2', category: 'Sérologie', price: 0 },
-  { id: 'ag_hbs', name: 'Hépatite B (Ag HBs)', category: 'Sérologie', price: 3000 },
-  { id: 'syphilis', name: 'Sérologie Syphilis (VDRL / TPHA)', category: 'Sérologie', price: 2000 },
-  { id: 'ecbu', name: 'ECBU / Examen Cytobactériologique des Urines', category: 'Bactériologie', price: 3500 },
-  { id: 'echo_t1', name: 'Échographie Obstétricale T1 / Datation', category: 'Imagerie', price: 10000 },
-  { id: 'echo_t2', name: 'Échographie Morphologique T2', category: 'Imagerie', price: 12000 },
-  { id: 'echo_t3', name: 'Échographie de Fin de Grossesse T3', category: 'Imagerie', price: 10000 },
-  { id: 'toxo_rubeole', name: 'Sérologies Toxoplasmose & Rubéole', category: 'Sérologie', price: 6000 }
-];
+interface CpnDbLabExam {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  code?: string;
+  exemptionRules?: any[];
+}
 
-const COMMON_PRENATAL_MEDS = [
-  { name: 'Fer + Acide Folique', dosage: '60mg + 400µg', frequency: '1 comprimé par jour', duration: '90 jours', price: 1200 },
-  { name: 'Sulfadoxine-Pyriméthamine (TPI Paludisme)', dosage: '500mg/25mg', frequency: '3 comprimés en prise unique sous surveillance', duration: '1 jour', price: 1000 },
-  { name: 'Mébendazole (Déparasitage T2)', dosage: '500mg', frequency: '1 comprimé prise unique', duration: '1 jour', price: 500 },
-  { name: 'Calcium élément', dosage: '500mg', frequency: '1 comprimé matin et soir', duration: '30 jours', price: 2500 },
-  { name: 'Phloroglucinol (Spasfon)', dosage: '80mg', frequency: '1 à 2 lyocs si contractions douloureuses', duration: '5 jours', price: 1800 },
-  { name: 'Paracétamol', dosage: '1000mg', frequency: '1 comprimé toutes les 8h si douleurs ou fièvre', duration: '3 jours', price: 800 }
-];
+interface CpnDbMed {
+  id: string;
+  name: string;
+  dosage: string;
+  form?: string;
+  price: number;
+  stock: number;
+  unit?: string;
+}
+
+const isLabOrExamCategory = (cat?: string, name?: string): boolean => {
+  const c = String(cat || '').toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (/(lab|biolog|h[ée]mat|biochim|s[ée]rol|bact[ée]r|parasit|immun|imager|[ée]cho|radio|bilan|examen)/i.test(c)) {
+    return true;
+  }
+  if (/(nfs|glyc[ée]m|s[ée]rol|vih|ecbu|[ée]cho|groupe sanguin|h[ée]patit|syphilis|palud|tdr|goutte|prot[ée]inurie|h[ée]moglob)/i.test(n)) {
+    return true;
+  }
+  return false;
+};
 
 export const CpnTab: React.FC<CpnTabProps> = ({
   user,
@@ -178,21 +188,22 @@ export const CpnTab: React.FC<CpnTabProps> = ({
     nextVisitDate: new Date(Date.now() + 28 * 24 * 3600 * 1000).toISOString().split('T')[0]
   });
 
-  // Prescribed exams list for this CPN
+  // Prescribed exams list for this CPN (real DB exams + external/custom isolated exams)
   const [selectedExams, setSelectedExams] = useState<any[]>([]);
+  const [dbLabExams, setDbLabExams] = useState<CpnDbLabExam[]>([]);
+  const [examSearch, setExamSearch] = useState('');
   const [customExamName, setCustomExamName] = useState('');
-  const [customExamPrice, setCustomExamPrice] = useState(2500);
 
-  // Prescriptions list for this CPN
-  const [prescriptionsList, setPrescriptionsList] = useState<any[]>([
-    { ...COMMON_PRENATAL_MEDS[0], quantity: 3 }
-  ]);
+  // Prescriptions list for this CPN (real pharmacy_inventory + external/custom isolated meds)
+  const [prescriptionsList, setPrescriptionsList] = useState<any[]>([]);
+  const [dbMeds, setDbMeds] = useState<CpnDbMed[]>([]);
+  const [medSearch, setMedSearch] = useState('');
+  const [selectedDbMed, setSelectedDbMed] = useState<CpnDbMed | null>(null);
   const [newMedName, setNewMedName] = useState('');
   const [newMedDosage, setNewMedDosage] = useState('');
   const [newMedFrequency, setNewMedFrequency] = useState('');
   const [newMedDuration, setNewMedDuration] = useState('');
   const [newMedQuantity, setNewMedQuantity] = useState(1);
-  const [newMedPrice, setNewMedPrice] = useState(1500);
 
   // Submitting state & feedback
   const [isSaving, setIsSaving] = useState(false);
@@ -208,7 +219,104 @@ export const CpnTab: React.FC<CpnTabProps> = ({
   const [appointmentReason, setAppointmentReason] = useState('Prochaine CPN');
 
   // Load active pregnancies from Firestore (strictly scoped to current hospital tenant)
-  const activeTenantId = getActiveTenantId(user);
+  const activeTenantId = getActiveTenantId(user, establishment);
+
+  // Live subscription to tenant Référentiels LABO (`medical_acts`) with offline IndexedDB fallback
+  useEffect(() => {
+    let active = true;
+    offlineDb.referentiels
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((cached) => {
+        if (!active || cached.length === 0) return;
+        const exams = cached
+          .filter((r: any) => isLabOrExamCategory(r.categorie || r.category, r.nom || r.name))
+          .map((r: any) => ({
+            id: r.id,
+            name: r.nom || r.name || 'Examen',
+            category: r.categorie || r.category || 'Laboratoire',
+            price: Number(r.prix_unitaire ?? r.price ?? 0) || 0,
+            code: r.code || '',
+            exemptionRules: r.exemptionRules || [],
+          }));
+        if (exams.length > 0) {
+          setDbLabExams((prev) => (prev.length === 0 ? exams : prev));
+        }
+      })
+      .catch(() => {});
+
+    const unsub = onSnapshot(collection(db, 'medical_acts'), (snap) => {
+      const list: CpnDbLabExam[] = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as any) }))
+        .filter((a) => belongsToTenant(a, activeTenantId) && a.active !== false)
+        .filter((a) => isLabOrExamCategory(a.category || a.categorie || a.service, a.name || a.label))
+        .map((a) => ({
+          id: a.id,
+          name: String(a.name || a.label || '').trim(),
+          category: String(a.category || a.categorie || 'Laboratoire').trim(),
+          price: Number(a.price ?? a.prixBase ?? a.tarif ?? 0) || 0,
+          code: a.code || '',
+          exemptionRules: Array.isArray(a.exemptionRules) ? a.exemptionRules : [],
+        }))
+        .filter((a) => Boolean(a.name))
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      setDbLabExams(list);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [activeTenantId]);
+
+  // Live subscription to tenant Pharmacie inventory (`pharmacy_inventory`) with offline IndexedDB fallback
+  useEffect(() => {
+    let active = true;
+    offlineDb.produits_pharmacie
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((cached) => {
+        if (!active || cached.length === 0) return;
+        const meds: CpnDbMed[] = cached
+          .map((p: any) => ({
+            id: p.id,
+            name: String(p.nom || p.name || '').trim(),
+            dosage: String(p.dosage || p.forme || '').trim(),
+            form: String(p.forme || '').trim(),
+            price: Number(p.prix_vente_unitaire ?? p.price ?? 0) || 0,
+            stock: Number(p.stock_actuel_base ?? p.stock ?? 0) || 0,
+            unit: String(p.unite_base || 'Unité'),
+          }))
+          .filter((m) => Boolean(m.name));
+        if (meds.length > 0) {
+          setDbMeds((prev) => (prev.length === 0 ? meds : prev));
+        }
+      })
+      .catch(() => {});
+
+    const unsub = onSnapshot(collection(db, 'pharmacy_inventory'), (snap) => {
+      const list: CpnDbMed[] = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as any) }))
+        .filter((m) => belongsToTenant(m, activeTenantId))
+        .map((m) => ({
+          id: m.id,
+          name: String(m.name || m.nom || '').trim(),
+          dosage: String(m.dosage || m.strength || '').trim(),
+          form: String(m.form || m.forme || m.category || '').trim(),
+          price: Number(m.price ?? m.unitPrice ?? m.prix_vente_unitaire ?? 0) || 0,
+          stock: Number(m.stock_actuel_base ?? m.stock ?? m.quantity ?? 0) || 0,
+          unit: String(m.unite_base || m.unit || 'Unité'),
+        }))
+        .filter((m) => Boolean(m.name))
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      setDbMeds(list);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [activeTenantId]);
   useEffect(() => {
     const q = query(collection(db, 'pregnancy_dossiers'), orderBy('updatedAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
@@ -402,47 +510,155 @@ export const CpnTab: React.FC<CpnTabProps> = ({
     }));
   };
 
-  // Toggle Exam in prescription list
-  const toggleExam = (exam: any) => {
-    if (selectedExams.some(e => e.name === exam.name)) {
-      setSelectedExams(selectedExams.filter(e => e.name !== exam.name));
+  // Filtered DB Lab exams for searchable CPN picker (evaluates pregnant-woman exemption rules live)
+  const filteredDbLabExams = useMemo(() => {
+    const q = examSearch.trim().toLowerCase();
+    const source = q
+      ? dbLabExams.filter(
+          (e) =>
+            e.name.toLowerCase().includes(q) ||
+            e.category.toLowerCase().includes(q) ||
+            (e.code || '').toLowerCase().includes(q)
+        )
+      : dbLabExams;
+    return source.slice(0, 16);
+  }, [dbLabExams, examSearch]);
+
+  // Filtered DB Pharmacy medications for searchable CPN picker
+  const filteredDbMeds = useMemo(() => {
+    const q = medSearch.trim().toLowerCase();
+    if (!q) return dbMeds.slice(0, 10);
+    return dbMeds
+      .filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.dosage.toLowerCase().includes(q) ||
+          (m.form || '').toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+  }, [dbMeds, medSearch]);
+
+  const computeEffectiveExamPrice = (exam: CpnDbLabExam) => {
+    const evalRes = evaluateActExemption(exam, {
+      age: selectedPatient?.age,
+      birthDate: selectedPatient?.birthDate,
+      gender: 'F',
+      isPregnant: true,
+      serviceName: 'Maternité CPN',
+      department: 'Maternité',
+    });
+    return {
+      effectivePrice: evalRes.effectivePrice,
+      originalPrice: evalRes.originalPrice,
+      isExempt: evalRes.isExempt,
+      exemptionReason: evalRes.reason,
+    };
+  };
+
+  // Toggle DB Exam in prescription list (Labo Interne)
+  const toggleExam = (exam: CpnDbLabExam) => {
+    const exists = selectedExams.some(
+      (e) =>
+        (e.acte_id && e.acte_id === exam.id) ||
+        (e.id === exam.id && !e.est_externe) ||
+        (e.name.toLowerCase() === exam.name.toLowerCase() && !e.est_externe)
+    );
+    if (exists) {
+      setSelectedExams(
+        selectedExams.filter(
+          (e) =>
+            !(
+              (e.acte_id && e.acte_id === exam.id) ||
+              (e.id === exam.id && !e.est_externe) ||
+              (e.name.toLowerCase() === exam.name.toLowerCase() && !e.est_externe)
+            )
+        )
+      );
     } else {
-      setSelectedExams([...selectedExams, exam]);
+      const pricing = computeEffectiveExamPrice(exam);
+      setSelectedExams([
+        ...selectedExams,
+        {
+          id: exam.id,
+          acte_id: exam.id,
+          name: exam.name,
+          category: exam.category || 'Laboratoire',
+          price: pricing.effectivePrice,
+          originalPrice: pricing.originalPrice,
+          isExempt: pricing.isExempt,
+          exemptionReason: pricing.exemptionReason,
+          est_externe: false,
+          isExternal: false,
+        },
+      ]);
     }
   };
 
+  // Add Free-Text Custom Exam (strictly isolated: est_externe = true, no price, excluded from Labo & Caisse)
   const addCustomExam = () => {
-    if (!customExamName.trim()) return;
+    const trimmed = customExamName.trim();
+    if (!trimmed) return;
+    if (selectedExams.some((e) => e.name.toLowerCase() === trimmed.toLowerCase())) {
+      setCustomExamName('');
+      return;
+    }
     setSelectedExams([
       ...selectedExams,
       {
-        id: `cust-${Date.now()}`,
-        name: customExamName.trim(),
-        category: 'Examen CPN',
-        price: customExamPrice || 2500
-      }
+        id: `ext-exam-${Date.now()}`,
+        name: trimmed,
+        category: 'Externe / Hors système',
+        price: 0,
+        est_externe: true,
+        isExternal: true,
+      },
     ]);
     setCustomExamName('');
   };
 
-  const removeExam = (examName: string) => {
-    setSelectedExams(selectedExams.filter(e => e.name !== examName));
+  const removeExam = (examIdOrName: string) => {
+    setSelectedExams(
+      selectedExams.filter((e) => e.id !== examIdOrName && e.name !== examIdOrName)
+    );
   };
 
-  // Add Medication to prescription
-  const addMedication = () => {
-    if (!newMedName.trim()) return;
+  // Select a medication from real pharmacy_inventory
+  const handleSelectDbMed = (med: CpnDbMed) => {
+    setSelectedDbMed(med);
+    setNewMedName(med.name);
+    setNewMedDosage(med.dosage || med.form || '');
+    setMedSearch('');
+  };
+
+  // Add Medication to prescription (Internal DB product OR External/Custom isolated item)
+  const addMedication = (forceExternal = false) => {
+    const trimmedName = newMedName.trim();
+    if (!trimmedName) return;
+
+    const matchedDb =
+      !forceExternal &&
+      (selectedDbMed && selectedDbMed.name.toLowerCase() === trimmedName.toLowerCase()
+        ? selectedDbMed
+        : dbMeds.find((m) => m.name.toLowerCase() === trimmedName.toLowerCase()) || null);
+
+    const isExternal = forceExternal || !matchedDb;
+
     setPrescriptionsList([
       ...prescriptionsList,
       {
-        name: newMedName.trim(),
-        dosage: newMedDosage || 'Standard',
-        frequency: newMedFrequency || '1 prise/jour',
-        duration: newMedDuration || '30 jours',
-        quantity: newMedQuantity || 1,
-        price: newMedPrice || 1500
-      }
+        id: matchedDb ? matchedDb.id : `ext-med-${Date.now()}`,
+        produit_id: matchedDb ? matchedDb.id : undefined,
+        name: matchedDb ? matchedDb.name : trimmedName,
+        dosage: newMedDosage.trim() || matchedDb?.dosage || 'Standard',
+        frequency: newMedFrequency.trim() || '1 prise/jour',
+        duration: newMedDuration.trim() || '30 jours',
+        quantity: Math.max(1, Number(newMedQuantity) || 1),
+        price: isExternal ? 0 : Number(matchedDb?.price || 0),
+        est_externe: isExternal,
+        isExternal,
+      },
     ]);
+    setSelectedDbMed(null);
     setNewMedName('');
     setNewMedDosage('');
     setNewMedFrequency('');
@@ -521,7 +737,8 @@ export const CpnTab: React.FC<CpnTabProps> = ({
       actionPlan: 'Poursuite du suivi prénatal et supplémentation.'
     }));
     setSelectedExams([]);
-    setPrescriptionsList([{ ...COMMON_PRENATAL_MEDS[0], quantity: 3 }]);
+    setPrescriptionsList([]);
+    setSelectedDbMed(null);
     setPatientSubTab('current_visit');
   };
 
@@ -568,7 +785,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
           createdAt: nowIso,
           updatedAt: nowIso
         };
-        await setDoc(doc(db, 'pregnancy_dossiers', pregId), sanitizeData(newPregnancyDoc));
+        await setDoc(doc(db, 'pregnancy_dossiers', pregId), sanitizeData(stampTenantData(newPregnancyDoc, user, establishment)));
         setSelectedPregnancy(newPregnancyDoc);
       } else {
         const updatedCount = activeVisitId 
@@ -651,7 +868,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
         createdAt: nowIso
       };
 
-      await setDoc(doc(db, 'cpn_visits', visitId), sanitizeData(cpnVisitDoc), { merge: true });
+      await setDoc(doc(db, 'cpn_visits', visitId), sanitizeData(stampTenantData(cpnVisitDoc, user, establishment)), { merge: true });
       deductConsumablesForAct({
         actName: 'Consultation Prénatale (CPN)',
         user,
@@ -659,10 +876,14 @@ export const CpnTab: React.FC<CpnTabProps> = ({
       }).catch(() => {});
 
       // 3. Integration with Laboratory (`lab_requests`) + Caisse (`payment_requests`)
-      if (selectedExams.length > 0) {
+      // STRICT ISOLATION: Only internal DB exams (!est_externe && !isExternal) are routed to Laboratoire & Caisse
+      const internalExams = selectedExams.filter((e) => !e.est_externe && !e.isExternal);
+      if (internalExams.length > 0) {
         const labRequestId = `LAB-CPN-${Date.now()}`;
-        await setDoc(doc(db, 'lab_requests', labRequestId), sanitizeData({
+        const labTotal = internalExams.reduce((sum, e) => sum + (Number(e.price) || 0), 0);
+        await setDoc(doc(db, 'lab_requests', labRequestId), sanitizeData(stampTenantData({
           id: labRequestId,
+          visite_id: selectedPatient?.visite_id || '',
           patientId: patientId,
           patientName: patientFullName,
           consultationId: visitId,
@@ -677,20 +898,22 @@ export const CpnTab: React.FC<CpnTabProps> = ({
           date: nowIso,
           status: 'en attente',
           priority: 'normal',
-          exams: selectedExams.map(e => ({
+          exams: internalExams.map(e => ({
+            id: e.acte_id || e.id,
+            acte_id: e.acte_id || e.id,
             name: e.name,
             category: e.category || 'CPN',
-            price: e.price || 2500,
+            price: Number(e.price) || 0,
             urgent: false,
+            est_externe: false,
             practitionerId: user.id || 'maternity',
             practitionerName: user.name || 'Sage-femme'
           })),
-          totalAmount: selectedExams.reduce((sum, e) => sum + (e.price || 0), 0),
-          billingStatus: 'pending',
+          totalAmount: labTotal,
+          billingStatus: labTotal > 0 ? 'pending' : 'exonéré',
           createdAt: nowIso
-        }));
+        }, user, establishment)));
 
-        const labTotal = selectedExams.reduce((sum, e) => sum + (e.price || 0), 0);
         if (labTotal > 0) {
           const invoiceId = `PR-LAB-${Date.now()}`;
           const labPartnerEval = await resolvePatientPartnerAndPricing({
@@ -711,12 +934,13 @@ export const CpnTab: React.FC<CpnTabProps> = ({
             requestingService: 'Maternité',
             sourceModule: 'Maternité',
             type: 'LABORATOIRE',
-            items: selectedExams.map((e, idx) => ({
+            items: internalExams.map((e, idx) => ({
               id: `item-lab-${invoiceId}-${idx}`,
+              acte_id: e.acte_id || e.id,
               name: `Examen Lab CPN : ${e.name}`,
               quantity: 1,
-              unitPrice: e.price || 2500,
-              totalPrice: e.price || 2500,
+              unitPrice: Number(e.price) || 0,
+              totalPrice: Number(e.price) || 0,
               practitionerId: user.id || 'maternity',
               practitionerName: user.name || 'Sage-femme',
               practitionerRole: user.role || 'SAGE_FEMME'
@@ -752,7 +976,9 @@ export const CpnTab: React.FC<CpnTabProps> = ({
       }
 
       // 4. Integration with Pharmacy (`pending_prescriptions`) + Caisse (`payment_requests`)
-      if (prescriptionsList.length > 0) {
+      // STRICT ISOLATION: Only internal pharmacy products (!est_externe && !isExternal) route to Pharmacie & Caisse
+      const internalMeds = prescriptionsList.filter((p) => !p.est_externe && !p.isExternal);
+      if (internalMeds.length > 0) {
         const prescId = `RX-CPN-${Date.now()}`;
         await setDoc(doc(db, 'pending_prescriptions', prescId), sanitizeData(stampTenantData({
           id: prescId,
@@ -768,13 +994,16 @@ export const CpnTab: React.FC<CpnTabProps> = ({
           practitionerRole: user.role || 'SAGE_FEMME',
           sourceService: 'Maternité',
           date: nowIso,
-          items: prescriptionsList.map(p => ({
+          items: internalMeds.map(p => ({
+            id: p.produit_id || p.id,
+            produit_id: p.produit_id || p.id,
             name: p.name,
             dosage: p.dosage,
             frequency: p.frequency,
             duration: p.duration,
             quantity: p.quantity || 1,
-            price: p.price || 1200,
+            price: Number(p.price) || 0,
+            est_externe: false,
             practitionerId: user.id || '',
             practitionerName: user.name || 'Sage-femme'
           })),
@@ -782,7 +1011,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
           createdAt: nowIso
         }, user, establishment)));
 
-        const medsTotal = prescriptionsList.reduce((sum, p) => sum + ((p.price || 1200) * (p.quantity || 1)), 0);
+        const medsTotal = internalMeds.reduce((sum, p) => sum + ((Number(p.price) || 0) * (p.quantity || 1)), 0);
         if (medsTotal > 0) {
           const pharmInvoiceId = `PR-PHARM-${Date.now()}`;
           const medsPartnerEval = await resolvePatientPartnerAndPricing({
@@ -803,12 +1032,13 @@ export const CpnTab: React.FC<CpnTabProps> = ({
             requestingService: 'Maternité',
             sourceModule: 'Maternité',
             type: 'PHARMACIE',
-            items: prescriptionsList.map((p, idx) => ({
+            items: internalMeds.map((p, idx) => ({
               id: `item-rx-${pharmInvoiceId}-${idx}`,
-              name: `Médicament CPN : ${p.name} ${p.dosage}`,
+              produit_id: p.produit_id || p.id,
+              name: `Médicament CPN : ${p.name}${p.dosage ? ` ${p.dosage}` : ''}`,
               quantity: p.quantity || 1,
-              unitPrice: p.price || 1200,
-              totalPrice: (p.price || 1200) * (p.quantity || 1),
+              unitPrice: Number(p.price) || 0,
+              totalPrice: (Number(p.price) || 0) * (p.quantity || 1),
               practitionerId: user.id || '',
               practitionerName: user.name || 'Sage-femme',
               practitionerRole: user.role || 'SAGE_FEMME'
@@ -880,7 +1110,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
       const patientFullName = `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim();
       const apptId = `APPT-${Date.now()}`;
 
-      await setDoc(doc(db, 'appointments', apptId), sanitizeData({
+      await setDoc(doc(db, 'appointments', apptId), sanitizeData(stampTenantData({
         id: apptId,
         patientId: patientId,
         patient: patientFullName,
@@ -894,7 +1124,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
         time: appointmentTime,
         status: 'PENDING',
         createdAt: new Date().toISOString()
-      }));
+      }, user, establishment)));
 
       window.dispatchEvent(new CustomEvent('app-notification', {
         detail: `Rendez-vous CPN programmé pour le ${new Date(appointmentDate).toLocaleDateString('fr-FR')} à ${appointmentTime}.`
@@ -1739,28 +1969,67 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                   </div>
                 </div>
 
-                {/* Symptômes, Plaintes & Notes Cliniques */}
-                <div className="pt-4 border-t border-slate-100">
-                  <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">
-                    Plaintes de la Patiente & Notes Cliniques
-                  </h4>
+                {/* Symptômes, Plaintes & Notes Cliniques (avec Dictée Vocale Directe) */}
+                <div className="pt-4 border-t border-slate-100 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest">
+                      Motif CPN, Plaintes &amp; Observations Cliniques
+                    </h4>
+                  </div>
+
+                  {/* Champ principal d'observation clinique / Motif CPN avec dictée audio */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Observation Clinique Principale &amp; Motif CPN
+                      </label>
+                      <VoiceDictationButton
+                        currentValue={visitForm.clinicalNotes}
+                        onTranscript={(txt) => setVisitForm((prev) => ({ ...prev, clinicalNotes: txt }))}
+                        fieldLabel="Observation CPN"
+                      />
+                    </div>
+                    <SmartAutocompleteTextarea
+                      domain="maternite"
+                      rows={3}
+                      value={visitForm.clinicalNotes}
+                      onValueChange={(val) => setVisitForm((prev) => ({ ...prev, clinicalNotes: val }))}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-pink-500"
+                      placeholder="Dictez ou saisissez les observations cliniques principales de cette CPN, le motif détaillé et l'examen..."
+                    />
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Plaintes ou Symptômes exprimés</label>
-                      <input
-                        type="text"
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-bold text-slate-700">Plaintes ou Symptômes exprimés</label>
+                        <VoiceDictationButton
+                          currentValue={visitForm.complaints}
+                          onTranscript={(txt) => setVisitForm((prev) => ({ ...prev, complaints: txt }))}
+                          fieldLabel="Plaintes CPN"
+                        />
+                      </div>
+                      <SmartAutocompleteInput
+                        domain="maternite"
                         value={visitForm.complaints}
-                        onChange={e => setVisitForm({ ...visitForm, complaints: e.target.value })}
+                        onValueChange={(val) => setVisitForm((prev) => ({ ...prev, complaints: val }))}
                         className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-pink-500"
                         placeholder="Ex: Douleurs pelviennes légères, nausées matinales, fatigue..."
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Événements depuis la dernière visite</label>
-                      <input
-                        type="text"
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-bold text-slate-700">Événements depuis la dernière visite</label>
+                        <VoiceDictationButton
+                          currentValue={visitForm.eventsSinceLastVisit}
+                          onTranscript={(txt) => setVisitForm((prev) => ({ ...prev, eventsSinceLastVisit: txt }))}
+                          fieldLabel="Événements CPN"
+                        />
+                      </div>
+                      <SmartAutocompleteInput
+                        domain="maternite"
                         value={visitForm.eventsSinceLastVisit}
-                        onChange={e => setVisitForm({ ...visitForm, eventsSinceLastVisit: e.target.value })}
+                        onValueChange={(val) => setVisitForm((prev) => ({ ...prev, eventsSinceLastVisit: val }))}
                         className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-pink-500"
                         placeholder="Ex: Épisode fébrile traité il y a 2 semaines, voyage..."
                       />
@@ -1769,130 +2038,400 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                 </div>
               </div>
 
-              {/* Form Card 3: Examens Complémentaires (Intégration Laboratoire & Caisse) */}
+              {/* Form Card 3: Examens Complémentaires (Hybride Référentiels LABO + Externe Isolé + Aperçu Temps Réel) */}
               <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3 flex-wrap gap-2">
                   <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide flex items-center gap-2">
                     <Beaker size={18} className="text-blue-600" />
-                    Bilans & Examens Biologiques (Liaison Laboratoire)
+                    Bilans &amp; Examens Biologiques (Liaison Laboratoire)
                   </h3>
-                  <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-xl">
-                    {selectedExams.length} examen(s) sélectionné(s)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-xl">
+                      {selectedExams.filter((e) => !e.est_externe && !e.isExternal).length} Labo Interne
+                    </span>
+                    {selectedExams.some((e) => e.est_externe || e.isExternal) && (
+                      <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-xl">
+                        {selectedExams.filter((e) => e.est_externe || e.isExternal).length} Externe
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                  {COMMON_PRENATAL_EXAMS.map(exam => {
-                    const isSelected = selectedExams.some(e => e.name === exam.name);
-                    return (
-                      <button
-                        type="button"
-                        key={exam.id}
-                        onClick={() => toggleExam(exam)}
-                        className={`p-3 rounded-2xl border text-left transition-all text-xs font-bold flex items-center justify-between gap-1 cursor-pointer ${
-                          isSelected
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <span className="truncate">{exam.name}</span>
-                        {isSelected && <CheckCircle2 size={14} className="shrink-0" />}
-                      </button>
-                    );
-                  })}
+                {/* Recherche dans le Référentiel Laboratoire de l'établissement */}
+                <div className="space-y-2.5">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Rechercher un examen du Référentiel Laboratoire (ex: NFS, VIH, Glycémie, ECBU, Écho...)"
+                      value={examSearch}
+                      onChange={(e) => setExamSearch(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  {dbLabExams.length === 0 ? (
+                    <div className="p-3 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-xs text-slate-500">
+                      Aucun examen configuré dans les Référentiels Laboratoire de cet établissement. Vous pouvez ajouter des examens externes ci-dessous.
+                    </div>
+                  ) : filteredDbLabExams.length === 0 ? (
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-500">
+                      Aucun examen trouvé pour « {examSearch} » dans le référentiel interne. Utilisez l'ajout externe ci-dessous si nécessaire.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {filteredDbLabExams.map((exam) => {
+                        const isSelected = selectedExams.some(
+                          (e) =>
+                            (e.acte_id && e.acte_id === exam.id) ||
+                            (e.id === exam.id && !e.est_externe) ||
+                            (e.name.toLowerCase() === exam.name.toLowerCase() && !e.est_externe)
+                        );
+                        const pricing = computeEffectiveExamPrice(exam);
+                        return (
+                          <button
+                            type="button"
+                            key={exam.id}
+                            onClick={() => toggleExam(exam)}
+                            className={`p-2.5 rounded-2xl border text-left transition-all text-xs flex flex-col justify-between gap-1 cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50/50 hover:border-blue-300'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1">
+                              <span className="font-bold leading-snug line-clamp-2">{exam.name}</span>
+                              {isSelected && <CheckCircle2 size={14} className="shrink-0 mt-0.5" />}
+                            </div>
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className={isSelected ? 'text-blue-100 truncate' : 'text-slate-400 truncate'}>
+                                {exam.category}
+                              </span>
+                              <span className={`font-black shrink-0 ${
+                                isSelected
+                                  ? 'text-white'
+                                  : pricing.isExempt
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-700'
+                              }`}>
+                                {pricing.effectivePrice === 0
+                                  ? 'Gratuit'
+                                  : `${pricing.effectivePrice.toLocaleString('fr-FR')} ${currency}`}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Ajout d'examen personnalisé */}
-                <div className="flex items-center gap-2 pt-2">
-                  <input
-                    type="text"
-                    placeholder="Autre examen biologique spécifique..."
-                    value={customExamName}
-                    onChange={e => setCustomExamName(e.target.value)}
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-blue-500"
-                  />
-                  <input
-                    type="number"
-                    placeholder="Tarif"
-                    value={customExamPrice}
-                    onChange={e => setCustomExamPrice(Number(e.target.value))}
-                    className="w-24 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
-                  />
-                  <button
-                    type="button"
-                    onClick={addCustomExam}
-                    className="px-4 py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl hover:bg-blue-700 shrink-0 cursor-pointer"
-                  >
-                    Ajouter
-                  </button>
+                {/* Ajout d'un examen libre EXTERNE / HORS SYSTÈME (exclu Labo & Caisse, sans prix) */}
+                <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-black text-amber-900 uppercase tracking-wide">
+                      Examen Externe / Hors système (non facturé à la Caisse ni transmis au Labo)
+                    </span>
+                    <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                      Dossier CPN &amp; Bilan imprimable uniquement
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Saisir un examen non référencé (ex: Caryotype, Écho 3D externe...)"
+                      value={customExamName}
+                      onChange={(e) => setCustomExamName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addCustomExam();
+                        }
+                      }}
+                      className="flex-1 p-2.5 bg-white border border-amber-200 rounded-xl text-xs outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={addCustomExam}
+                      disabled={!customExamName.trim()}
+                      className="px-4 py-2.5 bg-amber-600 text-white font-bold text-xs rounded-xl hover:bg-amber-700 disabled:opacity-40 shrink-0 cursor-pointer"
+                    >
+                      + Ajouter (Externe)
+                    </button>
+                  </div>
+                </div>
+
+                {/* APERÇU DES EXAMENS SÉLECTIONNÉS (Live Preview Summary Panel) */}
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
+                      <Eye size={14} className="text-blue-600" />
+                      Aperçu des examens sélectionnés ({selectedExams.length})
+                    </h4>
+                    {selectedExams.some((e) => !e.est_externe && !e.isExternal) && (
+                      <span className="text-xs font-black text-blue-700">
+                        Total Labo Interne :{' '}
+                        {selectedExams
+                          .filter((e) => !e.est_externe && !e.isExternal)
+                          .reduce((sum, e) => sum + (Number(e.price) || 0), 0)
+                          .toLocaleString('fr-FR')}{' '}
+                        {currency}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedExams.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic">
+                      Aucun examen sélectionné pour le moment. Sélectionnez un examen du référentiel ci-dessus ou ajoutez un examen externe.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {selectedExams.map((exam, idx) => {
+                        const isExt = Boolean(exam.est_externe || exam.isExternal);
+                        return (
+                          <div
+                            key={exam.id || `${exam.name}-${idx}`}
+                            className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-xs ${
+                              isExt
+                                ? 'bg-amber-50/80 border-amber-200'
+                                : 'bg-white border-blue-100'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                              <span className="font-bold text-slate-900 truncate">{exam.name}</span>
+                              {isExt ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
+                                  Externe / Hors système
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
+                                  Labo Interne
+                                </span>
+                              )}
+                              {exam.exemptionReason && !isExt && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 shrink-0">
+                                  {exam.exemptionReason}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className={`font-black text-xs ${isExt ? 'text-amber-700 italic' : 'text-slate-800'}`}>
+                                {isExt
+                                  ? 'Sans tarif'
+                                  : Number(exam.price || 0) === 0
+                                  ? 'Gratuit (0)'
+                                  : `${Number(exam.price).toLocaleString('fr-FR')} ${currency}`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeExam(exam.id || exam.name)}
+                                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title="Retirer cet examen"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Form Card 4: Prescriptions Médicamenteuses (Intégration Pharmacie & Caisse) */}
+              {/* Form Card 4: Prescriptions Médicamenteuses (Hybride Pharmacie DB + Externe Isolé) */}
               <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3 flex-wrap gap-2">
                   <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide flex items-center gap-2">
                     <Pill size={18} className="text-indigo-600" />
-                    Prescriptions & Supplémentations (Liaison Pharmacie)
+                    Prescriptions &amp; Supplémentations (Liaison Pharmacie)
                   </h3>
-                  <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-xl">
-                    {prescriptionsList.length} produit(s)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-xl">
+                      {prescriptionsList.filter((m) => !m.est_externe && !m.isExternal).length} Pharmacie Interne
+                    </span>
+                    {prescriptionsList.some((m) => m.est_externe || m.isExternal) && (
+                      <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-xl">
+                        {prescriptionsList.filter((m) => m.est_externe || m.isExternal).length} Externe
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Recherche directe dans le stock Pharmacie de l'établissement */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Rechercher un produit disponible en Pharmacie (ex: Fer, Acide folique, Paracétamol...)"
+                      value={medSearch}
+                      onChange={(e) => setMedSearch(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  {medSearch.trim().length > 0 && (
+                    <div className="border border-indigo-200 rounded-2xl bg-white shadow-sm overflow-hidden max-h-48 overflow-y-auto divide-y divide-slate-100">
+                      {filteredDbMeds.length === 0 ? (
+                        <div className="p-3 text-xs text-slate-500 flex items-center justify-between gap-2">
+                          <span>Aucun produit « {medSearch} » en stock Pharmacie.</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDbMed(null);
+                              setNewMedName(medSearch.trim());
+                              setMedSearch('');
+                            }}
+                            className="px-2.5 py-1 bg-amber-100 text-amber-900 rounded-lg font-bold text-[11px] hover:bg-amber-200 cursor-pointer shrink-0"
+                          >
+                            Saisir comme Externe
+                          </button>
+                        </div>
+                      ) : (
+                        filteredDbMeds.map((med) => (
+                          <button
+                            key={med.id}
+                            type="button"
+                            onClick={() => handleSelectDbMed(med)}
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-indigo-50/70 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-900">{med.name}</span>
+                              {med.dosage && <span className="text-slate-500 ml-1.5">{med.dosage}</span>}
+                              <span className="ml-2 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                                Stock: {med.stock} {med.unit}
+                              </span>
+                            </div>
+                            <span className="font-black text-indigo-700 shrink-0">
+                              {med.price.toLocaleString('fr-FR')} {currency}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Formulaire d'ajout (Interne si sélectionné en DB, sinon Externe / Hors système) */}
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-slate-700">
+                      {selectedDbMed
+                        ? `Produit Pharmacie sélectionné : ${selectedDbMed.name} (${selectedDbMed.price.toLocaleString('fr-FR')} ${currency})`
+                        : 'Saisie libre (si hors stock Pharmacie → enregistré comme Externe / Hors système sans tarif)'}
+                    </span>
+                    {selectedDbMed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDbMed(null);
+                          setNewMedName('');
+                          setNewMedDosage('');
+                        }}
+                        className="text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        Effacer sélection DB
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Médicament..."
+                      value={newMedName}
+                      onChange={(e) => {
+                        setNewMedName(e.target.value);
+                        if (selectedDbMed && e.target.value.trim().toLowerCase() !== selectedDbMed.name.toLowerCase()) {
+                          setSelectedDbMed(null);
+                        }
+                      }}
+                      className="sm:col-span-2 p-2 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Posologie (ex: 1 cp/j)"
+                      value={newMedFrequency}
+                      onChange={(e) => setNewMedFrequency(e.target.value)}
+                      className="p-2 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Durée (ex: 30j)"
+                      value={newMedDuration}
+                      onChange={(e) => setNewMedDuration(e.target.value)}
+                      className="p-2 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Qté"
+                      value={newMedQuantity}
+                      onChange={(e) => setNewMedQuantity(Math.max(1, Number(e.target.value) || 1))}
+                      className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => addMedication(false)}
+                      disabled={!newMedName.trim()}
+                      className={`p-2 font-bold text-xs rounded-xl cursor-pointer disabled:opacity-40 text-white ${
+                        selectedDbMed ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-amber-600 hover:bg-amber-700'
+                      }`}
+                    >
+                      {selectedDbMed ? '+ Pharmacie' : '+ Externe'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Liste des prescriptions */}
-                <div className="space-y-2">
-                  {prescriptionsList.map((med, idx) => (
-                    <div key={idx} className="flex items-center justify-between bg-slate-50 p-3 rounded-2xl border border-slate-200 text-xs">
-                      <div>
-                        <span className="font-bold text-slate-900">{med.name}</span>
-                        <span className="text-slate-400 mx-2">•</span>
-                        <span className="text-indigo-700 font-semibold">{med.dosage}</span>
-                        <span className="text-slate-400 mx-2">•</span>
-                        <span className="text-slate-600">{med.frequency} ({med.duration})</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeMedication(idx)}
-                        className="text-slate-400 hover:text-rose-600 p-1"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Ajout de médicament */}
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2">
-                  <input
-                    type="text"
-                    placeholder="Médicament..."
-                    value={newMedName}
-                    onChange={e => setNewMedName(e.target.value)}
-                    className="sm:col-span-2 p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Posologie (ex: 1 cp/j)"
-                    value={newMedFrequency}
-                    onChange={e => setNewMedFrequency(e.target.value)}
-                    className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Durée (ex: 30j)"
-                    value={newMedDuration}
-                    onChange={e => setNewMedDuration(e.target.value)}
-                    className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={addMedication}
-                    className="p-2 bg-indigo-600 text-white font-bold text-xs rounded-xl hover:bg-indigo-700 cursor-pointer"
-                  >
-                    + Ajouter
-                  </button>
-                </div>
+                {prescriptionsList.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">
+                    Aucun médicament prescrit pour cette consultation. Recherchez un produit en stock ou ajoutez une prescription externe.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {prescriptionsList.map((med, idx) => {
+                      const isExt = Boolean(med.est_externe || med.isExternal);
+                      return (
+                        <div
+                          key={med.id || idx}
+                          className={`flex items-center justify-between gap-2 p-3 rounded-2xl border text-xs ${
+                            isExt ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 flex-wrap min-w-0">
+                            <span className="font-bold text-slate-900">{med.name}</span>
+                            {isExt ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300">
+                                Externe / Hors système
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                Pharmacie Interne
+                              </span>
+                            )}
+                            {med.dosage && <span className="text-indigo-700 font-semibold">{med.dosage}</span>}
+                            <span className="text-slate-600">
+                              • Qté: <strong>{med.quantity || 1}</strong> • {med.frequency} ({med.duration})
+                            </span>
+                            {!isExt && Number(med.price || 0) > 0 && (
+                              <span className="font-bold text-slate-700">
+                                • {(Number(med.price) * (med.quantity || 1)).toLocaleString('fr-FR')} {currency}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeMedication(idx)}
+                            className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Form Card 5: Conseils Hygiéno-Diététiques & Signes d'Alerte */}
@@ -2347,11 +2886,21 @@ export const CpnTab: React.FC<CpnTabProps> = ({
               <div className="space-y-1.5 text-xs">
                 <span className="font-bold text-slate-700">Examens Biologiques Prescrits :</span>
                 <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex flex-wrap gap-2">
-                  {selectedVisitModal.prescribedExams.map((e: any, i: number) => (
-                    <span key={i} className="px-2.5 py-1 bg-blue-100 text-blue-800 rounded-lg text-xs font-bold">
-                      {e.name}
-                    </span>
-                  ))}
+                  {selectedVisitModal.prescribedExams.map((e: any, i: number) => {
+                    const isExt = Boolean(e.est_externe || e.isExternal);
+                    return (
+                      <span
+                        key={i}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                          isExt
+                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                            : 'bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        {e.name} {isExt ? '(Externe)' : ''}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -2361,11 +2910,19 @@ export const CpnTab: React.FC<CpnTabProps> = ({
               <div className="space-y-1.5 text-xs">
                 <span className="font-bold text-slate-700">Prescriptions Médicamenteuses :</span>
                 <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 space-y-1">
-                  {selectedVisitModal.prescriptions.map((p: any, i: number) => (
-                    <p key={i} className="text-slate-800">
-                      • <strong>{p.name}</strong> {p.dosage} — {p.frequency} ({p.duration})
-                    </p>
-                  ))}
+                  {selectedVisitModal.prescriptions.map((p: any, i: number) => {
+                    const isExt = Boolean(p.est_externe || p.isExternal);
+                    return (
+                      <p key={i} className="text-slate-800">
+                        • <strong>{p.name}</strong> {p.dosage} — {p.frequency} ({p.duration})
+                        {isExt && (
+                          <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">
+                            Externe / Hors système
+                          </span>
+                        )}
+                      </p>
+                    );
+                  })}
                 </div>
               </div>
             )}

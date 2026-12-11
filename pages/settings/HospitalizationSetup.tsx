@@ -89,9 +89,25 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
     }
   };
 
+  const isSingleBedVipRoom = (room?: Room | null): boolean => {
+    if (!room) return false;
+    const typeStr = `${room.roomType || ''} ${room.roomTypeLabel || ''} ${room.description || ''}`;
+    return (
+      room.roomType === 'INDIVIDUELLE_VIP' ||
+      Number(room.capacity) === 1 ||
+      /vip|individuelle/i.test(typeStr)
+    );
+  };
+
   const handleSaveBed = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRoomId || isSavingBed) return;
+    const targetRoom = rooms.find((r) => r.id === selectedRoomId);
+    const otherBedsCount = beds.filter((b) => b.roomId === selectedRoomId && b.id !== editingBed?.id).length;
+    if (targetRoom && isSingleBedVipRoom(targetRoom) && otherBedsCount >= 1) {
+      showMessage('error', "Une chambre VIP / Individuelle ne peut contenir qu'un seul lit.");
+      return;
+    }
     setIsSavingBed(true);
     try {
       const id = editingBed?.id || Math.random().toString(36).substr(2, 9);
@@ -189,17 +205,30 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-slate-50 pb-2">
                 <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Liste des Lits</h4>
-                <button
-                  onClick={() => {
-                    setEditingBed(null);
-                    setBedForm({ name: '', status: 'AVAILABLE', category: 'hospitalisation' });
-                    setSelectedRoomId(room.id);
-                    setShowBedForm(true);
-                  }}
-                  className="text-blue-600 text-[10px] font-black uppercase hover:underline flex items-center gap-1"
-                >
-                  <Plus size={12} /> Ajouter un lit
-                </button>
+                {(() => {
+                  const roomBedsCount = beds.filter(b => b.roomId === room.id).length;
+                  const vipFull = isSingleBedVipRoom(room) && roomBedsCount >= 1;
+                  return vipFull ? (
+                    <span
+                      className="text-rose-600 text-[10px] font-black uppercase"
+                      title="Une chambre VIP / Individuelle ne peut contenir qu'un seul lit."
+                    >
+                      Complet — 1/1 lit (VIP)
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setEditingBed(null);
+                        setBedForm({ name: '', status: 'AVAILABLE', category: 'hospitalisation' });
+                        setSelectedRoomId(room.id);
+                        setShowBedForm(true);
+                      }}
+                      className="text-blue-600 text-[10px] font-black uppercase hover:underline flex items-center gap-1"
+                    >
+                      <Plus size={12} /> Ajouter un lit
+                    </button>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-3">

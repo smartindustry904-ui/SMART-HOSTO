@@ -1248,16 +1248,17 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
         onClose={() => setShowHospitalisationModal(false)}
         patient={encounter ? {
           id: encounter.patientId || encounter.id,
+          visite_id: encounter.id.startsWith('visite_') ? encounter.id.replace(/^visite_/, '') : ((encounter as any).visite_id || undefined),
           firstName: encounter.firstName,
           lastName: encounter.lastName,
           age: encounter.age,
           gender: encounter.gender,
-          dossier: encounter.patientId,
-          motif: encounter.motif
+          dossier: encounter.patientDme || encounter.patientId,
+          motif: encounter.arrivalMotif || (encounter as any).motif
         } : null}
         sourceModule="Urgences"
         user={currentUser}
-        defaultReason={encounter?.motif || 'Hospitalisation depuis Urgences'}
+        defaultReason={encounter?.arrivalMotif || (encounter as any)?.motif || 'Hospitalisation depuis Urgences'}
         onSuccess={async () => {
           await onUpdateStatus(encounter.id, 'Sortie');
           showNotification("Patient hospitalisé avec succès sur un lit libre.");

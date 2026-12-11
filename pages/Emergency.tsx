@@ -15,6 +15,7 @@ import {
   EmergencyDischarge, User as UserType 
 } from '../types';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import { isBedOccupe } from '../src/utils/hospitalisation';
 import { PatientsListTab } from './emergency/PatientsListTab';
 import { PriseEnChargeTab } from './emergency/PriseEnChargeTab';
 import { HistoriqueTab } from './emergency/HistoriqueTab';
@@ -40,16 +41,29 @@ const Emergency: React.FC<EmergencyProps> = ({
 }) => {
   const [erEncounters, setErEncounters] = useState<EmergencyEncounter[]>([]);
   const [visiteErEncounters, setVisiteErEncounters] = useState<EmergencyEncounter[]>([]);
+  const [occupiedBedPatientIds, setOccupiedBedPatientIds] = useState<Set<string>>(new Set());
   const encounters = useMemo(() => {
-    const merged = [...erEncounters];
-    const existingPatientIds = new Set(erEncounters.map(e => e.patientId).filter(Boolean));
-    visiteErEncounters.forEach(ve => {
+    // Strict Single-Location Atomicity: any active encounter whose patient currently occupies
+    // a Hospitalisation/Maternité bed is automatically treated as transferred/Sortie in active queues
+    const normalizeEr = (e: EmergencyEncounter): EmergencyEncounter => {
+      if (
+        e.status !== 'Sortie' &&
+        ((e.patientId && occupiedBedPatientIds.has(e.patientId)) ||
+          (e.patientDme && occupiedBedPatientIds.has(e.patientDme)))
+      ) {
+        return { ...e, status: 'Sortie' };
+      }
+      return e;
+    };
+    const merged = erEncounters.map(normalizeEr);
+    const existingPatientIds = new Set(merged.map(e => e.patientId).filter(Boolean));
+    visiteErEncounters.map(normalizeEr).forEach(ve => {
       if (!existingPatientIds.has(ve.patientId)) {
         merged.push(ve);
       }
     });
     return merged;
-  }, [erEncounters, visiteErEncounters]);
+  }, [erEncounters, visiteErEncounters, occupiedBedPatientIds]);
   const [selectedEncounterId, setSelectedEncounterId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const activeTenantId = getActiveTenantId(user);
@@ -169,7 +183,13 @@ const Emergency: React.FC<EmergencyProps> = ({
       const list: EmergencyEncounter[] = snapshot.docs
         .filter(docSnap => {
           const d = docSnap.data() as any;
-          return d.inUrgencesQueue === true && belongsToTenant(d, activeTenantId);
+          if (!belongsToTenant(d, activeTenantId)) return false;
+          // Strict Single-Location Guard: exclude visits whose active location was moved away from Urgences
+          const stage = String(d.service_actuel || '').toUpperCase();
+          if (stage && stage !== 'URGENCES' && stage !== 'ACCUEIL') {
+            return false;
+          }
+          return d.inUrgencesQueue === true && d.urgencesStatus !== 'Sortie';
         })
         .map(docSnap => {
           const d = docSnap.data() as any;
@@ -222,9 +242,23 @@ const Emergency: React.FC<EmergencyProps> = ({
       setVisiteErEncounters(list);
     });
 
+    const unsubBeds = onSnapshot(collection(db, 'beds'), (snap) => {
+      const ids = new Set<string>();
+      snap.docs.forEach((bDoc) => {
+        const b = bDoc.data() as any;
+        if (belongsToTenant(b, activeTenantId) && isBedOccupe(b.status)) {
+          if (b.patientId) ids.add(String(b.patientId));
+          if (b.currentPatientId) ids.add(String(b.currentPatientId));
+          if (b.patientDossier) ids.add(String(b.patientDossier));
+        }
+      });
+      setOccupiedBedPatientIds(ids);
+    });
+
     return () => {
       unsubscribe();
       unsubVisites();
+      unsubBeds();
     };
   }, [activeTenantId]);
 
@@ -246,6 +280,9 @@ const Emergency: React.FC<EmergencyProps> = ({
       if (encounterId.startsWith('visite_')) {
         const visiteId = encounterId.replace(/^visite_/, '');
         const updates: any = { urgencesStatus: newStatus };
+        if (newStatus === 'Sortie') {
+          updates.inUrgencesQueue = false;
+        }
         if (assignedStaff) updates.urgencesResponsibleStaff = assignedStaff;
         await updateDoc(doc(db, 'visites', visiteId), sanitizeData(updates));
         return;

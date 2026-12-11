@@ -59,6 +59,8 @@ import {
   isPartnerConventionValid,
   logPartnerReceivableIfApplicable,
 } from '../src/utils/partenairesEngine';
+import { offlineDb } from '../src/offline/offlineDb';
+import { enqueueOfflineMutation, refreshPendingOutboxCount } from '../src/offline/offlineSyncEngine';
 
 interface PharmacyProps {
   paymentRequests?: PaymentRequest[];
@@ -92,8 +94,14 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   const [showOpenSessionModal, setShowOpenSessionModal] = useState(false);
   const [showCloseSessionModal, setShowCloseSessionModal] = useState(false);
   const [closedSessionReport, setClosedSessionReport] = useState<CashierSession | null>(null);
-  const [initialFloatInput, setInitialFloatInput] = useState('50000');
+  const [initialFloatInput, setInitialFloatInput] = useState('0');
   const [actualCashInput, setActualCashInput] = useState('');
+
+  useEffect(() => {
+    if (showOpenSessionModal) {
+      setInitialFloatInput('0');
+    }
+  }, [showOpenSessionModal]);
 
   // Payment Method Selection
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'MOBILE_MONEY' | 'CARD' | 'TRANSFER' | 'CHECK'>('CASH');
@@ -319,8 +327,10 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         }))
       ]);
       setShowOpenSessionModal(false);
-      setInitialFloatInput('50000');
-      alert(`✅ Caisse Pharmacie Ouverte !\n\nShift démarré avec un fond de caisse initial de ${floatVal.toLocaleString()} FCFA.`);
+      setInitialFloatInput('0');
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: `✓ Caisse Pharmacie ouverte (fond initial : ${floatVal.toLocaleString('fr-FR')} FCFA).`
+      }));
     } catch (err) {
       console.error("Error opening pharmacy session:", err);
       alert("❌ Erreur lors de l'ouverture de la session de caisse.");
@@ -482,18 +492,29 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       requestingService: 'Pharmacie',
       sourceModule: 'Pharmacie',
       type: saleType === 'ORDONNANCE' ? 'PHARMACIE' : 'VENTE_DIRECTE',
-      items: items.map((it, idx) => ({
-        id: it.id || `item-${idx}`,
-        name: it.name,
-        formattedLineLabel: it.formattedLineLabel || it.name,
-        quantity: it.quantity || 1,
-        unitPrice: it.price || it.unitPrice || 0,
-        totalPrice: it.totalPrice ?? ((it.price || it.unitPrice || 0) * (it.quantity || 1)),
-        ...(it.selectedUnitLabel ? { selectedUnitLabel: it.selectedUnitLabel } : {}),
-        ...(it.quantiteUniteBase ? { quantiteUniteBase: it.quantiteUniteBase } : {}),
-        ...(it.totalBaseUnits ? { totalBaseUnits: it.totalBaseUnits } : {}),
-        baseUnitLabel: getProductBaseUnitLabel(it),
-      })),
+      items: items.map((it, idx) => {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const unitP = Number(it.unitPrice ?? it.price ?? 0);
+        const grossLine = Number(it.grossTotal ?? (unitP * qty));
+        const partnerAdv = Number(it.partnerAdvantage ?? 0);
+        const netLine = it.netTotal !== undefined ? Number(it.netTotal) : Math.max(0, grossLine - partnerAdv);
+        return {
+          id: it.id || `item-${idx}`,
+          name: it.name,
+          formattedLineLabel: it.formattedLineLabel || it.name,
+          quantity: qty,
+          unitPrice: unitP,
+          grossTotal: grossLine,
+          partnerRate: Number(it.partnerRate || 0) || undefined,
+          partnerAdvantage: partnerAdv > 0 ? partnerAdv : undefined,
+          netTotal: netLine,
+          totalPrice: netLine,
+          ...(it.selectedUnitLabel ? { selectedUnitLabel: it.selectedUnitLabel } : {}),
+          ...(it.quantiteUniteBase ? { quantiteUniteBase: it.quantiteUniteBase } : {}),
+          ...(it.totalBaseUnits ? { totalBaseUnits: it.totalBaseUnits } : {}),
+          baseUnitLabel: getProductBaseUnitLabel(it),
+        };
+      }),
       totalAmount,
       ...(partnerSum && partnerSum.montant_avantage > 0
         ? {
@@ -722,28 +743,132 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         }
       }
 
-      // Commit atomic batch
-      await batch.commit();
-
-      // Create Audit Log
-      await addDoc(collection(db, 'audit_logs'), sanitizeData({
+      // Fold Audit Log into the SAME atomic batch (eliminates sequential second roundtrip!)
+      const auditRef = doc(collection(db, 'audit_logs'));
+      batch.set(auditRef, sanitizeData({
         user: user?.name || 'Pharmacien',
         role: 'PHARMACIST',
         date: new Date().toLocaleDateString('fr-FR'),
         time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: new Date().toISOString(),
+        timestamp: nowStockIso,
         action: `Paiement & Délivrance Pharmacie (${saleType}) - Total: ${totalAmount} F - Avoir Déduit: ${avoirDeducted} F - Dette: ${debtGenerated} F - Avance Créée: ${changeToAvance} F - Patient: ${patientName}`,
         details: { reqId, totalAmount, avoirDeducted, debtGenerated, changeToAvance, paymentMethod: effectiveMethod, sessionId: activeSession.id, status: 'DELIVERED' },
         module: 'Pharmacie'
       }));
 
-      // Trigger Receipt Modal
-      setSelectedReceipt(paymentRecord);
+      // Build in-memory stock updates map in ONE pass for instant local IndexedDB + optimistic React commit
+      const stockUpdatesById = new Map<string, { newStock: number; newReserved: number; updatedItem: any }>();
+      if (!stockAlreadyDeducted) {
+        items.forEach((it) => {
+          const medId = it.id || it.medicationId;
+          const qtySelected = Math.max(1, Number(it.quantity) || 1);
+          const factor = Math.max(1, Number(it.quantiteUniteBase) || 1);
+          const totalBaseToDeduct = Number(it.totalBaseUnits) || (qtySelected * factor);
+          const invItem =
+            inventory.find(i => i.id === medId) ||
+            inventory.find(i => (i.name || '').trim().toLowerCase() === (it.name || '').trim().toLowerCase());
+          if (invItem && invItem.id) {
+            const existingPatch = stockUpdatesById.get(invItem.id);
+            const currentBase = existingPatch ? existingPatch.newStock : getProductBaseStock(invItem);
+            const currentRes = existingPatch ? existingPatch.newReserved : (invItem.reservedStock || 0);
+            const nextStock = Math.max(0, currentBase - totalBaseToDeduct);
+            const nextReserved = Math.max(0, currentRes - totalBaseToDeduct);
+            stockUpdatesById.set(invItem.id, {
+              newStock: nextStock,
+              newReserved: nextReserved,
+              updatedItem: {
+                ...invItem,
+                stock: nextStock,
+                stock_actuel_base: nextStock,
+                reservedStock: nextReserved,
+                lastUpdated: nowStockIso,
+              },
+            });
+          }
+        });
+      }
+
+      const stampedPaymentRecord = sanitizeData(stampTenantData(paymentRecord, user, establishment));
+      const stampedTxRecord = sanitizeData(stampTenantData({
+        id: txId,
+        paymentRequestId: reqId,
+        patientId: paymentRecord.patientId,
+        patientName: paymentRecord.patientName,
+        amountPaid: (financialOptions?.cashRemis !== undefined) ? financialOptions.cashRemis : (receivedAmt || totalAmount),
+        totalAmount,
+        paymentMethod: effectiveMethod,
+        sourceModule: 'Pharmacie',
+        sessionId: activeSession.id,
+        lignes: paymentRecord.items,
+        items: paymentRecord.items,
+        user_id: user?.id || 'PHARM-01',
+        pharmacist_id: user?.id || 'PHARM-01',
+        pharmacist_name: user?.name || 'Pharmacien',
+        cashier_id: user?.id || 'PHARM-01',
+        cashier_name: user?.name || 'Pharmacien',
+        cashierId: user?.id || 'PHARM-01',
+        cashierName: user?.name || 'Pharmacien',
+        status: 'VALIDATED',
+        createdAt: nowStockIso,
+      }, user, establishment));
+
+      // FAST LOCAL-FIRST ATOMIC INDEXEDDB COMMIT (~15-50ms)
+      await offlineDb
+        .transaction('rw', offlineDb.produits_pharmacie, offlineDb.factures, async () => {
+          const prodPutRows = Array.from(stockUpdatesById.values()).map(({ updatedItem }) => ({
+            pk: `${activeTenantId}::${updatedItem.id}`,
+            id: String(updatedItem.id),
+            hospital_id: activeTenantId,
+            source_collection: 'pharmacy_inventory',
+            updated_at: nowStockIso,
+            data: updatedItem,
+          }));
+          if (prodPutRows.length > 0) {
+            await offlineDb.produits_pharmacie.bulkPut(prodPutRows);
+          }
+          await offlineDb.factures.bulkPut([
+            {
+              pk: `${activeTenantId}::${reqId}`,
+              id: reqId,
+              hospital_id: activeTenantId,
+              source_collection: 'payment_requests',
+              updated_at: nowStockIso,
+              data: stampedPaymentRecord,
+            },
+            {
+              pk: `${activeTenantId}::${txId}`,
+              id: txId,
+              hospital_id: activeTenantId,
+              source_collection: 'cashier_transactions',
+              updated_at: nowStockIso,
+              data: stampedTxRecord,
+            },
+          ]);
+        })
+        .catch((idbErr) => console.warn('Local IndexedDB atomic sale commit warning:', idbErr));
+
+      // OPTIMISTIC UI STATE UPDATES (0ms — instant receipt modal & cart reset!)
+      if (stockUpdatesById.size > 0) {
+        setInventory((prev) =>
+          prev.map((inv) => {
+            const patch = stockUpdatesById.get(inv.id);
+            return patch ? patch.updatedItem : inv;
+          })
+        );
+      }
+      if (setPaymentRequests) {
+        setPaymentRequests((prev) =>
+          prev.some((p) => p.id === reqId) ? prev : [stampedPaymentRecord as unknown as PaymentRequest, ...prev]
+        );
+      }
+
+      // Immediately open the unified 80mm thermal receipt modal
+      setSelectedReceipt(stampedPaymentRecord as unknown as PaymentRequest);
       setLastDirectReceived(receivedAmt || totalAmount);
       setLastDirectChange(physicalChange);
       setShowReceiptModal(true);
 
-      // Clean up local state
+      // Clean up local cart/form immediately
       if (saleType === 'VENTE_DIRECTE') {
         setCart([]);
         setDirectAmountReceived('');
@@ -754,19 +879,63 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         setPendingPrescriptions(prev => prev.filter(p => p.id !== presc.id));
       }
 
-      const summaryDetails = [
-        `Montant Total : ${(totalAmount || 0).toLocaleString()} ${establishment.currency}`,
-        avoirDeducted > 0 ? `Avance Déduite : ${avoirDeducted.toLocaleString()} FCFA` : null,
-        debtGenerated > 0 ? `Dette Enregistrée : ${debtGenerated.toLocaleString()} FCFA` : null,
-        changeToAvance > 0 ? `Monnaie Créditée en Avance : +${changeToAvance.toLocaleString()} FCFA` : null,
-        physicalChange > 0 ? `Monnaie Rendue : ${physicalChange.toLocaleString()} FCFA` : null,
-        'Les médicaments ont été délivrés et le stock a été mis à jour.'
-      ].filter(Boolean).join('\n');
+      // Non-blocking toast confirmation (no freezing window.alert!)
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: `✓ Vente validée (${(totalAmount || 0).toLocaleString('fr-FR')} ${establishment.currency}) — stock mis à jour et ticket 80mm prêt.`
+      }));
 
-      alert(`✅ PAIEMENT ET DÉLIVRANCE RÉUSSIS !\n\n${summaryDetails}`);
+      // ASYNCHRONOUS BACKGROUND BACKEND SYNC + OFFLINE OUTBOX FALLBACK
+      const enqueueSaleFallback = async () => {
+        await enqueueOfflineMutation({
+          hospital_id: activeTenantId,
+          user_id: user?.id || 'pharmacist',
+          entity: 'factures',
+          collectionName: 'payment_requests',
+          docId: reqId,
+          action: 'SET',
+          payload: stampedPaymentRecord,
+        }).catch(() => {});
+        await enqueueOfflineMutation({
+          hospital_id: activeTenantId,
+          user_id: user?.id || 'pharmacist',
+          entity: 'factures',
+          collectionName: 'cashier_transactions',
+          docId: txId,
+          action: 'SET',
+          payload: stampedTxRecord,
+        }).catch(() => {});
+        for (const [medId, patch] of stockUpdatesById.entries()) {
+          await enqueueOfflineMutation({
+            hospital_id: activeTenantId,
+            user_id: user?.id || 'pharmacist',
+            entity: 'produits_pharmacie',
+            collectionName: 'pharmacy_inventory',
+            docId: medId,
+            action: 'UPDATE',
+            payload: {
+              stock: patch.newStock,
+              stock_actuel_base: patch.newStock,
+              reservedStock: patch.newReserved,
+              lastUpdated: nowStockIso,
+            },
+          }).catch(() => {});
+        }
+        refreshPendingOutboxCount().catch(() => {});
+      };
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        enqueueSaleFallback().catch(() => {});
+      } else {
+        batch.commit().catch((syncErr) => {
+          console.warn('Background pharmacy batch sync failed; queued to offline_outbox:', syncErr);
+          enqueueSaleFallback().catch(() => {});
+        });
+      }
     } catch (err) {
       console.error("Error processing atomic pharmacy transaction:", err);
-      alert("❌ Erreur lors du traitement de la transaction.");
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: "❌ Erreur lors de la validation de la vente pharmacie."
+      }));
     } finally {
       setIsProcessing(null);
     }
@@ -877,13 +1046,22 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         const subParts: string[] = [];
         if (unitLbl) subParts.push(`Cond.: ${unitLbl}`);
         if (baseUnits > 0) subParts.push(`${baseUnits} ${pluralizeUnitFr(baseLbl, baseUnits)}`);
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const unitP = Number(it.unitPrice ?? it.price ?? 0);
+        const grossLine = Number(it.grossTotal ?? (unitP * qty));
+        const partnerAdv = Number(it.partnerAdvantage ?? 0);
+        const netLine = it.netTotal !== undefined ? Number(it.netTotal) : Number(it.totalPrice ?? Math.max(0, grossLine - partnerAdv));
         return {
           id: it.id,
-          name: it.formattedLineLabel || it.name,
+          name: it.name || it.formattedLineLabel,
           subLabel: subParts.length > 0 ? subParts.join(' • ') : undefined,
-          quantity: Number(it.quantity || 1),
-          unitPrice: Number(it.unitPrice ?? it.price ?? 0),
-          totalPrice: Number(it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+          quantity: qty,
+          unitPrice: unitP,
+          grossTotal: grossLine,
+          partnerRate: Number(it.partnerRate || 0) || undefined,
+          partnerAdvantage: partnerAdv > 0 ? partnerAdv : undefined,
+          netTotal: netLine,
+          totalPrice: netLine,
         };
       }),
       subtotal: grossSubtotal > 0 ? grossSubtotal : tx.totalAmount,
@@ -1361,7 +1539,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                   onSubmitPayment={(options) => {
                     handleProcessPayment(
                       null,
-                      cart,
+                      options.enrichedItems && options.enrichedItems.length > 0 ? options.enrichedItems : cart,
                       options.resolvedTotal !== undefined ? options.resolvedTotal : directTotal,
                       linkedPatient ? `${linkedPatient.firstName} ${linkedPatient.lastName}` : 'Client Comptant (Pharmacie)',
                       linkedPatient ? linkedPatient.id : 'PATIENT-COMPTANT',

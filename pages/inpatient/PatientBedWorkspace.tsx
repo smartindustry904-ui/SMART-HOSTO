@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  ArrowLeft, BedDouble, Activity, Heart, Thermometer, 
+  ArrowLeft, ArrowRightLeft, BedDouble, Activity, Heart, Thermometer, 
   Stethoscope, Plus, CheckCircle2, Clock, Calendar, 
   User, AlertCircle, FileText, Check, Mic, Volume2, 
   Printer, LogOut, ShieldAlert, Sparkles, Droplet, Eye, Beaker, Pill, Search, X, Loader2
@@ -25,6 +25,11 @@ import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components
 import { InpatientTrackingDashboard } from '../../components/inpatient/InpatientTrackingDashboard';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
 import { printElementDirectly } from '../../src/utils/print';
+import { TransferConfirmationModal } from '../../components/common/TransferConfirmationModal';
+import {
+  executeAtomicPatientTransfer,
+  PatientLocationStage,
+} from '../../src/utils/patientAtomicity';
 
 interface PatientBedWorkspaceProps {
   bed: Bed;
@@ -69,6 +74,14 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   const [medDosage, setMedDosage] = useState('1 cp matin et soir');
   const [medQty, setMedQty] = useState('1');
   const [isSendingMed, setIsSendingMed] = useState(false);
+
+  // Inter-service atomic transfer menu & confirmation modal
+  const [showTransferMenu, setShowTransferMenu] = useState(false);
+  const [pendingTransferTarget, setPendingTransferTarget] = useState<{
+    stage: PatientLocationStage;
+    label: string;
+  } | null>(null);
+  const [isExecutingTransfer, setIsExecutingTransfer] = useState(false);
 
   const isStrictlyNursingCareAct = React.useCallback((a: any): boolean => {
     const cat = String(a.category || a.categorie || '').toLowerCase();
@@ -777,7 +790,7 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
           </div>
 
           {/* Compact Action Buttons */}
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-2 shrink-0 ml-auto relative">
             <button
               onClick={handlePrintStayReport}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
@@ -785,6 +798,45 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
               <Printer size={13} />
               <span>Imprimer</span>
             </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowTransferMenu((v) => !v)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all border border-amber-200 cursor-pointer"
+                title="Réorienter / Transférer vers un autre service"
+              >
+                <ArrowRightLeft size={13} />
+                <span>Transférer</span>
+              </button>
+              {showTransferMenu && (
+                <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-2xl border border-slate-200 shadow-xl py-1.5 z-40">
+                  <p className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Réorienter vers
+                  </p>
+                  {[
+                    { stage: 'URGENCES' as PatientLocationStage, label: 'Urgences' },
+                    { stage: 'MATERNITE' as PatientLocationStage, label: 'Maternité' },
+                    { stage: 'CONSULTATION' as PatientLocationStage, label: 'Consultation' },
+                    { stage: 'SOINS' as PatientLocationStage, label: 'Soins Infirmiers' },
+                  ].map((dest) => (
+                    <button
+                      key={dest.stage}
+                      type="button"
+                      onClick={() => {
+                        setShowTransferMenu(false);
+                        setPendingTransferTarget(dest);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs font-bold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer flex items-center justify-between"
+                    >
+                      <span>{dest.label}</span>
+                      <ArrowRightLeft size={12} className="text-slate-400" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               onClick={onOpenDischargeModal}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl font-black text-[11px] uppercase tracking-wider transition-all border border-rose-200 cursor-pointer"
@@ -2025,6 +2077,56 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      <TransferConfirmationModal
+        isOpen={Boolean(pendingTransferTarget)}
+        patientName={bed.patientName || inpatientRecord?.patientName || 'Patient Hospitalisé'}
+        currentLocationLabel={`Hospitalisation, ${room?.name || (bed as any).roomName || 'Chambre'} / ${bed.name}`}
+        targetServiceLabel={pendingTransferTarget?.label || ''}
+        isHospitalized
+        isConfirming={isExecutingTransfer}
+        onCancel={() => {
+          if (!isExecutingTransfer) setPendingTransferTarget(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingTransferTarget || isExecutingTransfer) return;
+          setIsExecutingTransfer(true);
+          try {
+            const patientId = String(bed.patientId || inpatientRecord?.patientId || '');
+            const patientName = String(bed.patientName || inpatientRecord?.patientName || 'Patient Hospitalisé');
+            const visiteId = String((inpatientRecord as any)?.visite_id || (bed as any).visite_id || '');
+            const res = await executeAtomicPatientTransfer({
+              tenantId: activeTenantId,
+              patientId,
+              patientIds: [patientId, bed.patientDossier, (inpatientRecord as any)?.patientDossier],
+              patientName,
+              age: bed.patientAge || inpatientRecord?.patientAge,
+              gender: bed.patientGender || inpatientRecord?.patientGender,
+              dmeId: bed.patientDossier || patientId,
+              visiteId: visiteId || undefined,
+              targetStage: pendingTransferTarget.stage,
+              targetServiceLabel: pendingTransferTarget.label,
+              sourceModule: 'Hospitalisation',
+              motif: `Transfert depuis Hospitalisation (${room?.name || (bed as any).roomName || 'Chambre'} / ${bed.name}) vers ${pendingTransferTarget.label}`,
+              vitals: latestVital || undefined,
+              user: currentUser,
+            });
+            window.dispatchEvent(new CustomEvent('app-notification', {
+              detail: {
+                message: `${patientName} transféré(e) vers ${pendingTransferTarget.label}. Lit ${bed.name} libéré${res.lockedStayAmount ? ` et frais de séjour (${res.lockedStayAmount.toLocaleString('fr-FR')} FCFA) conservés à la Caisse` : ''}.`,
+                type: 'success',
+              },
+            }));
+            setPendingTransferTarget(null);
+            onBackToBeds();
+          } catch (err) {
+            console.error('Erreur transfert atomique hospitalisation:', err);
+            alert('Erreur lors du transfert du patient.');
+          } finally {
+            setIsExecutingTransfer(false);
+          }
+        }}
+      />
 
     </div>
   );

@@ -49,6 +49,27 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
   const [isSavingRoom, setIsSavingRoom] = useState(false);
   const [isSavingBed, setIsSavingBed] = useState(false);
 
+  const isSingleBedVipRoom = (room?: Room | null): boolean => {
+    if (!room) return false;
+    const typeStr = `${room.roomType || ''} ${room.roomTypeLabel || ''} ${(room as any).type || ''}`;
+    return (
+      room.roomType === 'INDIVIDUELLE_VIP' ||
+      Number(room.capacity) === 1 ||
+      Number((room as any).capacite_max) === 1 ||
+      /vip|individuelle/i.test(typeStr)
+    );
+  };
+
+  const countBedsInRoom = (roomId: string, excludeBedId?: string | null): number =>
+    beds.filter((b) => b.roomId === roomId && (!excludeBedId || b.id !== excludeBedId)).length;
+
+  const selectedBedRoom = rooms.find((r) => r.id === bedRoomId) || null;
+  const isSelectedRoomVipFull = Boolean(
+    selectedBedRoom &&
+      isSingleBedVipRoom(selectedBedRoom) &&
+      countBedsInRoom(selectedBedRoom.id, editingBedId) >= 1
+  );
+
   const toggleEquipment = (eq: string) => {
     setRoomEquipments(prev => prev.includes(eq) ? prev.filter(item => item !== eq) : [...prev, eq]);
   };
@@ -101,7 +122,7 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
     try {
       const ward = wards.find(w => w.id === roomWardId);
       const id = `${activeTenantId}_room_${Date.now()}`;
-      const capacity = Math.max(1, Math.min(20, Number(roomCapacity) || 1));
+      const capacity = roomType === 'INDIVIDUELLE_VIP' ? 1 : Math.max(1, Math.min(20, Number(roomCapacity) || 1));
       const rate = Math.max(0, Number(roomDailyRate) || 0);
       const typeLabel = resolveRoomTypeLabel(roomType);
       const nowIso = new Date().toISOString();
@@ -165,6 +186,11 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
   const handleSaveBed = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bedName.trim() || !bedRoomId || isSavingBed) return;
+    const targetRoom = rooms.find(r => r.id === bedRoomId);
+    if (targetRoom && isSingleBedVipRoom(targetRoom) && countBedsInRoom(targetRoom.id, editingBedId) >= 1) {
+      showMessage?.('error', "Une chambre VIP / Individuelle ne peut contenir qu'un seul lit.");
+      return;
+    }
     setIsSavingBed(true);
     try {
       const room = rooms.find(r => r.id === bedRoomId);
@@ -288,13 +314,19 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
               <input
                 type="number"
                 min={1}
-                max={20}
-                value={roomCapacity}
-                onChange={(e) => setRoomCapacity(e.target.value)}
-                title="Nombre de lits"
-                className="w-16 px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-center outline-none"
+                max={roomType === 'INDIVIDUELLE_VIP' ? 1 : 20}
+                disabled={roomType === 'INDIVIDUELLE_VIP'}
+                value={roomType === 'INDIVIDUELLE_VIP' ? '1' : roomCapacity}
+                onChange={(e) => setRoomCapacity(roomType === 'INDIVIDUELLE_VIP' ? '1' : e.target.value)}
+                title={roomType === 'INDIVIDUELLE_VIP' ? "Une chambre VIP / Individuelle ne peut contenir qu'un seul lit" : 'Nombre de lits'}
+                className="w-16 px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-center outline-none disabled:bg-emerald-50 disabled:text-emerald-700 disabled:cursor-not-allowed"
               />
             </div>
+            {roomType === 'INDIVIDUELLE_VIP' && (
+              <p className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
+                Chambre Individuelle / VIP : capacité strictement limitée à 1 lit unique.
+              </p>
+            )}
             <div className="relative">
               <input
                 type="number"
@@ -387,19 +419,32 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
               required
             >
               <option value="">-- Sélectionner une Chambre * --</option>
-              {rooms.map(r => (
-                <option key={r.id} value={r.id}>
-                  {r.name} • {resolveRoomTypeLabel(r.roomType, r.roomTypeLabel)} ({Number(r.dailyRate ?? r.tarifJournalier ?? 0).toLocaleString()} {currency}/j)
-                </option>
-              ))}
+              {rooms.map(r => {
+                const existingCount = countBedsInRoom(r.id, editingBedId);
+                const isVipFull = isSingleBedVipRoom(r) && existingCount >= 1;
+                return (
+                  <option key={r.id} value={r.id} disabled={isVipFull}>
+                    {r.name} • {resolveRoomTypeLabel(r.roomType, r.roomTypeLabel)}
+                    {isVipFull
+                      ? ' — Complet (1/1 lit)'
+                      : ` (${existingCount}/${Math.max(1, Number(r.capacity || 1))} lit • ${Number(r.dailyRate ?? r.tarifJournalier ?? 0).toLocaleString()} ${currency}/j)`}
+                  </option>
+                );
+              })}
             </select>
+            {isSelectedRoomVipFull && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+                Une chambre VIP / Individuelle ne peut contenir qu&apos;un seul lit.
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
                 value={bedName}
                 onChange={(e) => setBedName(e.target.value)}
                 placeholder="Nom lit (ex: Lit B)"
-                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-indigo-500"
+                disabled={isSelectedRoomVipFull}
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-indigo-500 disabled:opacity-50"
                 required
               />
               <input
@@ -408,11 +453,12 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
                 value={bedDailyRate}
                 onChange={(e) => setBedDailyRate(e.target.value)}
                 placeholder="Tarif / jour"
-                className="px-3 py-2 bg-slate-50 border border-indigo-200 rounded-xl text-xs font-black text-indigo-700 outline-none focus:border-indigo-500"
+                disabled={isSelectedRoomVipFull}
+                className="px-3 py-2 bg-slate-50 border border-indigo-200 rounded-xl text-xs font-black text-indigo-700 outline-none focus:border-indigo-500 disabled:opacity-50"
                 required
               />
             </div>
-            <button type="submit" disabled={isSavingBed} className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer">
+            <button type="submit" disabled={isSavingBed || isSelectedRoomVipFull} className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer">
               {isSavingBed ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} {isSavingBed ? 'Enregistrement...' : (editingBedId ? 'Mettre à jour le Lit' : 'Ajouter Lit & Tarif')}
             </button>
           </form>
@@ -431,7 +477,7 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
                       <span className={
                         normalizeBedStatus(b.status) === 'OCCUPÉ'
                           ? 'text-rose-600'
-                          : normalizeBedStatus(b.status) === 'EN NETTOYAGE'
+                          : String(normalizeBedStatus(b.status)) === 'EN NETTOYAGE'
                             ? 'text-amber-600'
                             : 'text-emerald-600'
                       }>

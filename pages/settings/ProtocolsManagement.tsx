@@ -297,11 +297,13 @@ export const ProtocolsManagement: React.FC<ProtocolsManagementProps> = ({ user, 
           ...p,
           status: nextStatus as any,
           lastUpdated: new Date().toISOString(),
-          logs: [log, ...p.logs]
+          logs: [log, ...(p.logs || [])]
         };
       }
       return p;
     });
+    const changed = updated.find(p => p.id === id);
+    if (changed) persistProtocolToStore(changed);
     setProtocols(updated);
     showMessage('success', 'Changement de statut enregistré');
   };

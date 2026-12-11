@@ -9,8 +9,19 @@ import {
   writeBatch, orderBy, limit 
 } from 'firebase/firestore';
 import { Bed, Room, Patient, User as UserType } from '../../types';
-import { stampTenantData } from '../../src/utils/tenant';
-import { isBedOccupe, isBedEnNettoyage } from '../../src/utils/hospitalisation';
+import { getActiveTenantId, stampTenantData } from '../../src/utils/tenant';
+import {
+  isBedOccupe,
+  isBedEnNettoyage,
+  resolveBedEffectiveRate,
+  syncInpatientProRataBilling,
+} from '../../src/utils/hospitalisation';
+import {
+  atomicSyncPatientTransferToHospitalisation,
+  detectPatientActiveLocation,
+  DetectedActiveLocation,
+} from '../../src/utils/patientAtomicity';
+import { TransferConfirmationModal } from '../../components/common/TransferConfirmationModal';
 import { SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 
 interface BedAdmissionModalProps {
@@ -65,6 +76,11 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingTransferConfirm, setPendingTransferConfirm] = useState<{
+    detected: DetectedActiveLocation;
+    targetLabel: string;
+  } | null>(null);
+  const activeTenantId = getActiveTenantId(currentUser);
 
   // Sync preselected values
   useEffect(() => {
@@ -135,17 +151,8 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
     return () => clearTimeout(timer);
   }, [patientSearch]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPatient) {
-      setErrorMsg("Veuillez sélectionner un patient existant.");
-      return;
-    }
-    if (!bedId) {
-      setErrorMsg("Veuillez choisir un lit disponible.");
-      return;
-    }
-
+  const executeBedAdmission = async (detected?: DetectedActiveLocation | null) => {
+    if (!selectedPatient || !bedId) return;
     setIsSubmitting(true);
     setErrorMsg(null);
 
@@ -174,45 +181,60 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
       const patientFullName = `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim() || 'Patient';
       const patientDossier = selectedPatient.patientId || selectedPatient.id;
       const roomObj = rooms.find(r => r.id === bedData.roomId);
+      const dailyRate = resolveBedEffectiveRate(bedData as any, roomObj);
+      const resolvedVisiteId = (selectedPatient as any).visite_id || detected?.visiteId || '';
 
       const batch = writeBatch(db);
 
-      // 3. Update Bed to OCCUPÉ
+      // 3. Update Bed to OCCUPÉ with visite_id & locked daily rate
       const nowIso = new Date().toISOString();
+      const inpatientRecordId = `INP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       batch.update(bedRef, sanitizeData({
         status: 'OCCUPÉ',
         patientId: selectedPatient.id,
+        currentPatientId: selectedPatient.id,
         patientName: patientFullName,
+        currentPatientName: patientFullName,
+        currentRecordId: inpatientRecordId,
+        visite_id: resolvedVisiteId,
         patientAge: selectedPatient.age || 35,
         patientGender: selectedPatient.gender || 'M',
         patientDossier,
         admissionDate,
         admissionTime,
+        admittedAt: nowIso,
         admissionDoctor: doctorName || 'Personnel Soignant',
         admissionDoctorId: doctorId || currentUser?.id || '',
         admissionReason: reason.trim() || 'Admission hospitalière',
         admissionOrigin: origin,
         service,
         priority,
+        dailyRate,
+        tarifJournalier: dailyRate,
+        roomName: roomObj?.name || bedData.roomName || 'Chambre',
         lastUpdated: nowIso
       }));
 
       // 4. Update Patient status
-      batch.update(patientRef, sanitizeData({
-        hospitalizationStatus: 'en_cours',
-        status: 'hospitalise',
-        admittedBedId: bedId,
-        admittedBedName: bedData.name,
-        admittedRoomName: roomObj?.name || 'Chambre',
-        lastHospitalizationDate: admissionDate,
-        lastUpdated: nowIso
-      }));
+      if (patientSnap.exists()) {
+        batch.update(patientRef, sanitizeData({
+          hospitalizationStatus: 'en_cours',
+          status: 'hospitalise',
+          service_actuel: 'HOSPITALISATION',
+          attente_module: 'Hospitalisation',
+          admittedBedId: bedId,
+          admittedBedName: bedData.name,
+          admittedRoomName: roomObj?.name || 'Chambre',
+          lastHospitalizationDate: admissionDate,
+          lastUpdated: nowIso
+        }));
+      }
 
-      // 5. Create Inpatient Record
-      const inpatientRecordId = `INP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      // 5. Create Inpatient Record (with locked dailyRate & visite_id for Caisse pro-rata)
       const inpRef = doc(db, 'inpatient_records', inpatientRecordId);
-      batch.set(inpRef, sanitizeData(stampTenantData({
+      const inpatientPayload = {
         id: inpatientRecordId,
+        visite_id: resolvedVisiteId,
         patientId: selectedPatient.id,
         patientName: patientFullName,
         patientAge: selectedPatient.age || 35,
@@ -222,10 +244,13 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
         bedName: bedData.name,
         roomId: bedData.roomId,
         roomName: roomObj?.name || 'Chambre',
+        dailyRate,
+        tarifJournalier: dailyRate,
         service,
         origin,
         admissionDate,
         admissionTime,
+        admittedAt: nowIso,
         admittedBy: currentUser?.name || doctorName || 'Personnel Hospitalisation',
         admittedById: currentUser?.id || '',
         doctorName: doctorName || currentUser?.name || 'Médecin Référent',
@@ -233,11 +258,13 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
         reason: reason.trim() || 'Hospitalisation',
         priority,
         status: 'admitted',
+        statut: 'EN_COURS',
         createdAt: nowIso,
         vitals: [],
         cares: [],
         observations: []
-      }, currentUser)));
+      };
+      batch.set(inpRef, sanitizeData(stampTenantData(inpatientPayload, currentUser)));
 
       // 6. If from an admission request, update it
       if (preselectedPatient?.requestId) {
@@ -252,6 +279,24 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
 
       await batch.commit();
 
+      // 7. Enforce Single-Location Atomicity: update visite.service_actuel = 'HOSPITALISATION' & evict Urgences/Queues
+      await atomicSyncPatientTransferToHospitalisation({
+        tenantId: activeTenantId,
+        visite_id: resolvedVisiteId || undefined,
+        patientId: selectedPatient.id,
+        patientName: patientFullName,
+        bedId,
+        roomName: roomObj?.name || bedData.roomName || 'Chambre',
+        bedName: bedData.name,
+        user: currentUser,
+      });
+
+      // 8. Initialize Day 1 pro-rata billing on Caisse
+      syncInpatientProRataBilling({
+        record: inpatientPayload,
+        user: currentUser,
+      }).catch((err) => console.warn('Initial pro-rata billing sync warning:', err));
+
       window.dispatchEvent(new CustomEvent('app-notification', {
         detail: {
           message: `Lit ${bedData.name} attribué avec succès à ${patientFullName}.`,
@@ -259,6 +304,7 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
         }
       }));
 
+      setPendingTransferConfirm(null);
       if (onSuccess) onSuccess();
       onClose();
     } catch (err: any) {
@@ -266,6 +312,41 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
       setErrorMsg(err.message || "Erreur lors de l'admission du patient.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPatient) {
+      setErrorMsg("Veuillez sélectionner un patient existant.");
+      return;
+    }
+    if (!bedId) {
+      setErrorMsg("Veuillez choisir un lit disponible.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const detected = await detectPatientActiveLocation({
+        tenantId: activeTenantId,
+        patientIds: [selectedPatient.id, selectedPatient.patientId],
+        visiteId: (selectedPatient as any).visite_id,
+      });
+      const chosenBed = availableBeds.find((b) => b.id === bedId);
+      const chosenRoom = rooms.find((r) => r.id === chosenBed?.roomId);
+      const targetLabel = `Hospitalisation${chosenRoom?.name || chosenBed?.name ? `, ${chosenRoom?.name || 'Chambre'} / ${chosenBed?.name || 'Lit'}` : ''}`;
+
+      if (detected && detected.stage !== 'HOSPITALISATION' && detected.stage !== 'SORTI') {
+        setPendingTransferConfirm({ detected, targetLabel });
+        setIsSubmitting(false);
+        return;
+      }
+      setIsSubmitting(false);
+      await executeBedAdmission(detected);
+    } catch {
+      setIsSubmitting(false);
+      await executeBedAdmission(null);
     }
   };
 
@@ -600,6 +681,19 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
           </div>
         </form>
       </div>
+
+      <TransferConfirmationModal
+        isOpen={Boolean(pendingTransferConfirm)}
+        patientName={selectedPatient ? `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim() : 'Patient'}
+        currentLocationLabel={pendingTransferConfirm?.detected.fullLocationLabel || ''}
+        targetServiceLabel={pendingTransferConfirm?.targetLabel || 'Hospitalisation'}
+        isHospitalized={Boolean(pendingTransferConfirm?.detected.isHospitalized)}
+        isConfirming={isSubmitting}
+        onCancel={() => {
+          if (!isSubmitting) setPendingTransferConfirm(null);
+        }}
+        onConfirm={() => executeBedAdmission(pendingTransferConfirm?.detected || null)}
+      />
     </div>
   );
 };

@@ -19,6 +19,11 @@ import { PrintableHeader } from '../../components/common/PrintableHeader';
 import { useSettings } from '../../hooks/useSettings';
 import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
 import { printElementDirectly } from '../../src/utils/print';
+import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
+import {
+  normalizeProtocolLookupText,
+  segmentProtocolElements,
+} from '../../src/utils/protocolSegmentation';
 import { 
   symptom_catalog, 
   system_review_catalog, 
@@ -287,8 +292,12 @@ export default function ConsultationActive({
     principal: '', differentiels: []
   });
 
-  const [examensDemandes, setExamensDemandes] = useState<{name: string, urgent: boolean, price?: number, status?: 'demandé' | 'payé' | 'prélevé' | 'validé', isTransmitted?: boolean}[]>([]);
-  const [prescriptions, setPrescriptions] = useState<{id?: string, produit_id?: string | null, est_externe?: boolean, isExternal?: boolean, name: string, posologie: string, price?: number, quantity?: number, isTransmitted?: boolean}[]>([]);
+  const [examensDemandes, setExamensDemandes] = useState<{id?: string, acte_id?: string | null, name: string, urgent: boolean, price?: number, status?: 'demandé' | 'payé' | 'prélevé' | 'validé', isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [prescriptions, setPrescriptions] = useState<{id?: string, produit_id?: string | null, est_externe?: boolean, isExternal?: boolean, name: string, posologie: string, price?: number, quantity?: number, conditionnement?: string, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [soinsDemandes, setSoinsDemandes] = useState<{id: string, acte_id?: string | null, name: string, instructions?: string, quantity: number, price: number, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [dbSoinsActs, setDbSoinsActs] = useState<any[]>([]);
+  const [isSoinsTransmitted, setIsSoinsTransmitted] = useState(false);
+  const [lastAppliedProtocolSummary, setLastAppliedProtocolSummary] = useState<string | null>(null);
   const [orientation, setOrientation] = useState('');
   
   const [observation, setObservation] = useState('');
@@ -440,68 +449,331 @@ export default function ConsultationActive({
     }
   }, [user, patient]);
 
-  // Live synced Hospital Protocols from Paramètres > Catalogue Protocoles (Strictly tenant-scoped)
+  // Live synced ACTIVE Hospital Protocols from Paramètres > Catalogue Protocoles (Strictly tenant-scoped)
   const [hospitalProtocols, setHospitalProtocols] = useState<any[]>([]);
   useEffect(() => {
     try {
-      const activeTenantId = getActiveTenantId(user, patient);
+      const tenantId = getActiveTenantId(user, establishment);
       const unsub = onSnapshot(collection(db, 'hospital_protocols'), (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((p: any) => belongsToTenant(p, activeTenantId) && String(p.status || 'ACTIVE').toUpperCase() !== 'ARCHIVED');
+          .filter(
+            (p: any) =>
+              belongsToTenant(p, tenantId) &&
+              String(p.status || 'ACTIVE').toUpperCase() === 'ACTIVE'
+          );
         setHospitalProtocols(list);
       });
       return () => unsub();
     } catch {
       return undefined;
     }
-  }, [user, patient]);
+  }, [user, establishment]);
 
-  // Fetch exam catalog from central medical_acts (Strict Lab-Only Isolation, No Consultations/Soins)
+  // Fetch exam & nursing-care catalogs from central medical_acts (Strict Tenant Isolation)
   useEffect(() => {
     try {
-      const activeTenantId = getActiveTenantId(user, patient);
+      const tenantId = getActiveTenantId(user, establishment);
       const LAB_ONLY_CATS = new Set([
         'laboratoire', 'labo', 'hématologie', 'hematologie', 'biochimie',
         'sérologie', 'serologie', 'parasitologie', 'bactériologie', 'bacteriologie',
         'immunologie', 'urines', 'imagerie'
       ]);
-      const q = query(collection(db, 'medical_acts'), where('type', '==', 'examen'));
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const tenantDocs = snapshot.docs.filter(ds => {
+      const unsubscribe = onSnapshot(collection(db, 'medical_acts'), (snapshot) => {
+        const tenantDocs = snapshot.docs.filter((ds) => belongsToTenant(ds.data(), tenantId));
+
+        const examsList: any[] = [];
+        const soinsList: any[] = [];
+
+        tenantDocs.forEach((ds) => {
           const d = ds.data();
-          if (!belongsToTenant(d, activeTenantId)) return false;
+          if (d.active === false) return;
           const t = String(d.type || '').toLowerCase();
-          const sp = String(d.servicePrincipal || '').toLowerCase();
+          const sp = String(d.servicePrincipal || d.serviceId || '').toLowerCase();
           const cat = String(d.category || d.categorie || '').toLowerCase();
-          return (
+          const name = String(d.name || d.nom || '').trim();
+          if (!name) return;
+          const price = Number(d.price ?? d.prixBase ?? d.prixVente ?? d.tarif ?? 0) || 0;
+
+          const isLabExam =
             t === 'examen' ||
             sp === 'srv-labo' ||
             sp === 'laboratoire' ||
-            LAB_ONLY_CATS.has(cat)
-          );
+            LAB_ONLY_CATS.has(cat) ||
+            /labo|biolog|h[ée]mat|s[ée]rol|bact[ée]r|parasit|imager|[ée]cho|radio/i.test(cat);
+
+          const isSoinAct =
+            !isLabExam &&
+            (t === 'soin' ||
+              cat === 'soin' ||
+              cat === 'soins' ||
+              sp === 'soins_infirmiers' ||
+              sp === 'srv-infirmier' ||
+              /soin|pansement|injection|perfusion|suture|sondage|n[eé]bulisation|lavage|ablation/i.test(
+                `${cat} ${t} ${name}`
+              ));
+
+          if (isLabExam) {
+            examsList.push({
+              id: ds.id,
+              name,
+              price,
+              category: d.category || d.categorie || d.sousCategorie || 'Laboratoire',
+            });
+          } else if (isSoinAct) {
+            soinsList.push({
+              id: ds.id,
+              name,
+              price,
+              category: d.category || d.categorie || 'Soins Infirmiers',
+            });
+          }
         });
 
-        if (tenantDocs.length === 0) {
-          setDbExams([]);
-        } else {
-          const list = tenantDocs.map(ds => {
-            const d = ds.data();
-            return {
-              id: ds.id,
-              name: d.name || d.nom || 'Examen',
-              price: parseFloat(d.price) || parseFloat(d.prixVente) || parseFloat(d.tarif) || 0,
-              category: d.category || d.categorie || d.sousCategorie || 'Laboratoire'
-            };
-          });
-          setDbExams(list);
-        }
+        setDbExams(examsList);
+        setDbSoinsActs(soinsList);
       });
       return () => unsubscribe();
     } catch (e) {
       console.warn("Error subscribing to medical_acts:", e);
     }
-  }, [user, patient]);
+  }, [user, establishment]);
+
+  // Unified Protocol Selector & Auto-Segmentation Engine (Examens Labo + Médicaments + Soins Infirmiers)
+  const applyHospitalProtocol = (protoId: string) => {
+    const proto = hospitalProtocols.find((p) => p.id === protoId);
+    if (!proto) return;
+
+    const segmented = segmentProtocolElements(proto, {
+      dbExams,
+      dbMedications,
+      dbSoinsActs,
+    });
+
+    if (segmented.exams.length > 0) {
+      setExamensDemandes((prev) => {
+        const next = [...prev];
+        segmented.exams.forEach((ex) => {
+          const exists = next.some(
+            (item) => normalizeProtocolLookupText(item.name) === normalizeProtocolLookupText(ex.name)
+          );
+          if (!exists) {
+            next.push({
+              id: ex.id,
+              acte_id: ex.acte_id,
+              name: ex.name,
+              urgent: ex.urgent,
+              price: ex.price,
+              status: 'demandé',
+              isTransmitted: false,
+              fromProtocol: proto.name,
+            });
+          }
+        });
+        return next;
+      });
+      setIsExamsTransmitted(false);
+    }
+
+    if (segmented.medications.length > 0) {
+      setPrescriptions((prev) => {
+        const next = [...prev];
+        segmented.medications.forEach((med) => {
+          const existingIdx = next.findIndex(
+            (p) => normalizeProtocolLookupText(p.name) === normalizeProtocolLookupText(med.name)
+          );
+          const line = {
+            id: med.id || `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            produit_id: med.produit_id,
+            est_externe: med.est_externe,
+            isExternal: med.isExternal,
+            name: med.name,
+            posologie: med.posologie,
+            quantity: med.quantity,
+            conditionnement: med.conditionnement,
+            price: med.price,
+            isTransmitted: false,
+            fromProtocol: proto.name,
+          };
+          if (existingIdx >= 0) {
+            next[existingIdx] = { ...next[existingIdx], ...line };
+          } else {
+            next.push(line);
+          }
+        });
+        return next;
+      });
+      setIsPrescriptionTransmitted(false);
+    }
+
+    if (segmented.soins.length > 0) {
+      setSoinsDemandes((prev) => {
+        const next = [...prev];
+        segmented.soins.forEach((soin) => {
+          const exists = next.some(
+            (s) => normalizeProtocolLookupText(s.name) === normalizeProtocolLookupText(soin.name)
+          );
+          if (!exists) {
+            next.push({
+              id: soin.id || `soin-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+              acte_id: soin.acte_id,
+              name: soin.name,
+              instructions: soin.instructions,
+              quantity: soin.quantity,
+              price: soin.price,
+              isTransmitted: false,
+              fromProtocol: proto.name,
+            });
+          }
+        });
+        return next;
+      });
+      setIsSoinsTransmitted(false);
+    }
+
+    // Async protocol usage metric update
+    updateDoc(doc(db, 'hospital_protocols', proto.id), {
+      useCount: Number(proto.useCount || 0) + 1,
+      lastUsedAt: new Date().toISOString(),
+    }).catch(() => {});
+
+    const summary = `Protocole « ${proto.name} » ventilé : +${segmented.exams.length} examen(s) Labo, +${segmented.medications.length} médicament(s) Pharmacie, +${segmented.soins.length} soin(s) infirmier(s).`;
+    setLastAppliedProtocolSummary(summary);
+    window.dispatchEvent(new CustomEvent('app-notification', { detail: `✓ ${summary}` }));
+  };
+
+  // Transmit pending Soins Infirmiers to nursing_acts + Caisse payment_requests (with Partenaire pricing)
+  const handleTransmitPendingSoins = async () => {
+    const unsent = soinsDemandes.filter((s) => !s.isTransmitted);
+    if (unsent.length === 0) return;
+
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const patientFullName = `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient';
+      const practitionerName = user?.name || user?.username || 'Médecin';
+      const practitionerId = user?.id || '';
+      const grossTotal = unsent.reduce((sum, s) => sum + Number(s.price || 0) * Math.max(1, Number(s.quantity || 1)), 0);
+
+      let prId = '';
+      if (grossTotal > 0) {
+        prId = `PR-SOIN-${Date.now()}`;
+        const partnerEval = await resolvePatientPartnerAndPricing({
+          tenantId: activeTenantId,
+          patientId: patient?.patientId || patient?.id || '',
+          visiteId: patient?.visite_id || '',
+          patientRecord: patient,
+          moduleCode: 'SOINS_INFIRMIERS',
+          prixInitial: grossTotal,
+        });
+        const prPricing = partnerEval.pricing;
+        const netTotal = prPricing ? prPricing.net_a_payer_patient : grossTotal;
+
+        await setDoc(
+          doc(db, 'payment_requests', prId),
+          sanitizeData(
+            stampTenantData(
+              {
+                id: prId,
+                visite_id: patient?.visite_id || '',
+                patientId: patient?.patientId || patient?.id || 'unknown',
+                patientName: patientFullName,
+                requestingService: 'Consultation',
+                sourceModule: 'Consultation',
+                type: 'SOIN',
+                items: unsent.map((s, idx) => ({
+                  id: `item-soin-${prId}-${idx}`,
+                  acte_id: s.acte_id || s.id || null,
+                  name: `Soin Infirmier : ${s.name}`,
+                  quantity: Math.max(1, Number(s.quantity || 1)),
+                  unitPrice: Number(s.price || 0),
+                  totalPrice: Number(s.price || 0) * Math.max(1, Number(s.quantity || 1)),
+                  practitionerId,
+                  practitionerName,
+                  practitionerRole: user?.role || 'MEDECIN',
+                })),
+                totalAmount: netTotal,
+                amountPaid: 0,
+                remainingAmount: netTotal,
+                status: netTotal <= 0 ? 'PAID' : 'PENDING',
+                ...(prPricing
+                  ? {
+                      partenaire_id: prPricing.partenaire_id,
+                      partenaire_nom: prPricing.partenaire_nom,
+                      partenaire_code: prPricing.partenaire_code,
+                      partenaire_matricule: partnerEval.matricule || '',
+                      mode_avantage: prPricing.mode_avantage,
+                      partenaire_module_code: 'SOINS',
+                      prix_unitaire_initial: prPricing.prix_unitaire_initial,
+                      taux_avantage_applique: prPricing.taux_avantage_applique,
+                      montant_avantage: prPricing.montant_avantage,
+                      net_a_payer_patient: prPricing.net_a_payer_patient,
+                    }
+                  : {}),
+                createdAt: nowIso,
+                createdBy: practitionerName,
+                practitionerId,
+                practitionerName,
+                practitionerRole: user?.role || 'MEDECIN',
+              },
+              user,
+              establishment
+            )
+          )
+        );
+      }
+
+      await Promise.all(
+        unsent.map((s) => {
+          const actRef = doc(collection(db, 'nursing_acts'));
+          const lineGross = Number(s.price || 0) * Math.max(1, Number(s.quantity || 1));
+          return setDoc(
+            actRef,
+            sanitizeData(
+              stampTenantData(
+                {
+                  id: actRef.id,
+                  visite_id: patient?.visite_id || '',
+                  patientId: patient?.patientId || patient?.id || 'unknown',
+                  patientDme: patient?.dmeId || patient?.id || '',
+                  patientName: patientFullName,
+                  acte_id: s.acte_id || null,
+                  careName: s.name,
+                  actName: s.name,
+                  name: s.name,
+                  actType: s.name,
+                  quantity: Math.max(1, Number(s.quantity || 1)),
+                  unitPrice: Number(s.price || 0),
+                  instructions: s.instructions || '',
+                  source: 'CONSULTATION',
+                  status: 'EN ATTENTE',
+                  paymentStatus: lineGross > 0 ? 'AWAITING_PAYMENT' : 'EXONERE',
+                  payment_status: lineGross > 0 ? 'EN_ATTENTE_CAISSE' : 'EXONERE',
+                  paymentRequestId: prId,
+                  prescriberId: practitionerId,
+                  prescriberName: practitionerName,
+                  createdAt: nowIso,
+                },
+                user,
+                establishment
+              )
+            )
+          );
+        })
+      );
+
+      setSoinsDemandes((prev) => prev.map((s) => ({ ...s, isTransmitted: true })));
+      setIsSoinsTransmitted(true);
+      window.dispatchEvent(
+        new CustomEvent('app-notification', {
+          detail: `✓ ${unsent.length} soin(s) infirmier(s) transmis à Soins Infirmiers et à la Caisse.`,
+        })
+      );
+    } catch (err) {
+      console.error('Erreur transmission soins consultation:', err);
+      alert('Erreur lors de la transmission des soins infirmiers.');
+    }
+  };
 
   // Chronological prescription states
   const [posologyDose, setPosologyDose] = useState('1 comprimé');
@@ -549,6 +821,8 @@ export default function ConsultationActive({
       setHypotheses({ principal: '', differentiels: [] });
       setExamensDemandes([]);
       setPrescriptions([]);
+      setSoinsDemandes([]);
+      setLastAppliedProtocolSummary(null);
       setOrientation('');
       setObservation('');
       setAntecedents({
@@ -1041,6 +1315,7 @@ Orientation: ${orientation}
       hypotheses,
       examensDemandes,
       prescriptions,
+      soinsDemandes,
       orientation,
       observation
     });
@@ -1084,6 +1359,7 @@ Orientation: ${orientation}
         hypotheses,
         examensDemandes,
         prescriptions,
+        soinsDemandes,
         orientation,
         observation
       });
@@ -2890,10 +3166,43 @@ Orientation: ${orientation}
 
               return (
                 <div className="space-y-5 animate-in fade-in">
-                  <div className="flex justify-between items-center border-b pb-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
                     <h3 className="text-lg font-black text-slate-800">Bulletin d'Examens Connecté</h3>
-                    <span className="text-[10px] font-black uppercase text-purple-600 bg-purple-50 px-2.5 py-1 rounded-lg border border-purple-100">Facturation & Labo Liés</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hospitalProtocols.length > 0 && (
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            const protoId = e.target.value;
+                            e.target.value = '';
+                            if (protoId) applyHospitalProtocol(protoId);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-black cursor-pointer outline-none"
+                        >
+                          <option value="">📋 Protocoles / Packs ({hospitalProtocols.length})</option>
+                          {hospitalProtocols.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({Array.isArray(p.elements) ? p.elements.length : 0} élém.)
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <span className="text-[10px] font-black uppercase text-purple-600 bg-purple-50 px-2.5 py-1 rounded-lg border border-purple-100">Facturation &amp; Labo Liés</span>
+                    </div>
                   </div>
+
+                  {lastAppliedProtocolSummary && (
+                    <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-2xl flex items-center justify-between gap-2 text-xs font-bold text-indigo-900">
+                      <span>📋 {lastAppliedProtocolSummary}</span>
+                      <button
+                        type="button"
+                        onClick={() => setLastAppliedProtocolSummary(null)}
+                        className="text-indigo-500 hover:text-indigo-800 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )}
 
                   {/* STICKY / IMMEDIATE QUICK-ADD TOOLBAR - VISIBLE DIRECTLY WITHOUT SCROLLING */}
                   <div className="bg-purple-50/80 p-3.5 border border-purple-200 rounded-2xl flex flex-col sm:flex-row gap-2.5 items-center justify-between shadow-xs">
@@ -2968,6 +3277,37 @@ Orientation: ${orientation}
                                 </button>
                               )}
                             </div>
+
+                            {/* Grouped Matching Protocols inside Exam Search Results */}
+                            {qNorm.length >= 2 && (() => {
+                              const matchingProtocols = hospitalProtocols.filter((p) => {
+                                const pNorm = normText(`${p.name || ''} ${p.code || ''} ${p.category || ''}`);
+                                return pNorm.includes(qNorm);
+                              });
+                              if (matchingProtocols.length === 0) return null;
+                              return (
+                                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-2xl space-y-2">
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
+                                    📋 Protocoles / Packs correspondants ({matchingProtocols.length})
+                                  </span>
+                                  <div className="flex flex-wrap gap-2">
+                                    {matchingProtocols.map((p) => (
+                                      <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() => {
+                                          applyHospitalProtocol(p.id);
+                                          setExamSearchQuery('');
+                                        }}
+                                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-600 hover:text-white text-indigo-900 border border-indigo-300 text-xs font-black transition-colors cursor-pointer shadow-2xs"
+                                      >
+                                        📋 {p.name} ({Array.isArray(p.elements) ? p.elements.length : 0} élém.)
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })()}
 
                             {/* Category pills on their own clean wrapped row */}
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -3219,7 +3559,7 @@ Orientation: ${orientation}
                 name: string,
                 posology: string,
                 price: number,
-                opts?: { est_externe?: boolean; produit_id?: string | null }
+                opts?: { est_externe?: boolean; produit_id?: string | null; quantity?: number; conditionnement?: string }
               ) => {
                 if (!name.trim()) return;
                 const cleanName = name.trim();
@@ -3230,6 +3570,7 @@ Orientation: ${orientation}
                     MEDICINE_CATALOG.find((d) => (d.name || '').trim().toLowerCase() === cleanName.toLowerCase())?.id ||
                     null;
                 const resolvedPrice = isExternal ? 0 : Number(price || 0);
+                const resolvedQty = Math.max(1, Number(opts?.quantity) || 1);
                 const isExisting = prescriptions.some(p => p.name.trim().toLowerCase() === cleanName.toLowerCase());
 
                 setPrescriptions(prev => {
@@ -3242,6 +3583,8 @@ Orientation: ${orientation}
                       est_externe: isExternal,
                       isExternal: isExternal,
                       posologie: posology || updated[existingIdx].posologie || 'Selon prescription',
+                      quantity: opts?.quantity ? resolvedQty : (updated[existingIdx].quantity || 1),
+                      conditionnement: opts?.conditionnement || updated[existingIdx].conditionnement,
                       price: resolvedPrice
                     };
                     return updated;
@@ -3255,6 +3598,8 @@ Orientation: ${orientation}
                       isExternal: isExternal,
                       name: cleanName,
                       posologie: posology,
+                      quantity: resolvedQty,
+                      conditionnement: opts?.conditionnement,
                       price: resolvedPrice
                     }
                   ];
@@ -3293,61 +3638,11 @@ Orientation: ${orientation}
                           onChange={(e) => {
                             const protoId = e.target.value;
                             e.target.value = '';
-                            const proto = hospitalProtocols.find((p) => p.id === protoId);
-                            if (!proto) return;
-                            const elements = Array.isArray(proto.elements) ? proto.elements : [];
-                            let addedMeds = 0;
-                            let addedExams = 0;
-                            elements.forEach((el: any) => {
-                              const elType = String(el.type || '').toUpperCase();
-                              const refId = String(el.referenceId || el.produit_id || el.acte_id || '');
-                              const elLabel = String(el.name || el.label || '').trim();
-                              if (elType === 'MEDICATION' || elType === 'DRUG' || elType === 'PHARMACIE') {
-                                const catalogMed = MEDICINE_CATALOG.find(
-                                  (m) => m.id === refId || (elLabel && m.name.trim().toLowerCase() === elLabel.toLowerCase())
-                                );
-                                if (catalogMed) {
-                                  handleAddPrescription(
-                                    catalogMed.name,
-                                    el.posology || el.instructions || catalogMed.defaultPosology || 'Selon protocole',
-                                    catalogMed.price,
-                                    { est_externe: false, produit_id: catalogMed.id }
-                                  );
-                                  addedMeds++;
-                                }
-                              } else if (elType === 'EXAM' || elType === 'LAB' || elType === 'LABORATOIRE') {
-                                const catalogExam = (dbExams || []).find(
-                                  (ex: any) => ex.id === refId || (elLabel && String(ex.name || '').trim().toLowerCase() === elLabel.toLowerCase())
-                                );
-                                if (catalogExam) {
-                                  setExamensDemandes((prev) => {
-                                    if (prev.some((x) => x.name.trim().toLowerCase() === catalogExam.name.trim().toLowerCase())) {
-                                      return prev;
-                                    }
-                                    return [
-                                      ...prev,
-                                      {
-                                        id: catalogExam.id,
-                                        acte_id: catalogExam.id,
-                                        name: catalogExam.name,
-                                        price: Number(catalogExam.price ?? 0),
-                                        urgent: false,
-                                      } as any,
-                                    ];
-                                  });
-                                  addedExams++;
-                                }
-                              }
-                            });
-                            window.dispatchEvent(
-                              new CustomEvent('app-notification', {
-                                detail: `✓ Protocole « ${proto.name} » décomposé : ${addedMeds} médicament(s) catalogue + ${addedExams} examen(s) labo.`,
-                              })
-                            );
+                            if (protoId) applyHospitalProtocol(protoId);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-black cursor-pointer outline-none"
                         >
-                          <option value="">⚡ Appliquer un Protocole ({hospitalProtocols.length})</option>
+                          <option value="">📋 Protocoles / Packs ({hospitalProtocols.length})</option>
                           {hospitalProtocols.map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.name} ({Array.isArray(p.elements) ? p.elements.length : 0} élém.)
@@ -3360,6 +3655,19 @@ Orientation: ${orientation}
                       </span>
                     </div>
                   </div>
+
+                  {lastAppliedProtocolSummary && (
+                    <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-2xl flex items-center justify-between gap-2 text-xs font-bold text-indigo-900">
+                      <span>📋 {lastAppliedProtocolSummary}</span>
+                      <button
+                        type="button"
+                        onClick={() => setLastAppliedProtocolSummary(null)}
+                        className="text-indigo-500 hover:text-indigo-800 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     {/* COL 1: Medicine Selection (lg:col-span-4) */}
@@ -3414,11 +3722,42 @@ Orientation: ${orientation}
                       <div className="space-y-3">
                         <input 
                           type="text"
-                          placeholder="🔍 Rechercher dans le stock..."
+                          placeholder="🔍 Rechercher médicament ou protocole..."
                           value={medSearchQuery}
                           onChange={e => setMedSearchQuery(e.target.value)}
                           className="w-full p-3 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-blue-600 bg-slate-50/50"
                         />
+
+                        {/* Grouped Protocol matches inside Medication Search */}
+                        {medSearchQuery.trim().length >= 2 && (() => {
+                          const qProto = normalizeProtocolLookupText(medSearchQuery);
+                          const matchingProtos = hospitalProtocols.filter((p) =>
+                            normalizeProtocolLookupText(`${p.name || ''} ${p.code || ''} ${p.category || ''}`).includes(qProto)
+                          );
+                          if (matchingProtos.length === 0) return null;
+                          return (
+                            <div className="p-2.5 bg-indigo-50/80 border border-indigo-200 rounded-2xl space-y-1.5">
+                              <span className="text-[9px] font-black uppercase tracking-wider text-indigo-700 block">
+                                📋 Protocoles correspondants ({matchingProtos.length})
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {matchingProtos.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => {
+                                      applyHospitalProtocol(p.id);
+                                      setMedSearchQuery('');
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-600 hover:text-white text-indigo-900 border border-indigo-300 text-[10px] font-black transition-colors cursor-pointer"
+                                  >
+                                    📋 {p.name}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
                         
                         {families.length > 1 && (
                           <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar">
@@ -3780,7 +4119,19 @@ Orientation: ${orientation}
                             return (
                             <div key={prescrKey} className="p-3 bg-slate-50 border border-slate-150 rounded-xl flex justify-between items-start gap-2 relative group hover:bg-white transition-colors">
                               <div className="flex-1 min-w-0">
-                                <h6 className="font-extrabold text-slate-900 text-xs truncate">{p.name}</h6>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <h6 className="font-extrabold text-slate-900 text-xs truncate">{p.name}</h6>
+                                  {Number(p.quantity || 1) > 1 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-black">
+                                      ×{p.quantity}
+                                    </span>
+                                  )}
+                                  {p.conditionnement && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[8.5px] font-bold">
+                                      {p.conditionnement}
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-[9px] text-slate-500 font-semibold italic line-clamp-2 mt-0.5">{p.posologie}</p>
                                 {p.est_externe || p.isExternal ? (
                                   <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[8.5px] font-black uppercase">
@@ -3788,7 +4139,7 @@ Orientation: ${orientation}
                                   </span>
                                 ) : (
                                   <span className="text-[9px] font-black text-emerald-600 font-mono mt-1 block font-bold">
-                                    {Number(p.price || 0).toLocaleString('fr-FR')} F (Catalogue Pharmacie)
+                                    {(Number(p.price || 0) * Math.max(1, Number(p.quantity || 1))).toLocaleString('fr-FR')} F (Catalogue Pharmacie)
                                   </span>
                                 )}
                               </div>
@@ -3823,7 +4174,7 @@ Orientation: ${orientation}
                             <span className="text-emerald-400 font-mono font-bold">
                               {prescriptions
                                 .filter(p => !p.est_externe && !p.isExternal)
-                                .reduce((sum, p) => sum + Number(p.price || 0), 0)
+                                .reduce((sum, p) => sum + Number(p.price || 0) * Math.max(1, Number(p.quantity || 1)), 0)
                                 .toLocaleString('fr-FR')}{' '}
                               F
                             </span>
@@ -3847,6 +4198,131 @@ Orientation: ${orientation}
                       )}
                     </div>
                   </div>
+
+                  {/* Soins Infirmiers sélectionnés (Protocole ou Prescription directe — Individuellement modifiables/supprimables) */}
+                  {(soinsDemandes.length > 0 || dbSoinsActs.length > 0) && (
+                    <div className="bg-white border border-teal-200/90 rounded-[32px] p-5 space-y-3 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 pb-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold">
+                            <Syringe size={15} />
+                          </div>
+                          <div>
+                            <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                              Soins Infirmiers à Prescrire ({soinsDemandes.length})
+                            </h4>
+                            <p className="text-[10px] text-slate-500 font-medium">
+                              Routage automatique → Soins Infirmiers &amp; Caisse (avec règles Partenaire et déduction consommables à l'exécution)
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {dbSoinsActs.length > 0 && (
+                            <select
+                              defaultValue=""
+                              onChange={(e) => {
+                                const actId = e.target.value;
+                                e.target.value = '';
+                                const found = dbSoinsActs.find((a) => a.id === actId);
+                                if (!found) return;
+                                setSoinsDemandes((prev) => {
+                                  if (prev.some((s) => normalizeProtocolLookupText(s.name) === normalizeProtocolLookupText(found.name))) {
+                                    return prev;
+                                  }
+                                  return [
+                                    ...prev,
+                                    {
+                                      id: found.id,
+                                      acte_id: found.id,
+                                      name: found.name,
+                                      instructions: 'À réaliser par l’équipe infirmière',
+                                      quantity: 1,
+                                      price: Number(found.price || 0),
+                                      isTransmitted: false,
+                                    },
+                                  ];
+                                });
+                                setIsSoinsTransmitted(false);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 text-[11px] font-black cursor-pointer outline-none"
+                            >
+                              <option value="">+ Ajouter un Soin Infirmier ({dbSoinsActs.length})</option>
+                              {dbSoinsActs.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({Number(s.price || 0).toLocaleString('fr-FR')} FCFA)
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {soinsDemandes.some((s) => !s.isTransmitted) && (
+                            <button
+                              type="button"
+                              onClick={handleTransmitPendingSoins}
+                              className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider shadow-sm cursor-pointer"
+                            >
+                              ⚡ Transmettre aux Soins &amp; Caisse
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {soinsDemandes.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic py-2">
+                          Aucun soin infirmier en attente de transmission. Sélectionnez un soin ci-dessus ou appliquez un Protocole contenant des actes infirmiers.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {soinsDemandes.map((soin, sIdx) => (
+                            <div
+                              key={`${soin.id}-${sIdx}`}
+                              className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-teal-50/50 border border-teal-200/70 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-black text-slate-900">{soin.name}</span>
+                                  {soin.quantity > 1 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-black">
+                                      ×{soin.quantity}
+                                    </span>
+                                  )}
+                                  {soin.fromProtocol && (
+                                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[9px] font-bold">
+                                      📋 {soin.fromProtocol}
+                                    </span>
+                                  )}
+                                  {soin.isTransmitted && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black">
+                                      ✓ Transmis
+                                    </span>
+                                  )}
+                                </div>
+                                {soin.instructions && (
+                                  <p className="text-[11px] text-slate-600 mt-0.5">{soin.instructions}</p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <span className="font-black text-teal-800 font-mono">
+                                  {(Number(soin.price || 0) * Math.max(1, Number(soin.quantity || 1))).toLocaleString('fr-FR')} FCFA
+                                </span>
+                                {!soin.isTransmitted && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSoinsDemandes((prev) => prev.filter((_, idx) => idx !== sIdx))
+                                    }
+                                    className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer"
+                                    title="Retirer ce soin"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Suivi des Soins Infirmiers Prescrits en temps réel */}
                   <div className="bg-slate-50 border border-slate-200/90 rounded-[32px] p-5 space-y-3">

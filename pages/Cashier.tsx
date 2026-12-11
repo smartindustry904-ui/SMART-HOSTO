@@ -131,8 +131,15 @@ const Cashier: React.FC<CashierProps> = ({
   const [showOpenSessionModal, setShowOpenSessionModal] = useState(false);
   const [showCloseSessionModal, setShowCloseSessionModal] = useState(false);
   const [closedSessionReport, setClosedSessionReport] = useState<CashierSession | null>(null);
-  const [initialFloatInput, setInitialFloatInput] = useState('50000');
+  const [initialFloatInput, setInitialFloatInput] = useState('0');
   const [actualCashInput, setActualCashInput] = useState('');
+
+  // Reset opening cash float to 0 every time the Ouverture de Session modal opens
+  useEffect(() => {
+    if (showOpenSessionModal) {
+      setInitialFloatInput('0');
+    }
+  }, [showOpenSessionModal]);
 
   // Live real-time patients synchronization for name resolution and credit blocking enforcement
   const [patientsList, setPatientsList] = useState<Patient[]>([]);
@@ -322,6 +329,7 @@ const Cashier: React.FC<CashierProps> = ({
     try {
       // Optimistically update local session state immediately (0ms delay)
       setActiveSession(newSession);
+      setInitialFloatInput('0');
       setShowOpenSessionModal(false);
       showNotification("Session de caisse ouverte avec succès.", "success");
 
@@ -688,15 +696,82 @@ const Cashier: React.FC<CashierProps> = ({
       (sum, r) => sum + Math.max(0, Number((r as any).remainingAmount ?? ((r.totalAmount || 0) - (r.amountPaid || 0)))),
       0
     );
-    const flattenedItems = requestsToPay.flatMap((r) =>
-      (r.items && r.items.length > 0)
-        ? r.items.map((it: any, idx: number) => ({
+
+    let summedGross = 0;
+    let summedPartnerAdvantage = 0;
+    let firstPartnerMeta: any = null;
+
+    const flattenedItems = requestsToPay.flatMap((r) => {
+      const rAny: any = r;
+      const reqPartnerRate = Number(rAny.taux_avantage_applique || 0);
+      const reqPartnerAdv = Number(rAny.montant_avantage || 0);
+      if (rAny.partenaire_id && !firstPartnerMeta) {
+        firstPartnerMeta = {
+          partenaire_id: rAny.partenaire_id,
+          partenaire_nom: rAny.partenaire_nom,
+          partenaire_matricule: rAny.partenaire_matricule,
+          mode_avantage: rAny.mode_avantage || rAny.mode_avantage_partenaire,
+        };
+      }
+
+      if (r.items && r.items.length > 0) {
+        const reqItemsGross = r.items.reduce(
+          (s: number, it: any) =>
+            s + Number(it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+          0
+        );
+        return r.items.map((it: any, idx: number) => {
+          const qty = Math.max(1, Number(it.quantity || 1));
+          const grossLine = Number(it.grossTotal ?? it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * qty));
+          const unitP = Number(it.unitPrice ?? it.price ?? Math.round(grossLine / qty));
+          const lineAdv =
+            it.partnerAdvantage !== undefined
+              ? Number(it.partnerAdvantage)
+              : reqPartnerAdv > 0 && reqItemsGross > 0
+                ? Math.round((grossLine / reqItemsGross) * reqPartnerAdv)
+                : 0;
+          const netLine = Math.max(0, grossLine - lineAdv);
+          summedGross += grossLine;
+          summedPartnerAdvantage += lineAdv;
+          return {
             ...it,
             id: it.id || `${r.id}-${idx}`,
-            name: `${it.name || r.type}`,
-          }))
-        : [{ id: r.id, name: r.type || 'Prestation', quantity: 1, unitPrice: r.totalAmount || 0, totalPrice: r.totalAmount || 0 }]
-    );
+            name: `${it.name || r.type || 'Prestation'}`,
+            quantity: qty,
+            unitPrice: unitP,
+            grossTotal: grossLine,
+            partnerRate: it.partnerRate ?? (lineAdv > 0 ? reqPartnerRate : 0),
+            partnerAdvantage: lineAdv,
+            netTotal: netLine,
+            totalPrice: netLine,
+            source: r.requestingService || r.sourceModule || r.type || 'Caisse',
+          };
+        });
+      }
+
+      const fallbackGross = Number(rAny.prix_unitaire_initial || r.totalAmount || 0);
+      const fallbackNet = Math.max(0, fallbackGross - reqPartnerAdv);
+      summedGross += fallbackGross;
+      summedPartnerAdvantage += reqPartnerAdv;
+      return [{
+        id: r.id,
+        name: r.type || r.requestingService || 'Prestation médicale',
+        quantity: 1,
+        unitPrice: fallbackGross,
+        grossTotal: fallbackGross,
+        partnerRate: reqPartnerRate,
+        partnerAdvantage: reqPartnerAdv,
+        netTotal: fallbackNet,
+        totalPrice: fallbackNet,
+        source: r.requestingService || r.sourceModule || r.type || 'Caisse',
+      }];
+    });
+
+    const effectivePartnerRate =
+      summedGross > 0 && summedPartnerAdvantage > 0
+        ? Math.round((summedPartnerAdvantage / summedGross) * 100)
+        : 0;
+
     const aggregatedReq: any = {
       id: requestsToPay[0].id,
       patientId: group.patientId,
@@ -710,6 +785,15 @@ const Cashier: React.FC<CashierProps> = ({
       totalAmount: totalRemaining,
       amountPaid: 0,
       remainingAmount: totalRemaining,
+      ...(firstPartnerMeta && summedPartnerAdvantage > 0
+        ? {
+            ...firstPartnerMeta,
+            prix_unitaire_initial: summedGross,
+            taux_avantage_applique: effectivePartnerRate,
+            montant_avantage: summedPartnerAdvantage,
+            net_a_payer_patient: Math.max(0, summedGross - summedPartnerAdvantage),
+          }
+        : {}),
       status: 'PENDING',
       createdAt: requestsToPay[0].createdAt || new Date().toISOString(),
       isAggregatedGroup: true,
@@ -945,9 +1029,61 @@ const Cashier: React.FC<CashierProps> = ({
       const newPaid = (selectedRequest.amountPaid || 0) + Math.min(remainingDue, totalAppliedToRequest);
       const newStatus: PaymentStatus = newPaid >= selectedRequest.totalAmount ? 'PAID' : 'PARTIAL';
 
+      // Build detailed itemized lignes so every single paid prestation prints individually on the 80mm receipt
+      const reqPartnerRateTop = Number((selectedRequest as any).taux_avantage_applique || 0);
+      const reqPartnerAdvTop = Number((selectedRequest as any).montant_avantage || 0);
+      const rawSourceItems = Array.isArray(selectedRequest.items) && selectedRequest.items.length > 0
+        ? selectedRequest.items
+        : [{
+            id: selectedRequest.id,
+            name: (selectedRequest as any).motif || selectedRequest.requestingService || selectedRequest.type || 'Prestation médicale',
+            quantity: 1,
+            unitPrice: Number((selectedRequest as any).prix_unitaire_initial || selectedRequest.totalAmount || 0),
+            totalPrice: Number(selectedRequest.totalAmount || 0),
+          }];
+      const sumRawItemsGross = rawSourceItems.reduce(
+        (s: number, it: any) =>
+          s + Number(it.grossTotal ?? it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+        0
+      );
+      const itemizedLignes = rawSourceItems.map((it: any, idx: number) => {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const grossLine = Number(it.grossTotal ?? it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * qty));
+        const unitP = Number(it.unitPrice ?? it.price ?? Math.round(grossLine / qty));
+        const lineAdv =
+          it.partnerAdvantage !== undefined
+            ? Number(it.partnerAdvantage)
+            : reqPartnerAdvTop > 0 && sumRawItemsGross > 0
+              ? Math.round((grossLine / sumRawItemsGross) * reqPartnerAdvTop)
+              : 0;
+        const netLine = it.netTotal !== undefined ? Number(it.netTotal) : Math.max(0, grossLine - lineAdv);
+        return {
+          id: it.id || `line-${idx}`,
+          libelle: it.formattedLineLabel || it.name || 'Prestation médicale',
+          designation: it.formattedLineLabel || it.name || 'Prestation médicale',
+          name: it.formattedLineLabel || it.name || 'Prestation médicale',
+          subLabel: it.selectedUnitLabel
+            ? `Cond.: ${it.selectedUnitLabel}${it.totalBaseUnits ? ` (${it.totalBaseUnits})` : ''}`
+            : (it.subLabel || undefined),
+          quantite: qty,
+          quantity: qty,
+          prixUnitaire: unitP,
+          unitPrice: unitP,
+          grossTotal: grossLine,
+          partnerRate: it.partnerRate ?? (lineAdv > 0 ? reqPartnerRateTop : 0),
+          partnerAdvantage: lineAdv,
+          netTotal: netLine,
+          montantTotal: netLine,
+          totalPrice: netLine,
+          source: it.source || selectedRequest.requestingService || selectedRequest.sourceModule || selectedRequest.type,
+        };
+      });
+      const settledRequestIds = verifiedRequestsToSettle.map((r) => r.id);
+
       const newTransaction: any = {
         id: transactionId,
         paymentRequestId: selectedRequest.id,
+        paymentRequestIds: settledRequestIds,
         visite_id: selectedRequest.visite_id || verifiedRequestsToSettle.find(r => r.visite_id)?.visite_id || '',
         patientId: selectedRequest.patientId,
         patientName: formatPatientFullName(selectedPatientObj, selectedRequest.patientName),
@@ -956,12 +1092,16 @@ const Cashier: React.FC<CashierProps> = ({
         montantPaye: remis,
         avoirUtilise: montantAvoirApplique,
         totalDu: selectedRequest.totalAmount,
+        totalGeneral: Number((selectedRequest as any).prix_unitaire_initial || sumRawItemsGross || selectedRequest.totalAmount),
         detteIncluse: detteAInclure,
         reliquatDuAvant: remainingDue,
         surplusGenere: surplusGenereValue,
         monnaieRendue: monnaieRendueValue,
         detteCreee: resteAPayer,
         paymentMethod: paymentMethod,
+        department: selectedRequest.requestingService || selectedRequest.sourceModule || 'Caisse',
+        lignes: itemizedLignes,
+        items: itemizedLignes,
         user_id: user.id,
         cashier_id: user.id,
         cashier_name: user.name,
@@ -975,8 +1115,8 @@ const Cashier: React.FC<CashierProps> = ({
               partenaire_id: (selectedRequest as any).partenaire_id,
               partenaire_nom: (selectedRequest as any).partenaire_nom,
               partenaire_matricule: (selectedRequest as any).partenaire_matricule,
-              mode_avantage: (selectedRequest as any).mode_avantage,
-              prix_unitaire_initial: (selectedRequest as any).prix_unitaire_initial,
+              mode_avantage: (selectedRequest as any).mode_avantage || (selectedRequest as any).mode_avantage_partenaire,
+              prix_unitaire_initial: (selectedRequest as any).prix_unitaire_initial || sumRawItemsGross,
               taux_avantage_applique: (selectedRequest as any).taux_avantage_applique,
               montant_avantage: (selectedRequest as any).montant_avantage,
               net_a_payer_patient: (selectedRequest as any).net_a_payer_patient,
@@ -1370,48 +1510,149 @@ const Cashier: React.FC<CashierProps> = ({
     const dateStr = !isNaN(d.getTime()) ? d.toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR');
     const timeStr = !isNaN(d.getTime()) ? d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
 
-    const items = (tx.lignes && tx.lignes.length > 0)
-      ? tx.lignes.map((l: any, idx: number) => ({
-          id: `item-${idx}`,
-          name: l.libelle || l.designation || 'Prestation médicale',
-          quantity: l.quantite || 1,
-          unitPrice: l.prixUnitaire || (l.montantTotal ? Math.round(l.montantTotal / (l.quantite || 1)) : 0),
-          totalPrice: l.montantTotal || 0,
-          category: l.source
-        }))
+    // Resolve itemized prestations from tx.lignes -> tx.items -> linked paymentRequests (for historical records)
+    let rawLines: any[] = [];
+    let linkedPartnerMeta: any = null;
+    if (Array.isArray(tx.lignes) && tx.lignes.length > 0) {
+      rawLines = tx.lignes;
+    } else if (Array.isArray(tx.items) && tx.items.length > 0) {
+      rawLines = tx.items;
+    } else {
+      const lookupIds = new Set<string>([
+        ...(Array.isArray(tx.paymentRequestIds) ? tx.paymentRequestIds : []),
+        ...(tx.paymentRequestId ? [tx.paymentRequestId] : []),
+      ]);
+      const matchedReqs = (paymentRequests || []).filter((pr) => lookupIds.has(pr.id));
+      if (matchedReqs.length > 0) {
+        matchedReqs.forEach((pr) => {
+          const prAny: any = pr;
+          if (prAny.partenaire_id && !linkedPartnerMeta) linkedPartnerMeta = prAny;
+          const rPartnerAdv = Number(prAny.montant_avantage || 0);
+          const rPartnerRate = Number(prAny.taux_avantage_applique || 0);
+          if (Array.isArray(pr.items) && pr.items.length > 0) {
+            const prGross = pr.items.reduce(
+              (s: number, it: any) => s + Number(it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+              0
+            );
+            pr.items.forEach((it: any, idx: number) => {
+              const qty = Math.max(1, Number(it.quantity || 1));
+              const grossLine = Number(it.grossTotal ?? it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * qty));
+              const advLine = rPartnerAdv > 0 && prGross > 0 ? Math.round((grossLine / prGross) * rPartnerAdv) : 0;
+              rawLines.push({
+                id: it.id || `${pr.id}-${idx}`,
+                name: it.formattedLineLabel || it.name || pr.type || 'Prestation médicale',
+                subLabel: it.selectedUnitLabel ? `Cond.: ${it.selectedUnitLabel}` : it.subLabel,
+                quantity: qty,
+                unitPrice: Number(it.unitPrice ?? it.price ?? Math.round(grossLine / qty)),
+                grossTotal: grossLine,
+                partnerRate: it.partnerRate ?? (advLine > 0 ? rPartnerRate : 0),
+                partnerAdvantage: it.partnerAdvantage ?? advLine,
+                netTotal: Math.max(0, grossLine - advLine),
+                totalPrice: Math.max(0, grossLine - advLine),
+                source: pr.requestingService || pr.type,
+              });
+            });
+          } else {
+            const grossLine = Number(prAny.prix_unitaire_initial || pr.totalAmount || 0);
+            rawLines.push({
+              id: pr.id,
+              name: prAny.motif || pr.requestingService || pr.type || 'Prestation médicale',
+              quantity: 1,
+              unitPrice: grossLine,
+              grossTotal: grossLine,
+              partnerRate: rPartnerRate,
+              partnerAdvantage: rPartnerAdv,
+              netTotal: Math.max(0, grossLine - rPartnerAdv),
+              totalPrice: Math.max(0, grossLine - rPartnerAdv),
+              source: pr.requestingService || pr.type,
+            });
+          }
+        });
+      }
+    }
+
+    const items: Array<{
+      id?: string;
+      name: string;
+      subLabel?: string;
+      quantity: number;
+      unitPrice: number;
+      grossTotal: number;
+      partnerRate?: number;
+      partnerAdvantage?: number;
+      netTotal: number;
+      totalPrice: number;
+      category?: string;
+    }> = rawLines.length > 0
+      ? rawLines.map((l: any, idx: number) => {
+          const qty = Math.max(1, Number(l.quantite ?? l.quantity ?? 1));
+          const netVal = Number(l.netTotal ?? l.montantTotal ?? l.totalPrice ?? 0);
+          const advVal = Number(l.partnerAdvantage ?? l.montant_avantage ?? 0);
+          const grossVal = Number(l.grossTotal ?? (advVal > 0 ? netVal + advVal : netVal));
+          const unitP = Number(l.prixUnitaire ?? l.unitPrice ?? Math.round(grossVal / qty));
+          return {
+            id: l.id || `item-${idx}`,
+            name: l.libelle || l.designation || l.name || 'Prestation médicale',
+            subLabel: l.subLabel || (l.selectedUnitLabel ? `Cond.: ${l.selectedUnitLabel}` : undefined),
+            quantity: qty,
+            unitPrice: unitP,
+            grossTotal: grossVal,
+            partnerRate: Number(l.partnerRate ?? l.taux_avantage_applique ?? 0) || undefined,
+            partnerAdvantage: advVal > 0 ? advVal : undefined,
+            netTotal: netVal,
+            totalPrice: netVal,
+            category: l.source || l.category,
+          };
+        })
       : [{
           name: tx.description || 'Prestation médicale / Encaissement',
           quantity: 1,
           unitPrice: getTxAmount(tx),
-          totalPrice: getTxAmount(tx)
+          grossTotal: getTxAmount(tx),
+          netTotal: getTxAmount(tx),
+          totalPrice: getTxAmount(tx),
         }];
 
-    const total = tx.totalDu !== undefined ? tx.totalDu : (tx.totalGeneral !== undefined ? tx.totalGeneral : getTxAmount(tx));
-    const paid = tx.montantPaye !== undefined ? tx.montantPaye : (tx.amount !== undefined ? tx.amount : getTxAmount(tx));
+    const summedGross = items.reduce((s, it) => s + Number(it.grossTotal ?? it.totalPrice ?? 0), 0);
+    const total = tx.totalDu !== undefined ? Number(tx.totalDu) : (tx.totalGeneral !== undefined ? Number(tx.totalGeneral) : getTxAmount(tx));
+    const paid = tx.montantPaye !== undefined ? Number(tx.montantPaye) : (tx.amount !== undefined ? Number(tx.amount) : getTxAmount(tx));
+    const partnerAdvTotal = Number(tx.montant_avantage ?? tx.partAssurance ?? linkedPartnerMeta?.montant_avantage ?? 0);
+    const partnerName = tx.partenaire_nom || tx.assuranceNom || linkedPartnerMeta?.partenaire_nom || '';
+    const partnerRate = Number(tx.taux_avantage_applique ?? linkedPartnerMeta?.taux_avantage_applique ?? 0);
+    const partnerMode = tx.mode_avantage || tx.mode_avantage_partenaire || linkedPartnerMeta?.mode_avantage || '';
+    const discountLabel =
+      partnerAdvTotal > 0
+        ? `${partnerMode === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Total Avantage Partenaire'}${partnerName ? ` ${partnerName}` : ''}${partnerRate > 0 ? ` (-${partnerRate}%)` : ''}`.trim()
+        : undefined;
+    const grossSubtotal = Number(tx.prix_unitaire_initial || tx.totalGeneral || summedGross || (total + partnerAdvTotal));
 
     return {
       id: tx.id || `REC-${Date.now()}`,
       date: dateStr,
       time: timeStr,
-      type: 'RECU_ENCAISSEMENT',
+      type: /pharmac/i.test(tx.sourceModule || '') ? 'VENTE_PHARMACIE' : 'RECU_ENCAISSEMENT',
       patientName: getTxPatientName(tx),
       patientId: tx.patientId || tx.patientNumber || tx.patientDossierNumber,
       dmeId: tx.patientDossierNumber || tx.patientId,
       patientPhone: tx.patientPhone,
+      department: tx.department || tx.sourceModule || 'Caisse Centrale',
       operatorName: tx.pharmacist_name || tx.cashier_name || tx.cashierName || tx.caissierName || user?.name || 'Caissier Principal',
       operatorId: tx.pharmacist_id || tx.cashier_id || tx.cashierId || tx.user_id || user?.id,
       operatorRole: /pharmac/i.test(tx.sourceModule || '') ? 'Pharmacie Officine' : 'Caisse Centrale',
       staffRoleLabel: /pharmac/i.test(tx.sourceModule || '') ? 'Pharmacien(e)' : 'Caissier(e)',
       paymentMethod: tx.paymentMethod || 'ESPÈCES',
       items,
-      subtotal: tx.totalGeneral || total,
-      insuranceCoverage: tx.partAssurance || 0,
+      subtotal: grossSubtotal,
+      insuranceCoverage: partnerAdvTotal,
+      insuranceName: partnerName || undefined,
+      discountLabel,
+      previousDebt: Number(tx.detteIncluse || 0) || undefined,
       totalAmount: total,
       amountPaid: paid,
-      changeGiven: tx.monnaieRendue || 0,
-      creditApplied: tx.avoirUtilise || 0,
-      newDebt: tx.detteCreee || 0,
-      newAdvance: tx.surplusGenere || 0,
+      changeGiven: Number(tx.monnaieRendue || 0),
+      creditApplied: Number(tx.avoirUtilise || 0),
+      newDebt: Number(tx.detteCreee || 0),
+      newAdvance: Number(tx.surplusGenere || 0),
       isPaid: true
     };
   };
@@ -2709,6 +2950,7 @@ const Cashier: React.FC<CashierProps> = ({
                 <div className="relative">
                   <input
                     type="number"
+                    min={0}
                     value={initialFloatInput}
                     onChange={(e) => setInitialFloatInput(e.target.value)}
                     placeholder="0"
@@ -2719,7 +2961,7 @@ const Cashier: React.FC<CashierProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1.5">
-                  Montant physique disponible dans le tiroir au démarrage du shift (ex: 50 000 FCFA pour la monnaie).
+                  Initialisé à 0 {establishment.currency} par défaut — modifiable si un fond de caisse initial est alloué au tiroir.
                 </p>
               </div>
 

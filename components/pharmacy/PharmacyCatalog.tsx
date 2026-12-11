@@ -67,28 +67,33 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
   });
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col">
-      {/* 1. CATALOG HEADER WITH SEARCH & VIEW TOGGLE */}
-      <div className="p-5 border-b border-slate-150 bg-slate-50/60 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+    <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-emerald-500/50 dark:border-emerald-400/45 shadow-md shadow-emerald-500/5 overflow-hidden flex flex-col">
+      {/* 1. CATALOG HEADER — ZONE 1: ÉMERAUDE / CYAN (#10B981) */}
+      <div className="p-5 border-b border-emerald-200/80 dark:border-emerald-500/25 bg-gradient-to-r from-emerald-50/90 via-cyan-50/60 to-white dark:from-emerald-950/60 dark:via-cyan-950/35 dark:to-slate-900 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h2 className="font-black text-slate-800 text-sm flex items-center gap-2">
-            <Package size={18} className="text-blue-600" /> Catalogue & Stock Officine
-          </h2>
-          <p className="text-[11px] text-slate-400 font-bold mt-0.5">
-            Sélectionnez les médicaments pour les ajouter avec réservation anti-doublon.
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shadow-xs">
+              1 • Catalogue Produits
+            </span>
+            <h2 className="font-black text-slate-900 dark:text-white text-sm flex items-center gap-2">
+              <Package size={17} className="text-emerald-600 dark:text-emerald-400" /> Stock Officine Temps Réel
+            </h2>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold mt-1">
+            Cliquez sur un produit pour choisir son conditionnement (Détail, Plaquette, Boîte...) et la quantité.
           </p>
         </div>
 
         {/* CONTROLS: SEARCH + FAMILY + VIEW TOGGLE */}
         <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
           <div className="relative flex-1 md:w-56">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600 dark:text-emerald-400" size={15} />
             <input 
               type="text" 
               placeholder="Chercher médicament..." 
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-500 rounded-xl text-xs font-bold outline-none shadow-xs" 
+              className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300/80 dark:border-emerald-500/35 focus:border-emerald-500 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none shadow-xs" 
             />
           </div>
 

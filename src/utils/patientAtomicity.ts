@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -9,8 +10,14 @@ import {
 } from 'firebase/firestore';
 import { db, sanitizeData } from '../firebase';
 import { belongsToTenant, stampTenantData } from './tenant';
-import { isBedOccupe, resolveRoomTypeLabel } from './hospitalisation';
+import {
+  isBedOccupe,
+  resolveBedEffectiveRate,
+  resolveRoomTypeLabel,
+  syncInpatientProRataBilling,
+} from './hospitalisation';
 import { enqueueOfflineMutation } from '../offline/offlineSyncEngine';
+import { offlineDb } from '../offline/offlineDb';
 
 export type PatientLocationStage =
   | 'ACCUEIL'
@@ -18,7 +25,65 @@ export type PatientLocationStage =
   | 'URGENCES'
   | 'HOSPITALISATION'
   | 'MATERNITE'
+  | 'SOINS'
   | 'SORTI';
+
+export function mapServiceNameToStage(serviceName?: string | null): PatientLocationStage {
+  const s = String(serviceName || '').trim().toLowerCase();
+  if (!s) return 'CONSULTATION';
+  if (/urgence|emergency|rea|réa/i.test(s)) return 'URGENCES';
+  if (/hospit|inpatient|lit|chambre/i.test(s)) return 'HOSPITALISATION';
+  if (/matern|cpn|accouchement|obst[ée]t/i.test(s)) return 'MATERNITE';
+  if (/soin|infirm|pansement|injection/i.test(s)) return 'SOINS';
+  if (/accueil|r[ée]ception/i.test(s)) return 'ACCUEIL';
+  if (/sorti|cl[ôo]tur|termin/i.test(s)) return 'SORTI';
+  return 'CONSULTATION';
+}
+
+export function formatStageDisplayName(stage: PatientLocationStage): string {
+  switch (stage) {
+    case 'URGENCES':
+      return 'Urgences';
+    case 'HOSPITALISATION':
+      return 'Hospitalisation';
+    case 'MATERNITE':
+      return 'Maternité';
+    case 'SOINS':
+      return 'Soins Infirmiers';
+    case 'ACCUEIL':
+      return 'Accueil';
+    case 'SORTI':
+      return 'Sorti';
+    case 'CONSULTATION':
+    default:
+      return 'Consultation';
+  }
+}
+
+export function buildTransferConfirmationMessage(
+  currentLocationLabel: string,
+  targetServiceLabel: string
+): string {
+  return `Ce patient est actuellement enregistré dans le service ${currentLocationLabel}. Le transférer vers ${targetServiceLabel} va automatiquement le retirer de ${currentLocationLabel}, clôturer son hospitalisation en cours et libérer son lit (le cas échéant). Voulez-vous continuer ?`;
+}
+
+export interface DetectedActiveLocation {
+  stage: PatientLocationStage;
+  serviceLabel: string;
+  fullLocationLabel: string;
+  visiteId?: string;
+  isHospitalized: boolean;
+  bedId?: string;
+  bedName?: string;
+  roomName?: string;
+  inpatientRecordId?: string;
+  inpatientRecord?: any;
+  bedDoc?: any;
+  roomDoc?: any;
+  emergencyDocIds: string[];
+  queueDocIds: string[];
+  maternityAdmissionIds: string[];
+}
 
 export interface UnifiedActiveHospitalisation {
   id: string;
@@ -373,13 +438,15 @@ export async function atomicSyncPatientTransferToHospitalisation(params: {
     const batch = writeBatch(db);
     let ops = 0;
 
-    // 1. Update canonical visit location
+    // 1. Update canonical visit location (strictly clearing Urgences queue flags)
     if (visite_id) {
       const visitPatch = {
         service_actuel: 'HOSPITALISATION' as PatientLocationStage,
         current_stage: 'HOSPITALISATION' as PatientLocationStage,
         locationBadge,
         activeBedId: bedId,
+        inUrgencesQueue: false,
+        urgencesStatus: 'Sortie',
         updatedAt: nowIso,
       };
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -400,10 +467,19 @@ export async function atomicSyncPatientTransferToHospitalisation(params: {
         );
         ops += 1;
       }
+      offlineDb.visites
+        .update(visite_id, { service_actuel: 'HOSPITALISATION', updated_at: nowIso } as any)
+        .catch(() => {});
     }
 
-    // 2. Clear patient from originating active clinical waiting queues (Consultation / Urgences)
-    const queuesSnap = await getDocs(collection(db, 'service_queues'));
+    // 2. Evict patient from ALL originating active clinical queues, ER encounters & maternity admissions
+    const [queuesSnap, erSnap, matSnap, visitsSnap] = await Promise.all([
+      getDocs(collection(db, 'service_queues')),
+      getDocs(collection(db, 'emergency_patients')),
+      getDocs(collection(db, 'maternity_admissions')),
+      getDocs(query(collection(db, 'visites'), where('status', '==', 'ACTIF'))),
+    ]);
+
     queuesSnap.docs.forEach((qDoc) => {
       const qData = qDoc.data() as any;
       if (!belongsToTenant(qData, tenantId)) return;
@@ -414,7 +490,9 @@ export async function atomicSyncPatientTransferToHospitalisation(params: {
       const isActiveQueue =
         qData.status === 'waiting' ||
         qData.status === 'waiting_triage' ||
-        qData.status === 'in_consultation';
+        qData.status === 'called' ||
+        qData.status === 'in_consultation' ||
+        qData.status === 'ready_for_discharge';
 
       if (matchesPatient && isActiveQueue) {
         batch.update(doc(db, 'service_queues', qDoc.id), {
@@ -426,10 +504,592 @@ export async function atomicSyncPatientTransferToHospitalisation(params: {
       }
     });
 
+    erSnap.docs.forEach((erDoc) => {
+      const d = erDoc.data() as any;
+      if (!belongsToTenant(d, tenantId)) return;
+      const matches = d.patientId === patientId || d.patientDme === patientId || (visite_id && d.visite_id === visite_id);
+      if (matches && d.status !== 'Sortie') {
+        batch.update(doc(db, 'emergency_patients', erDoc.id), {
+          status: 'Sortie',
+          discharge: {
+            date: nowIso.split('T')[0],
+            time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            timestamp: nowIso,
+            professional: user?.name || 'Système',
+            conclusion: `Transféré en ${locationBadge}`,
+            orientation: 'Hospitalisation',
+          },
+          updatedAt: nowIso,
+        });
+        ops += 1;
+      }
+    });
+
+    matSnap.docs.forEach((mDoc) => {
+      const d = mDoc.data() as any;
+      if (!belongsToTenant(d, tenantId)) return;
+      const matches = d.patientId === patientId || d.patient_id === patientId || (visite_id && d.visite_id === visite_id);
+      if (matches && d.status !== 'Sortie/transfert') {
+        batch.update(doc(db, 'maternity_admissions', mDoc.id), {
+          stage: 'DISCHARGED',
+          status: 'Sortie/transfert',
+          updatedAt: nowIso,
+        });
+        ops += 1;
+      }
+    });
+
+    // Also update any matching active visit if visite_id was not supplied
+    if (!visite_id) {
+      visitsSnap.docs.forEach((vDoc) => {
+        const v = vDoc.data() as any;
+        if (!belongsToTenant(v, tenantId)) return;
+        if (v.patientId === patientId || v.dmeId === patientId) {
+          batch.update(doc(db, 'visites', vDoc.id), {
+            service_actuel: 'HOSPITALISATION',
+            current_stage: 'HOSPITALISATION',
+            locationBadge,
+            activeBedId: bedId,
+            inUrgencesQueue: false,
+            urgencesStatus: 'Sortie',
+            updatedAt: nowIso,
+          });
+          ops += 1;
+        }
+      });
+    }
+
     if (ops > 0) {
       await batch.commit();
     }
   } catch (err) {
     console.warn('Atomic transfer sync notice:', err);
   }
+}
+
+/**
+ * Inspects all active clinical services in the current tenant to detect where a patient
+ * is currently registered (Hospitalisation, Maternité, Urgences, Consultation, Soins).
+ */
+export async function detectPatientActiveLocation(params: {
+  tenantId: string;
+  patientIds: Array<string | undefined | null>;
+  visiteId?: string | null;
+}): Promise<DetectedActiveLocation | null> {
+  const { tenantId, visiteId } = params;
+  const idSet = new Set(params.patientIds.map((x) => String(x || '').trim()).filter(Boolean));
+  if (idSet.size === 0 && !visiteId) return null;
+
+  const matchesRecord = (rec: any): boolean => {
+    if (!rec) return false;
+    if (visiteId && rec.visite_id && rec.visite_id === visiteId) return true;
+    const candidates = [rec.patientId, rec.patient_id, rec.currentPatientId, rec.dmeId, rec.patientDme, rec.patientDossier];
+    return candidates.some((c) => c && idSet.has(String(c).trim()));
+  };
+
+  try {
+    const [bedsSnap, roomsSnap, recordsSnap, erSnap, matSnap, queuesSnap, visitsSnap] = await Promise.all([
+      getDocs(collection(db, 'beds')),
+      getDocs(collection(db, 'rooms')),
+      getDocs(collection(db, 'inpatient_records')),
+      getDocs(collection(db, 'emergency_patients')),
+      getDocs(collection(db, 'maternity_admissions')),
+      getDocs(collection(db, 'service_queues')),
+      getDocs(query(collection(db, 'visites'), where('status', '==', 'ACTIF'))),
+    ]);
+
+    const roomsById = new Map<string, any>();
+    roomsSnap.docs.forEach((d) => {
+      const data = { id: d.id, ...(d.data() as any) };
+      if (belongsToTenant(data, tenantId)) roomsById.set(d.id, data);
+    });
+
+    const activeVisit = visitsSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .find((v) => belongsToTenant(v, tenantId) && (v.id === visiteId || v.visite_id === visiteId || matchesRecord(v)));
+    const resolvedVisiteId = String(visiteId || activeVisit?.visite_id || activeVisit?.id || '');
+
+    const emergencyDocIds = erSnap.docs
+      .filter((d) => {
+        const data = d.data() as any;
+        return belongsToTenant(data, tenantId) && data.status !== 'Sortie' && matchesRecord(data);
+      })
+      .map((d) => d.id);
+
+    const queueDocIds = queuesSnap.docs
+      .filter((d) => {
+        const data = d.data() as any;
+        const activeStatuses = ['waiting', 'waiting_triage', 'called', 'in_consultation', 'ready_for_discharge'];
+        return belongsToTenant(data, tenantId) && activeStatuses.includes(String(data.status || '')) && matchesRecord(data);
+      })
+      .map((d) => d.id);
+
+    const activeQueues = queuesSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .filter((q) => queueDocIds.includes(q.id));
+
+    const activeMatAdmissions = matSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .filter((m) => belongsToTenant(m, tenantId) && m.status !== 'Sortie/transfert' && matchesRecord(m));
+    const maternityAdmissionIds = activeMatAdmissions.map((m) => m.id);
+
+    // 1. Check occupied bed / active inpatient record FIRST
+    const occupiedBed = bedsSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .find((b) => belongsToTenant(b, tenantId) && isBedOccupe(b.status) && matchesRecord(b));
+
+    const activeInpatient = recordsSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .find((r) => {
+        if (!belongsToTenant(r, tenantId)) return false;
+        const st = String(r.statut || r.status || '').toUpperCase();
+        const isActive = st === 'ADMITTED' || st === 'EN_COURS' || st === 'ACTIVE';
+        return isActive && (matchesRecord(r) || (occupiedBed && r.bedId === occupiedBed.id));
+      });
+
+    if (occupiedBed || activeInpatient) {
+      const roomDoc = occupiedBed?.roomId
+        ? roomsById.get(occupiedBed.roomId)
+        : activeInpatient?.roomId
+        ? roomsById.get(activeInpatient.roomId)
+        : undefined;
+      const roomName = String(roomDoc?.name || occupiedBed?.roomName || activeInpatient?.roomName || 'Chambre').trim();
+      const bedName = String(occupiedBed?.name || activeInpatient?.bedName || 'Lit').trim();
+      const isMaternityBed = occupiedBed?.category === 'materniter' || activeMatAdmissions.length > 0;
+      const serviceLabel = isMaternityBed ? 'Maternité' : 'Hospitalisation';
+      return {
+        stage: isMaternityBed ? 'MATERNITE' : 'HOSPITALISATION',
+        serviceLabel,
+        fullLocationLabel: `${serviceLabel}, ${roomName} / ${bedName}`,
+        visiteId: resolvedVisiteId || activeInpatient?.visite_id || occupiedBed?.visite_id || undefined,
+        isHospitalized: true,
+        bedId: occupiedBed?.id || activeInpatient?.bedId,
+        bedName,
+        roomName,
+        inpatientRecordId: activeInpatient?.id || occupiedBed?.currentRecordId,
+        inpatientRecord: activeInpatient || undefined,
+        bedDoc: occupiedBed || undefined,
+        roomDoc: roomDoc || undefined,
+        emergencyDocIds,
+        queueDocIds,
+        maternityAdmissionIds,
+      };
+    }
+
+    // 2. Check Maternité Salle d'Accouchement admission
+    if (activeMatAdmissions.length > 0) {
+      const mat = activeMatAdmissions[0];
+      return {
+        stage: 'MATERNITE',
+        serviceLabel: 'Maternité',
+        fullLocationLabel: mat.bedName ? `Maternité, Salle d'Accouchement (${mat.bedName})` : "Maternité (Salle d'Accouchement)",
+        visiteId: resolvedVisiteId || mat.visite_id || undefined,
+        isHospitalized: Boolean(mat.bedId),
+        bedId: mat.bedId || undefined,
+        bedName: mat.bedName || undefined,
+        emergencyDocIds,
+        queueDocIds,
+        maternityAdmissionIds,
+      };
+    }
+
+    // 3. Check Urgences
+    const isInVisiteUrgences = Boolean(
+      activeVisit && activeVisit.inUrgencesQueue === true && activeVisit.urgencesStatus !== 'Sortie'
+    );
+    if (emergencyDocIds.length > 0 || isInVisiteUrgences) {
+      return {
+        stage: 'URGENCES',
+        serviceLabel: 'Urgences',
+        fullLocationLabel: 'Urgences',
+        visiteId: resolvedVisiteId || undefined,
+        isHospitalized: false,
+        emergencyDocIds,
+        queueDocIds,
+        maternityAdmissionIds,
+      };
+    }
+
+    // 4. Check active service_queues
+    if (activeQueues.length > 0) {
+      const q0 = activeQueues[0];
+      const srv = String(q0.service || q0.queueName || q0.speciality || 'Consultation');
+      const stage = mapServiceNameToStage(srv);
+      return {
+        stage,
+        serviceLabel: formatStageDisplayName(stage),
+        fullLocationLabel: srv,
+        visiteId: resolvedVisiteId || q0.visite_id || undefined,
+        isHospitalized: false,
+        emergencyDocIds,
+        queueDocIds,
+        maternityAdmissionIds,
+      };
+    }
+
+    // 5. Fallback to active visite.service_actuel
+    if (activeVisit && activeVisit.service_actuel && activeVisit.service_actuel !== 'SORTI') {
+      const stage = mapServiceNameToStage(activeVisit.service_actuel);
+      const label = formatStageDisplayName(stage);
+      return {
+        stage,
+        serviceLabel: label,
+        fullLocationLabel: activeVisit.locationBadge || label,
+        visiteId: resolvedVisiteId || undefined,
+        isHospitalized: stage === 'HOSPITALISATION',
+        emergencyDocIds,
+        queueDocIds,
+        maternityAdmissionIds,
+      };
+    }
+
+    return null;
+  } catch (err) {
+    console.warn('detectPatientActiveLocation warning:', err);
+    return null;
+  }
+}
+
+/**
+ * Executes an atomic single-location transfer of a patient from their current service
+ * to `targetStage`:
+ * - Locks & preserves accrued Hospitalisation pro-rata stay fees on Caisse, closes
+ *   `inpatient_records` (`statut = 'TERMINE'`), and resets assigned bed to `LIBRE`.
+ * - Evicts the patient from all prior service queues / Urgences / Maternité lists.
+ * - Atomically sets `visites.service_actuel = targetStage` under the SAME `visite_id`.
+ * - Activates the patient in the destination service queue / Urgences list.
+ */
+export async function executeAtomicPatientTransfer(params: {
+  tenantId: string;
+  patientId: string;
+  patientIds?: Array<string | undefined | null>;
+  patientName: string;
+  firstName?: string;
+  lastName?: string;
+  age?: number | string;
+  gender?: string;
+  dmeId?: string;
+  visiteId?: string;
+  targetStage: PatientLocationStage;
+  targetServiceLabel: string;
+  sourceModule?: string;
+  motif?: string;
+  vitals?: any;
+  user?: any;
+  establishment?: any;
+  detectedLocation?: DetectedActiveLocation | null;
+  createDestinationEntry?: boolean;
+}): Promise<{
+  visiteId: string;
+  closedHospitalisation: boolean;
+  freedBedId?: string;
+  lockedStayAmount?: number;
+}> {
+  const {
+    tenantId,
+    patientId,
+    patientName,
+    firstName = '',
+    lastName = '',
+    age = 30,
+    gender = 'M',
+    dmeId,
+    targetStage,
+    targetServiceLabel,
+    sourceModule = 'Transfert',
+    motif,
+    vitals,
+    user,
+    establishment,
+    createDestinationEntry = true,
+  } = params;
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const dateStr = now.toLocaleDateString('fr-FR');
+  const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+  const detected =
+    params.detectedLocation !== undefined
+      ? params.detectedLocation
+      : await detectPatientActiveLocation({
+          tenantId,
+          patientIds: [patientId, dmeId, ...(params.patientIds || [])],
+          visiteId: params.visiteId,
+        });
+
+  const resolvedVisiteId = String(params.visiteId || detected?.visiteId || '');
+  let closedHospitalisation = false;
+  let freedBedId: string | undefined;
+  let lockedStayAmount: number | undefined;
+
+  // 1. If currently hospitalized (and transferring OUT of Hospitalisation), lock accrued stay fees first
+  if (detected?.isHospitalized && targetStage !== 'HOSPITALISATION') {
+    const rec = detected.inpatientRecord;
+    const bed = detected.bedDoc;
+    const room = detected.roomDoc;
+    const resolvedDailyRate = Number(
+      rec?.dailyRate ?? rec?.tarifJournalier ?? resolveBedEffectiveRate(bed, room) ?? 0
+    );
+
+    let lockedDays = 1;
+    let totalHospitalizationFee = 0;
+
+    if (rec) {
+      try {
+        const synced = await syncInpatientProRataBilling({
+          record: {
+            ...rec,
+            visite_id: rec.visite_id || resolvedVisiteId || '',
+            dailyRate: resolvedDailyRate,
+            tarifJournalier: resolvedDailyRate,
+          },
+          user,
+          establishment,
+          endDate: now,
+          isFinalLock: true,
+        });
+        lockedDays = synced.days;
+        totalHospitalizationFee = synced.totalAmount;
+        lockedStayAmount = synced.totalAmount;
+      } catch (billErr) {
+        console.warn('Pro-rata stay lock warning during transfer:', billErr);
+      }
+    }
+
+    const closeBatch = writeBatch(db);
+    let closeOps = 0;
+
+    if (detected.inpatientRecordId) {
+      closeBatch.update(doc(db, 'inpatient_records', detected.inpatientRecordId), sanitizeData({
+        status: 'discharged',
+        statut: 'TERMINE',
+        date_sortie: nowIso,
+        dischargeDate: nowIso,
+        dischargeTime: timeStr,
+        dischargeReason: `Transfert atomique vers ${targetServiceLabel}`,
+        finalDaysLocked: true,
+        lockedDays,
+        totalHospitalizationFee,
+        transferredTo: targetStage,
+        updatedAt: nowIso,
+        lastUpdated: nowIso,
+      }));
+      closeOps += 1;
+      closedHospitalisation = true;
+    }
+
+    if (detected.bedId) {
+      closeBatch.update(doc(db, 'beds', detected.bedId), sanitizeData({
+        status: 'LIBRE',
+        patientId: null,
+        currentPatientId: null,
+        patientName: null,
+        currentPatientName: null,
+        patientAge: null,
+        patientGender: null,
+        patientDossier: null,
+        currentRecordId: null,
+        admissionId: null,
+        admissionDate: null,
+        admissionTime: null,
+        admittedAt: null,
+        visite_id: null,
+        lastUpdated: nowIso,
+      }));
+      closeOps += 1;
+      freedBedId = detected.bedId;
+      offlineDb.chambres_lits
+        .update(detected.bedId, { statut: 'LIBRE', patient_id: null, updated_at: nowIso } as any)
+        .catch(() => {});
+    }
+
+    // Update patient profile doc if it exists
+    try {
+      const pRef = doc(db, 'patients', patientId);
+      const pSnap = await getDoc(pRef);
+      if (pSnap.exists()) {
+        closeBatch.update(pRef, sanitizeData({
+          hospitalizationStatus: 'sorti',
+          status: targetStage === 'URGENCES' ? 'emergency' : 'en_cours',
+          attente_module: targetServiceLabel,
+          service_actuel: targetStage,
+          admittedBedId: null,
+          admittedBedName: null,
+          admittedRoomName: null,
+          admittedWardName: null,
+          lastUpdated: nowIso,
+        }));
+        closeOps += 1;
+      }
+    } catch {
+      // ignore if patient doc ID differs from DME
+    }
+
+    if (closeOps > 0) {
+      await closeBatch.commit();
+    }
+  }
+
+  // 2. Evict from ALL previous queues / ER / Maternité & atomically update canonical visite + destination
+  const batch = writeBatch(db);
+  let ops = 0;
+
+  if (detected?.queueDocIds?.length) {
+    detected.queueDocIds.forEach((qId) => {
+      batch.update(doc(db, 'service_queues', qId), {
+        status: 'reoriented',
+        transferredTo: targetStage,
+        transferredAt: nowIso,
+      });
+      ops += 1;
+    });
+  }
+
+  if (targetStage !== 'URGENCES' && detected?.emergencyDocIds?.length) {
+    detected.emergencyDocIds.forEach((erId) => {
+      batch.update(doc(db, 'emergency_patients', erId), sanitizeData({
+        status: 'Sortie',
+        discharge: {
+          date: nowIso.split('T')[0],
+          time: timeStr,
+          timestamp: nowIso,
+          professional: user?.name || sourceModule,
+          conclusion: `Transfert vers ${targetServiceLabel}`,
+          orientation: targetServiceLabel,
+        },
+        updatedAt: nowIso,
+      }));
+      ops += 1;
+    });
+  }
+
+  if (targetStage !== 'MATERNITE' && detected?.maternityAdmissionIds?.length) {
+    detected.maternityAdmissionIds.forEach((mId) => {
+      batch.update(doc(db, 'maternity_admissions', mId), sanitizeData({
+        stage: 'DISCHARGED',
+        status: 'Sortie/transfert',
+        updatedAt: nowIso,
+      }));
+      ops += 1;
+    });
+  }
+
+  // Canonical visite update (same visite_id)
+  if (resolvedVisiteId) {
+    const visitPatch: any = {
+      service_actuel: targetStage,
+      current_stage: targetStage,
+      locationBadge: targetServiceLabel,
+      inUrgencesQueue: targetStage === 'URGENCES',
+      urgencesStatus: targetStage === 'URGENCES' ? 'En attente' : 'Sortie',
+      updatedAt: nowIso,
+    };
+    if (targetStage !== 'HOSPITALISATION') {
+      visitPatch.activeBedId = null;
+    }
+    if (targetStage === 'URGENCES') {
+      visitPatch.urgencesSource = sourceModule;
+      visitPatch.urgencesMotif = motif || `Transfert depuis ${detected?.fullLocationLabel || sourceModule}`;
+      visitPatch.urgencesTransferredAt = nowIso;
+      visitPatch.urgencesTransferredBy = user?.name || sourceModule;
+      if (vitals) visitPatch.urgencesVitals = vitals;
+    }
+    batch.set(
+      doc(db, 'visites', resolvedVisiteId),
+      sanitizeData(stampTenantData(visitPatch, user, establishment)),
+      { merge: true }
+    );
+    ops += 1;
+
+    offlineDb.visites
+      .update(resolvedVisiteId, {
+        service_actuel: targetStage,
+        updated_at: nowIso,
+      } as any)
+      .catch(() => {});
+  }
+
+  // Destination activation under same visite_id
+  if (createDestinationEntry) {
+    if (targetStage === 'URGENCES' && !resolvedVisiteId) {
+      const erRef = doc(collection(db, 'emergency_patients'));
+      const parts = patientName.trim().split(/\s+/);
+      batch.set(erRef, sanitizeData(stampTenantData({
+        id: erRef.id,
+        visite_id: resolvedVisiteId || '',
+        patientId,
+        patientDme: dmeId || patientId,
+        firstName: firstName || parts.slice(1).join(' '),
+        lastName: lastName || parts[0] || patientName,
+        patientName,
+        age: Number(age) || 30,
+        gender: gender || 'M',
+        arrivalDate: nowIso.split('T')[0],
+        arrivalTime: timeStr,
+        arrivalTimestamp: nowIso,
+        arrivalMotif: motif || `Transfert depuis ${detected?.fullLocationLabel || sourceModule}`,
+        orientationSource: detected?.serviceLabel || sourceModule,
+        status: 'En attente',
+        vitals: Array.isArray(vitals) ? vitals : vitals ? [{ ...vitals, id: `vit_${Date.now()}`, timestamp: nowIso, date: nowIso.split('T')[0], time: timeStr, measuredBy: user?.name || sourceModule }] : [],
+      }, user, establishment)));
+      ops += 1;
+    } else if (targetStage === 'CONSULTATION' || targetStage === 'MATERNITE' || targetStage === 'SOINS') {
+      const qRef = doc(collection(db, 'service_queues'));
+      const parts = patientName.trim().split(/\s+/);
+      batch.set(qRef, sanitizeData(stampTenantData({
+        id: qRef.id,
+        visite_id: resolvedVisiteId || '',
+        patientId,
+        dmeId: dmeId || patientId,
+        firstName: firstName || parts.slice(1).join(' '),
+        lastName: lastName || parts[0] || patientName,
+        age: Number(age) || 0,
+        gender: gender || 'M',
+        time: timeStr,
+        date: dateStr,
+        motif: motif || `Transfert depuis ${detected?.fullLocationLabel || sourceModule}`,
+        speciality: targetServiceLabel,
+        queueName: targetServiceLabel,
+        service: targetServiceLabel,
+        status: 'waiting',
+        priority: 'normal',
+        vitals: vitals || {},
+        createdAt: nowIso,
+      }, user, establishment)));
+      ops += 1;
+    }
+  }
+
+  // Audit trail
+  batch.set(doc(collection(db, 'audit_logs')), sanitizeData(stampTenantData({
+    user: user?.name || user?.username || sourceModule,
+    role: user?.role || sourceModule,
+    date: dateStr,
+    time: timeStr,
+    timestamp: nowIso,
+    action: `Transfert atomique : ${patientName} (${detected?.fullLocationLabel || sourceModule} → ${targetServiceLabel})`,
+    details: {
+      patientId,
+      visiteId: resolvedVisiteId,
+      from: detected?.fullLocationLabel || sourceModule,
+      to: targetServiceLabel,
+      closedHospitalisation,
+      freedBedId,
+      lockedStayAmount,
+    },
+    module: sourceModule,
+  }, user, establishment)));
+  ops += 1;
+
+  if (ops > 0) {
+    await batch.commit();
+  }
+
+  return {
+    visiteId: resolvedVisiteId,
+    closedHospitalisation,
+    freedBedId,
+    lockedStayAmount,
+  };
 }

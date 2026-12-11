@@ -14,6 +14,12 @@ import {
   formatBedPricingOptionLabel,
   syncInpatientProRataBilling,
 } from '../../src/utils/hospitalisation';
+import {
+  atomicSyncPatientTransferToHospitalisation,
+  detectPatientActiveLocation,
+  DetectedActiveLocation,
+} from '../../src/utils/patientAtomicity';
+import { TransferConfirmationModal } from './TransferConfirmationModal';
 
 export interface UniversalHospitalisationPatient {
   id: string;
@@ -24,6 +30,7 @@ export interface UniversalHospitalisationPatient {
   gender?: string;
   dossier?: string;
   motif?: string;
+  visite_id?: string;
 }
 
 interface UniversalHospitalisationModalProps {
@@ -58,6 +65,10 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
   const [priority, setPriority] = useState<'Normal' | 'Urgent' | 'Critique'>('Normal');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingTransferConfirm, setPendingTransferConfirm] = useState<{
+    detected: DetectedActiveLocation;
+    targetLabel: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -123,19 +134,8 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
     `${patient.lastName || ''} ${patient.firstName || ''}`.trim() ||
     'Patient';
 
-  const handleConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (activeCollision) {
-      const msg = `❌ Ce patient est déjà hospitalisé (${activeCollision.locationLabel}).`;
-      setErrorMsg(msg);
-      alert(msg);
-      return;
-    }
-    if (!selectedBedId) {
-      setErrorMsg('Veuillez sélectionner un lit libre.');
-      return;
-    }
-
+  const executeHospitalisationAdmission = async (detected?: DetectedActiveLocation | null) => {
+    if (!patient || !selectedBedId) return;
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
@@ -157,6 +157,7 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
       const roomTypeLabel = resolveRoomTypeLabel(roomType, roomObj?.roomTypeLabel || bedData.roomTypeLabel);
       const equipements = (roomObj?.equipements && roomObj.equipements.length > 0) ? roomObj.equipements : (bedData.equipements || []);
       const dailyRate = resolveBedEffectiveRate(bedData, roomObj);
+      const resolvedVisiteId = patient.visite_id || detected?.visiteId || '';
 
       const now = new Date();
       const nowIso = now.toISOString();
@@ -166,11 +167,15 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
 
       const batch = writeBatch(db);
 
-      // 1. Update Bed to OCCUPÉ with admission timestamp & locked room tier
+      // 1. Update Bed to OCCUPÉ with admission timestamp, visite_id & locked room tier
       batch.update(bedRef, sanitizeData({
         status: 'OCCUPÉ',
         patientId: patient.id,
+        currentPatientId: patient.id,
         patientName: patientFullName,
+        currentPatientName: patientFullName,
+        currentRecordId: recordId,
+        visite_id: resolvedVisiteId,
         patientAge: Number(patient.age) || 35,
         patientGender: patient.gender || 'M',
         patientDossier: patient.dossier || patient.id,
@@ -192,9 +197,10 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         lastUpdated: nowIso
       }));
 
-      // 2. Create active Inpatient Record with locked daily rate
+      // 2. Create active Inpatient Record with locked daily rate & visite_id
       const inpatientPayload = {
         id: recordId,
+        visite_id: resolvedVisiteId,
         patientId: patient.id,
         patientName: patientFullName,
         patientAge: Number(patient.age) || 35,
@@ -220,6 +226,7 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         origin: sourceModule,
         priority,
         status: 'admitted',
+        statut: 'EN_COURS',
         careCharges: 0,
         createdAt: nowIso,
         lastUpdated: nowIso
@@ -234,6 +241,7 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
           hospitalizationStatus: 'en_cours',
           status: 'hospitalized',
           attente_module: 'Hospitalisation',
+          service_actuel: 'HOSPITALISATION',
           admittedBedId: bedData.id,
           admittedBedName: bedData.name,
           admittedRoomName: roomName,
@@ -251,13 +259,26 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
         time: admTime,
         timestamp: nowIso,
         action: `Hospitalisation depuis ${sourceModule} — ${patientFullName} -> ${roomName} / ${bedData.name}`,
-        details: { patientId: patient.id, bedId: bedData.id, dailyRate, sourceModule },
+        details: { patientId: patient.id, visiteId: resolvedVisiteId, bedId: bedData.id, dailyRate, sourceModule },
         module: sourceModule
       }, user, establishment)));
 
       await batch.commit();
 
-      // 5. Immediately initialize Day 1 Pro-Rata Inpatient Billing line in Caisse folio
+      // 5. Enforce Single-Location Atomicity: update visite.service_actuel = 'HOSPITALISATION' & evict from Urgences/Queues/Maternité
+      await atomicSyncPatientTransferToHospitalisation({
+        tenantId: activeTenantId,
+        visite_id: resolvedVisiteId || undefined,
+        patientId: patient.id,
+        patientName: patientFullName,
+        bedId: bedData.id,
+        roomName,
+        bedName: bedData.name,
+        user,
+        establishment,
+      });
+
+      // 6. Immediately initialize Day 1 Pro-Rata Inpatient Billing line in Caisse folio
       syncInpatientProRataBilling({
         record: inpatientPayload,
         user,
@@ -274,12 +295,50 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
           type: 'success'
         }
       }));
+      setPendingTransferConfirm(null);
       onClose();
     } catch (err: any) {
       console.error('UniversalHospitalisationModal error:', err);
       setErrorMsg(err?.message || "Erreur lors de l'hospitalisation du patient.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (activeCollision) {
+      const msg = `❌ Ce patient est déjà hospitalisé (${activeCollision.locationLabel}).`;
+      setErrorMsg(msg);
+      alert(msg);
+      return;
+    }
+    if (!selectedBedId) {
+      setErrorMsg('Veuillez sélectionner un lit libre.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const detected = await detectPatientActiveLocation({
+        tenantId: activeTenantId,
+        patientIds: [patient.id, patient.dossier],
+        visiteId: patient.visite_id,
+      });
+      const chosenBed = beds.find((b) => b.id === selectedBedId);
+      const chosenRoom = rooms.find((r) => r.id === chosenBed?.roomId);
+      const targetLabel = `Hospitalisation${chosenRoom?.name || chosenBed?.name ? `, ${chosenRoom?.name || 'Chambre'} / ${chosenBed?.name || 'Lit'}` : ''}`;
+
+      if (detected && detected.stage !== 'HOSPITALISATION' && detected.stage !== 'SORTI') {
+        setPendingTransferConfirm({ detected, targetLabel });
+        setIsSubmitting(false);
+        return;
+      }
+      setIsSubmitting(false);
+      await executeHospitalisationAdmission(detected);
+    } catch (err) {
+      setIsSubmitting(false);
+      await executeHospitalisationAdmission(null);
     }
   };
 
@@ -464,6 +523,19 @@ export const UniversalHospitalisationModal: React.FC<UniversalHospitalisationMod
           </div>
         </form>
       </div>
+
+      <TransferConfirmationModal
+        isOpen={Boolean(pendingTransferConfirm)}
+        patientName={patientFullName}
+        currentLocationLabel={pendingTransferConfirm?.detected.fullLocationLabel || sourceModule}
+        targetServiceLabel={pendingTransferConfirm?.targetLabel || 'Hospitalisation'}
+        isHospitalized={Boolean(pendingTransferConfirm?.detected.isHospitalized)}
+        isConfirming={isSubmitting}
+        onCancel={() => {
+          if (!isSubmitting) setPendingTransferConfirm(null);
+        }}
+        onConfirm={() => executeHospitalisationAdmission(pendingTransferConfirm?.detected || null)}
+      />
     </div>
   );
 };

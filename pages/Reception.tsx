@@ -68,6 +68,13 @@ import {
   normalizeToPartnerModuleCode,
   propagatePatientPartnerToActiveCycle,
 } from '../src/utils/partenairesEngine';
+import {
+  detectPatientActiveLocation,
+  DetectedActiveLocation,
+  executeAtomicPatientTransfer,
+  mapServiceNameToStage,
+} from '../src/utils/patientAtomicity';
+import { TransferConfirmationModal } from '../components/common/TransferConfirmationModal';
 
 interface ReceptionProps {
   user?: UserType;
@@ -6717,10 +6724,53 @@ const Reception: React.FC<ReceptionProps> = ({
                   disabled={isReroutingDirect || !canSubmitReroute}
                   onClick={async () => {
                     if (!activeCycleLockModal || !selectedSrv) return;
+                    const targetVisit = activeCycleLockModal.visit;
+                    const pt = activeCycleLockModal.patient;
+                    const targetStage = mapServiceNameToStage(selectedSrv.name);
+
+                    // Check if patient is currently registered in another active clinical service
+                    if (!(activeCycleLockModal as any).transferConfirmed) {
+                      setIsReroutingDirect(true);
+                      const detected = await detectPatientActiveLocation({
+                        tenantId: activeTenantId,
+                        patientIds: [pt.id, pt.patientId, (pt as any).dmeId],
+                        visiteId: targetVisit.visite_id,
+                      });
+                      setIsReroutingDirect(false);
+                      if (detected && detected.stage !== 'ACCUEIL' && detected.stage !== 'SORTI') {
+                        setActiveCycleLockModal({
+                          ...activeCycleLockModal,
+                          pendingTransferDetected: detected,
+                          pendingTransferTargetLabel: selectedSrv.name,
+                        } as any);
+                        return;
+                      }
+                    }
+
                     setIsReroutingDirect(true);
                     try {
-                      const targetVisit = activeCycleLockModal.visit;
-                      const pt = activeCycleLockModal.patient;
+                      // Evict previous active location / close hospitalisation & lock stay fees if applicable
+                      const pendingDetected = (activeCycleLockModal as any).pendingTransferDetected as DetectedActiveLocation | undefined;
+                      await executeAtomicPatientTransfer({
+                        tenantId: activeTenantId,
+                        patientId: pt.patientId || pt.id,
+                        patientIds: [pt.id, pt.patientId, (pt as any).dmeId],
+                        patientName: `${pt.lastName || ''} ${pt.firstName || ''}`.trim() || 'Patient',
+                        firstName: pt.firstName || '',
+                        lastName: pt.lastName || '',
+                        age: pt.age,
+                        gender: pt.gender,
+                        dmeId: (pt as any).dmeId || pt.id,
+                        visiteId: targetVisit.visite_id,
+                        targetStage,
+                        targetServiceLabel: selectedSrv.name,
+                        sourceModule: 'Accueil',
+                        detectedLocation: pendingDetected,
+                        user,
+                        establishment,
+                        createDestinationEntry: targetStage === 'URGENCES',
+                      });
+
                       const now = new Date();
                       const nowIso = now.toISOString();
                       const chosenList = rerouteSubMotifsSelected.length > 0
@@ -6742,26 +6792,28 @@ const Reception: React.FC<ReceptionProps> = ({
                         visiteId: targetVisit.visite_id,
                         destination: destMeta,
                       });
-                      await setDoc(queueDocRef, sanitizeData(stampTenantData({
-                        id: queueDocRef.id,
-                        patientId: pt.patientId || pt.id,
-                        dmeId: (pt as any).dmeId || pt.id,
-                        firstName: pt.firstName || '',
-                        lastName: pt.lastName || '',
-                        age: pt.age || 0,
-                        gender: pt.gender || 'M',
-                        visite_id: targetVisit.visite_id,
-                        service: selectedSrv.name,
-                        speciality: chosenList[0]?.speciality || selectedSrv.name,
-                        queueName: chosenList[0]?.queueName || selectedSrv.name,
-                        motif: combinedLabel,
-                        motifLabel: combinedLabel,
-                        acte_id: chosenList[0]?.actId || chosenList[0]?.id || '',
-                        status: 'waiting',
-                        time: now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-                        date: now.toLocaleDateString('fr-FR'),
-                        createdAt: nowIso,
-                      }, user, establishment)));
+                      if (targetStage !== 'URGENCES') {
+                        await setDoc(queueDocRef, sanitizeData(stampTenantData({
+                          id: queueDocRef.id,
+                          patientId: pt.patientId || pt.id,
+                          dmeId: (pt as any).dmeId || pt.id,
+                          firstName: pt.firstName || '',
+                          lastName: pt.lastName || '',
+                          age: pt.age || 0,
+                          gender: pt.gender || 'M',
+                          visite_id: targetVisit.visite_id,
+                          service: selectedSrv.name,
+                          speciality: chosenList[0]?.speciality || selectedSrv.name,
+                          queueName: chosenList[0]?.queueName || selectedSrv.name,
+                          motif: combinedLabel,
+                          motifLabel: combinedLabel,
+                          acte_id: chosenList[0]?.actId || chosenList[0]?.id || '',
+                          status: 'waiting',
+                          time: now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+                          date: now.toLocaleDateString('fr-FR'),
+                          createdAt: nowIso,
+                        }, user, establishment)));
+                      }
 
                       // Generate Caisse payment_requests for paid sub-services under the existing visite_id
                       const paidItems = chosenList.filter((m: any) => Number(m.fee || 0) > 0);
@@ -6921,6 +6973,35 @@ const Reception: React.FC<ReceptionProps> = ({
           </div>
         </div>
       )}
+      <TransferConfirmationModal
+        isOpen={Boolean((activeCycleLockModal as any)?.pendingTransferDetected && !(activeCycleLockModal as any)?.transferConfirmed)}
+        patientName={
+          activeCycleLockModal
+            ? `${activeCycleLockModal.patient.lastName || ''} ${activeCycleLockModal.patient.firstName || ''}`.trim()
+            : 'Patient'
+        }
+        currentLocationLabel={(activeCycleLockModal as any)?.pendingTransferDetected?.fullLocationLabel || 'Service actuel'}
+        targetServiceLabel={(activeCycleLockModal as any)?.pendingTransferTargetLabel || 'Nouveau service'}
+        isHospitalized={Boolean((activeCycleLockModal as any)?.pendingTransferDetected?.isHospitalized)}
+        isConfirming={isReroutingDirect}
+        onCancel={() => {
+          if (activeCycleLockModal && !isReroutingDirect) {
+            setActiveCycleLockModal({
+              ...activeCycleLockModal,
+              pendingTransferDetected: undefined,
+              pendingTransferTargetLabel: undefined,
+            } as any);
+          }
+        }}
+        onConfirm={() => {
+          if (activeCycleLockModal) {
+            setActiveCycleLockModal({
+              ...activeCycleLockModal,
+              transferConfirmed: true,
+            } as any);
+          }
+        }}
+      />
     </div>
   );
 };

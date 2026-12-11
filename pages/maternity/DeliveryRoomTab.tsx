@@ -35,6 +35,8 @@ import {
 import { db, sanitizeData } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 import { deductConsumablesForAct } from '../../src/utils/consumablesStock';
+import { offlineDb } from '../../src/offline/offlineDb';
+import { isBedOccupe } from '../../src/utils/hospitalisation';
 import { 
   User, 
   MaternityAdmission, 
@@ -91,6 +93,7 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
   // Admission Form State
   const [admissionForm, setAdmissionForm] = useState({
     patientId: '',
+    visiteId: '',
     patientName: '',
     patientDossierNum: '',
     patientAge: '',
@@ -175,12 +178,12 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
   });
 
   // Listen to maternity admissions (strictly scoped to current hospital tenant)
-  const activeTenantId = getActiveTenantId(user);
+  const activeTenantId = getActiveTenantId(user, establishment);
   useEffect(() => {
     const q = query(collection(db, 'maternity_admissions'), orderBy('createdAt', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
       const list = snapshot.docs
-        .map(doc => ({ id: doc.id, ...doc.data() } as MaternityAdmission))
+        .map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as MaternityAdmission))
         .filter(d => belongsToTenant(d, activeTenantId));
       setAdmissions(list);
     });
@@ -217,7 +220,8 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
       setAdmissionForm(prev => ({
         ...prev,
         patientId: initialPatient.id || initialPatient.dmeId || '',
-        patientName: `${initialPatient.lastName || ''} ${initialPatient.firstName || ''}`.trim(),
+        visiteId: initialPatient.visite_id || initialPatient.visiteId || '',
+        patientName: `${initialPatient.lastName || ''} ${initialPatient.firstName || ''}`.trim() || initialPatient.patientName || '',
         patientDossierNum: initialPatient.dmeId || initialPatient.id || '',
         patientAge: initialPatient.age ? String(initialPatient.age) : '',
         motif: initialPatient.motifLabel || 'Admission Maternité / Travail'
@@ -264,10 +268,23 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
     try {
       const admissionId = `ADM-MAT-${Date.now()}`;
       const nowIso = new Date().toISOString();
+      const resolvedPatientId = admissionForm.patientId || `PAT-${Date.now()}`;
+      const resolvedVisiteId = admissionForm.visiteId || `VIS-MAT-${Date.now()}`;
+      const selectedBed = admissionForm.bedId
+        ? maternityBeds.find((b) => b.id === admissionForm.bedId || b.name === admissionForm.bedId) || null
+        : null;
+      const resolvedBedId = selectedBed?.id || (admissionForm.bedId || undefined);
+      const resolvedBedName = selectedBed?.name || undefined;
 
-      const newAdmission: MaternityAdmission = {
+      const newAdmissionPayload: any = stampTenantData({
         id: admissionId,
-        patientId: admissionForm.patientId || `PAT-${Date.now()}`,
+        hospital_id: activeTenantId,
+        patientId: resolvedPatientId,
+        patient_id: resolvedPatientId,
+        visite_id: resolvedVisiteId,
+        service_actuel: 'MATERNITE',
+        statut: 'SALLE_ACCOUCHEMENT',
+        sous_unite: 'SALLE_ACCOUCHEMENT',
         patientName: admissionForm.patientName,
         patientDossierNum: admissionForm.patientDossierNum,
         patientAge: admissionForm.patientAge,
@@ -289,9 +306,10 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
         bcf: Number(admissionForm.bcf) || 140,
         presentation: admissionForm.presentation,
         dilation: Number(admissionForm.dilation) || 3,
-        observations: `${admissionForm.observations} (Effacement: ${admissionForm.effacement}, Poche: ${admissionForm.waterBag})`,
+        observations: `${admissionForm.observations} (Effacement: ${admissionForm.effacement}, Poche: ${admissionForm.waterBag})`.trim(),
         obstetricalHistory: admissionForm.obstetricalHistory,
-        bedId: admissionForm.bedId || undefined,
+        bedId: resolvedBedId,
+        bedName: resolvedBedName,
         midwife: user.name || 'Sage-femme',
         midwifeId: user.id || '',
         practitionerId: user.id || '',
@@ -299,23 +317,72 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
         practitionerRole: user.role || 'SAGE_FEMME',
         createdAt: nowIso,
         updatedAt: nowIso
-      };
+      }, user, establishment);
 
-      await setDoc(doc(db, 'maternity_admissions', admissionId), sanitizeData(newAdmission));
+      // 1. Optimistic local state + IndexedDB sync so the patient appears immediately in Salle d'Accouchement
+      setAdmissions((prev) => [newAdmissionPayload as MaternityAdmission, ...prev.filter((a) => a.id !== admissionId)]);
+      if (statusFilter !== 'ALL' && statusFilter !== 'En travail') {
+        setStatusFilter('ALL');
+      }
 
-      // If a bed was assigned, update bed status
-      if (admissionForm.bedId) {
-        await updateDoc(doc(db, 'beds', admissionForm.bedId), sanitizeData({
-          status: 'OCCUPIED',
-          patientId: newAdmission.patientId,
-          patientName: newAdmission.patientName
-        }));
+      offlineDb.visites
+        .put({
+          id: resolvedVisiteId,
+          hospital_id: activeTenantId,
+          patient_id: resolvedPatientId,
+          patient_nom: admissionForm.patientName,
+          service_actuel: 'MATERNITE',
+          statut: 'ACTIF',
+          sous_unite: 'SALLE_ACCOUCHEMENT',
+          maternity_admission_id: admissionId,
+          updated_at: nowIso,
+        } as any)
+        .catch(() => {});
+
+      // 2. Persist to Firestore with strict tenant stamp
+      await setDoc(doc(db, 'maternity_admissions', admissionId), sanitizeData(newAdmissionPayload));
+
+      // 3. Synchronize active visit record if present
+      if (admissionForm.visiteId) {
+        await setDoc(
+          doc(db, 'visites', admissionForm.visiteId),
+          sanitizeData(
+            stampTenantData(
+              {
+                service_actuel: 'MATERNITE',
+                current_stage: 'MATERNITE',
+                sous_unite: 'SALLE_ACCOUCHEMENT',
+                statut_maternite: 'SALLE_ACCOUCHEMENT',
+                maternity_admission_id: admissionId,
+                updatedAt: nowIso,
+              },
+              user,
+              establishment
+            )
+          ),
+          { merge: true }
+        ).catch(() => {});
+      }
+
+      // 4. If a real maternity bed document was assigned, update its status safely by document ID
+      if (selectedBed?.id) {
+        await updateDoc(doc(db, 'beds', selectedBed.id), sanitizeData({
+          status: 'OCCUPE',
+          patientId: resolvedPatientId,
+          currentPatientId: resolvedPatientId,
+          patientName: newAdmissionPayload.patientName,
+          currentPatientName: newAdmissionPayload.patientName,
+          visite_id: resolvedVisiteId,
+          updatedAt: nowIso
+        })).catch((bedErr) => {
+          console.warn('Bed update warning during maternity admission:', bedErr);
+        });
       }
 
       setShowAdmissionModal(false);
       if (onClearInitialPatient) onClearInitialPatient();
       window.dispatchEvent(new CustomEvent('app-notification', {
-        detail: `Patiente ${newAdmission.patientName} admise en salle d'accouchement.`
+        detail: `Patiente ${newAdmissionPayload.patientName} admise en salle d'accouchement.`
       }));
     } catch (err) {
       console.error('Erreur enregistrement admission:', err);
@@ -385,7 +452,9 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
         immediateDisposition: 'Suites immédiates Maternité',
         createdAt: nowIso
       };
-      await setDoc(doc(db, 'maternity_deliveries', deliveryId), sanitizeData(deliveryDoc));
+      const stampedDelivery = stampTenantData(deliveryDoc, user, establishment);
+      await setDoc(doc(db, 'maternity_deliveries', deliveryId), sanitizeData(stampedDelivery));
+      setDeliveries((prev) => [stampedDelivery as MaternityDelivery, ...prev.filter((d) => d.id !== deliveryId)]);
       deductConsumablesForAct({
         actName: deliveryForm.deliveryMode || 'Accouchement',
         user,
@@ -420,7 +489,9 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
         practitionerName: deliveryForm.attendedBy || user.name || 'Sage-femme',
         createdAt: nowIso
       };
-      await setDoc(doc(db, 'newborns', newbornId), sanitizeData(newbornDoc));
+      const stampedNewborn = stampTenantData(newbornDoc, user, establishment);
+      await setDoc(doc(db, 'newborns', newbornId), sanitizeData(stampedNewborn));
+      setNewborns((prev) => [stampedNewborn as NewbornRecord, ...prev.filter((n) => n.id !== newbornId)]);
 
       // 3. Update Admission Stage & Status
       await updateDoc(doc(db, 'maternity_admissions', selectedAdmission.id), sanitizeData({
@@ -518,13 +589,19 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
           updatedAt: nowIso
         }));
 
-        // Free bed if occupied
+        // Free bed if occupied (resolve by ID or name safely)
         if (target.bedId) {
-          await updateDoc(doc(db, 'beds', target.bedId), sanitizeData({
-            status: 'AVAILABLE',
+          const matchedBed = maternityBeds.find((b) => b.id === target.bedId || b.name === target.bedId);
+          const bedDocId = matchedBed?.id || target.bedId;
+          await updateDoc(doc(db, 'beds', bedDocId), sanitizeData({
+            status: 'LIBRE',
             patientId: null,
-            patientName: null
-          }));
+            currentPatientId: null,
+            patientName: null,
+            currentPatientName: null,
+            visite_id: null,
+            updatedAt: nowIso
+          })).catch(() => {});
         }
       }
 
@@ -581,6 +658,7 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
             onClick={() => {
               setAdmissionForm({
                 patientId: '',
+                visiteId: '',
                 patientName: '',
                 patientDossierNum: '',
                 patientAge: '',
@@ -700,7 +778,7 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
 
                     <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md">
                       <BedDouble size={13} className="text-slate-400" />
-                      {adm.bedId || 'Lit non assigné'}
+                      {(adm as any).bedName || maternityBeds.find((b) => b.id === adm.bedId)?.name || adm.bedId || 'Lit non assigné'}
                     </span>
                   </div>
 
@@ -846,8 +924,9 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
                           setAdmissionForm({
                             ...admissionForm,
                             patientId: p.id,
+                            visiteId: p.visite_id || p.activeVisiteId || '',
                             patientName: `${p.lastName} ${p.firstName}`,
-                            patientDossierNum: p.id,
+                            patientDossierNum: p.dmeId || p.id,
                             patientAge: p.age ? String(p.age) : ''
                           });
                           setPatientSearchResults([]);
@@ -937,8 +1016,8 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
                 >
                   <option value="">-- Assigner un lit plus tard --</option>
                   {maternityBeds.map(b => (
-                    <option key={b.id} value={b.name || b.id}>
-                      {b.name} ({b.status === 'OCCUPIED' ? 'Occupé' : 'Libre'})
+                    <option key={b.id} value={b.id} disabled={isBedOccupe(b.status)}>
+                      {b.name} ({isBedOccupe(b.status) ? 'Occupé' : 'Libre'})
                     </option>
                   ))}
                 </select>

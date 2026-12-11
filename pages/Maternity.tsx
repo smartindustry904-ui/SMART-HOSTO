@@ -17,7 +17,8 @@ import {
   History, 
   ArrowRight,
   ShieldCheck,
-  AlertTriangle
+  AlertTriangle,
+  X
 } from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
 import { 
@@ -50,7 +51,9 @@ import { DeliveryRoomTab } from './maternity/DeliveryRoomTab';
 import { ObstetricalHistoryTab } from './maternity/ObstetricalHistoryTab';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { LiveLabResultsPanel } from '../components/common/ClinicalFeedbackPanels';
-import { isBedLibre } from '../src/utils/hospitalisation';
+import { isBedLibre, resolveBedEffectiveRate, syncInpatientProRataBilling } from '../src/utils/hospitalisation';
+import { atomicSyncPatientTransferToHospitalisation } from '../src/utils/patientAtomicity';
+import { TransferConfirmationModal } from '../components/common/TransferConfirmationModal';
 import Appointments from './consultation/Appointments';
 
 interface MaternityProps {
@@ -787,42 +790,75 @@ const Maternity: React.FC<MaternityProps> = ({
                 disabled={!maternityHospBedId || isMaternityHospitalizing}
                 onClick={async () => {
                   if (!maternityHospBedId || !selectedPatient) return;
+                  if (!(selectedPatient as any).__hospTransferConfirmed) {
+                    setSelectedPatient({ ...selectedPatient, __pendingHospConfirm: true } as any);
+                    return;
+                  }
                   setIsMaternityHospitalizing(true);
                   try {
                     const chosenBed = beds.find(b => b.id === maternityHospBedId);
                     const chosenRoom = rooms.find(r => r.id === chosenBed?.roomId);
+                    const dailyRate = resolveBedEffectiveRate(chosenBed as any, chosenRoom);
                     const nowIso = new Date().toISOString();
                     const fullName = `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim();
+                    const resolvedVisiteId = (selectedPatient as any).visite_id || '';
                     const inpId = `INP-${Date.now()}`;
+                    const inpatientPayload = {
+                      id: inpId,
+                      visite_id: resolvedVisiteId,
+                      patientId: selectedPatient.id,
+                      patientName: fullName,
+                      bedId: maternityHospBedId,
+                      bedName: chosenBed?.name || '',
+                      roomId: chosenBed?.roomId || '',
+                      roomName: chosenRoom?.name || chosenBed?.roomName || '',
+                      dailyRate,
+                      tarifJournalier: dailyRate,
+                      admissionDate: nowIso.split('T')[0],
+                      admittedAt: nowIso,
+                      status: 'admitted',
+                      statut: 'EN_COURS',
+                      doctorName: user?.name || 'Maternité',
+                      doctorId: user?.id || '',
+                      reason: maternityHospReason,
+                      service: 'Maternité'
+                    };
                     await Promise.all([
                       setDoc(doc(db, 'beds', maternityHospBedId), sanitizeData({
                         status: 'OCCUPÉ',
                         admittedAt: nowIso,
                         patientId: selectedPatient.id,
+                        currentPatientId: selectedPatient.id,
                         patientName: fullName,
+                        currentPatientName: fullName,
+                        currentRecordId: inpId,
+                        visite_id: resolvedVisiteId,
+                        dailyRate,
+                        tarifJournalier: dailyRate,
                         admissionDate: nowIso.split('T')[0],
                         admissionTime: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
                         admissionDoctor: user?.name || 'Maternité',
                         admissionReason: maternityHospReason,
                         lastUpdated: nowIso
                       }), { merge: true }),
-                      setDoc(doc(db, 'inpatient_records', inpId), sanitizeData(stampTenantData({
-                        id: inpId,
-                        patientId: selectedPatient.id,
-                        patientName: fullName,
-                        bedId: maternityHospBedId,
-                        bedName: chosenBed?.name || '',
-                        roomId: chosenBed?.roomId || '',
-                        roomName: chosenRoom?.name || chosenBed?.roomName || '',
-                        dailyRate: Number(chosenBed?.dailyRate ?? chosenBed?.tarifJournalier ?? 0),
-                        admissionDate: nowIso,
-                        status: 'admitted',
-                        doctorName: user?.name || 'Maternité',
-                        doctorId: user?.id || '',
-                        reason: maternityHospReason,
-                        service: 'Maternité'
-                      }, user, establishment)))
+                      setDoc(doc(db, 'inpatient_records', inpId), sanitizeData(stampTenantData(inpatientPayload, user, establishment)))
                     ]);
+                    await atomicSyncPatientTransferToHospitalisation({
+                      tenantId: activeTenantId,
+                      visite_id: resolvedVisiteId || undefined,
+                      patientId: selectedPatient.id,
+                      patientName: fullName,
+                      bedId: maternityHospBedId,
+                      roomName: chosenRoom?.name || chosenBed?.roomName || 'Chambre',
+                      bedName: chosenBed?.name || 'Lit',
+                      user,
+                      establishment,
+                    });
+                    syncInpatientProRataBilling({
+                      record: inpatientPayload,
+                      user,
+                      establishment,
+                    }).catch(() => {});
                     setShowMaternityHospModal(false);
                     window.dispatchEvent(new CustomEvent('app-notification', {
                       detail: `Patiente ${fullName} hospitalisée sur ${chosenBed?.name || 'le lit sélectionné'}.`
@@ -872,6 +908,96 @@ const Maternity: React.FC<MaternityProps> = ({
           </div>
         </div>
       )}
+      <TransferConfirmationModal
+        isOpen={Boolean(showMaternityHospModal && selectedPatient && (selectedPatient as any).__pendingHospConfirm)}
+        patientName={selectedPatient ? `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim() : 'Patiente'}
+        currentLocationLabel="Maternité"
+        targetServiceLabel={`Hospitalisation${maternityHospBedId ? ` (${beds.find((b) => b.id === maternityHospBedId)?.name || 'Lit'})` : ''}`}
+        isConfirming={isMaternityHospitalizing}
+        onCancel={() => {
+          if (selectedPatient && !isMaternityHospitalizing) {
+            setSelectedPatient({ ...selectedPatient, __pendingHospConfirm: false } as any);
+          }
+        }}
+        onConfirm={async () => {
+          if (!maternityHospBedId || !selectedPatient || isMaternityHospitalizing) return;
+          setIsMaternityHospitalizing(true);
+          try {
+            const chosenBed = beds.find(b => b.id === maternityHospBedId);
+            const chosenRoom = rooms.find(r => r.id === chosenBed?.roomId);
+            const dailyRate = resolveBedEffectiveRate(chosenBed as any, chosenRoom);
+            const nowIso = new Date().toISOString();
+            const fullName = `${selectedPatient.lastName || ''} ${selectedPatient.firstName || ''}`.trim();
+            const resolvedVisiteId = (selectedPatient as any).visite_id || '';
+            const inpId = `INP-${Date.now()}`;
+            const inpatientPayload = {
+              id: inpId,
+              visite_id: resolvedVisiteId,
+              patientId: selectedPatient.id,
+              patientName: fullName,
+              bedId: maternityHospBedId,
+              bedName: chosenBed?.name || '',
+              roomId: chosenBed?.roomId || '',
+              roomName: chosenRoom?.name || chosenBed?.roomName || '',
+              dailyRate,
+              tarifJournalier: dailyRate,
+              admissionDate: nowIso.split('T')[0],
+              admittedAt: nowIso,
+              status: 'admitted',
+              statut: 'EN_COURS',
+              doctorName: user?.name || 'Maternité',
+              doctorId: user?.id || '',
+              reason: maternityHospReason,
+              service: 'Maternité'
+            };
+            await Promise.all([
+              setDoc(doc(db, 'beds', maternityHospBedId), sanitizeData({
+                status: 'OCCUPÉ',
+                admittedAt: nowIso,
+                patientId: selectedPatient.id,
+                currentPatientId: selectedPatient.id,
+                patientName: fullName,
+                currentPatientName: fullName,
+                currentRecordId: inpId,
+                visite_id: resolvedVisiteId,
+                dailyRate,
+                tarifJournalier: dailyRate,
+                admissionDate: nowIso.split('T')[0],
+                admissionTime: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+                admissionDoctor: user?.name || 'Maternité',
+                admissionReason: maternityHospReason,
+                lastUpdated: nowIso
+              }), { merge: true }),
+              setDoc(doc(db, 'inpatient_records', inpId), sanitizeData(stampTenantData(inpatientPayload, user, establishment)))
+            ]);
+            await atomicSyncPatientTransferToHospitalisation({
+              tenantId: activeTenantId,
+              visite_id: resolvedVisiteId || undefined,
+              patientId: selectedPatient.id,
+              patientName: fullName,
+              bedId: maternityHospBedId,
+              roomName: chosenRoom?.name || chosenBed?.roomName || 'Chambre',
+              bedName: chosenBed?.name || 'Lit',
+              user,
+              establishment,
+            });
+            syncInpatientProRataBilling({
+              record: inpatientPayload,
+              user,
+              establishment,
+            }).catch(() => {});
+            setSelectedPatient({ ...selectedPatient, __pendingHospConfirm: false, __hospTransferConfirmed: true } as any);
+            setShowMaternityHospModal(false);
+            window.dispatchEvent(new CustomEvent('app-notification', {
+              detail: `Patiente ${fullName} hospitalisée sur ${chosenBed?.name || 'le lit sélectionné'}.`
+            }));
+          } catch (err) {
+            console.error('Erreur hospitalisation Maternité:', err);
+          } finally {
+            setIsMaternityHospitalizing(false);
+          }
+        }}
+      />
     </div>
   );
 };
