@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { X, Search, Filter, AlertCircle, FileText, CheckCircle2, Clock, Activity, Send, Beaker, Star, Loader2 } from 'lucide-react';
 import { MedicalAct, LabExamRequest } from '../types';
 import { useSettings } from '../hooks/useSettings';
+import { getActiveTenantId, belongsToTenant } from '../src/utils/tenant';
 import { db } from '../src/firebase';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 
@@ -50,6 +51,7 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
   onSave
 }) => {
   const { establishment } = useSettings();
+  const activeTenantId = useMemo(() => getActiveTenantId(null, establishment), [establishment]);
   const currency = establishment?.currency || 'FCFA';
 
   const [motif, setMotif] = useState('');
@@ -63,10 +65,12 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    // Strict Catalog Isolation: Section Laboratoire ONLY queries Examens de Laboratoire (type === 'examen')
+    // Strict Catalog & Tenant Isolation: Section Laboratoire ONLY queries this hospital's Examens de Laboratoire (type === 'examen')
     const q = query(collection(db, 'medical_acts'), where('type', '==', 'examen'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as MedicalAct));
+      const list = snapshot.docs
+        .map(doc => ({ id: doc.id, ...doc.data() } as MedicalAct))
+        .filter(act => belongsToTenant(act, activeTenantId));
       const labActs = list.filter(act =>
         act.type === 'examen' ||
         act.servicePrincipal === 'laboratoire' ||
@@ -78,7 +82,7 @@ const LabExamRequestForm: React.FC<LabExamRequestFormProps> = ({
       setIsLoadingActs(false);
     });
     return () => unsubscribe();
-  }, []);
+  }, [activeTenantId]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedExams, setSelectedExams] = useState<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(EXAM_CATEGORIES));
