@@ -1176,7 +1176,7 @@ function getPublicBaseUrl(req?: express.Request): string {
       return `${proto}://${host}`;
     }
   }
-  return 'https://smart-hosto.onrender.com';
+  return 'https://smart-hosto-agent-1081487033814.europe-west1.run.app';
 }
 
 // ==========================================
