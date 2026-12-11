@@ -20,7 +20,11 @@ import {
   Menu, 
   X,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { Role, User as UserType, Service } from '../types';
 import { db, sanitizeData } from '../src/firebase';
@@ -149,9 +153,39 @@ interface ControlCenterProps {
   onBackToDashboard: () => void;
   currentUser: UserType | null;
   onInspectTenant?: (clinic: ClinicTenant) => void;
+  theme?: 'light' | 'dark';
+  toggleTheme?: () => void;
 }
 
-export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard, currentUser, onInspectTenant }) => {
+export const ControlCenter: React.FC<ControlCenterProps> = ({
+  onBackToDashboard,
+  currentUser,
+  onInspectTenant,
+  theme: externalTheme,
+  toggleTheme: externalToggleTheme
+}) => {
+  // Local fallback theme state if ControlCenter is ever rendered without external theme props
+  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('smarthosto_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {}
+    return 'light';
+  });
+  const effectiveTheme: 'light' | 'dark' = externalTheme ?? localTheme;
+  const isDark = effectiveTheme === 'dark';
+  const handleToggleTheme = () => {
+    if (externalToggleTheme) {
+      externalToggleTheme();
+    } else {
+      setLocalTheme(prev => {
+        const next = prev === 'light' ? 'dark' : 'light';
+        try { localStorage.setItem('smarthosto_theme', next); } catch {}
+        return next;
+      });
+    }
+  };
+
   // Navigation State: the 6 core menus of Super Admin
   const [activeMenu, setActiveMenu] = useState<'DASHBOARD' | 'USERS' | 'LICENSES' | 'FINANCES' | 'SERVICES' | 'SETTINGS'>('DASHBOARD');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -400,86 +434,191 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
     }
   ];
 
+  const activeClinicsCount = clinics.filter(c => c.status === 'ACTIVE').length;
+
   return (
-    <div className="min-h-screen bg-[#070910] text-slate-100 flex flex-col font-sans selection:bg-rose-500/30">
+    <div
+      className={`superadmin-shell ${
+        isDark ? 'superadmin-dark' : 'superadmin-light'
+      } min-h-screen flex flex-col font-sans transition-colors duration-300 selection:bg-rose-500/25 ${
+        isDark ? 'bg-[#171923] text-slate-100' : 'bg-[#f3f5fa] text-slate-900'
+      }`}
+    >
       
       {/* TOAST NOTIFICATION CONTAINER */}
       {toast && (
         <div className="fixed top-5 right-5 z-50 animate-in fade-in slide-in-from-top-4">
-          <div className={`px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 border text-xs font-bold ${
-            toast.type === 'success' 
-              ? 'bg-[#111522] border-emerald-500/40 text-emerald-300 shadow-emerald-950/50' 
-              : toast.type === 'error'
-              ? 'bg-[#111522] border-rose-500/40 text-rose-300 shadow-rose-950/50'
-              : 'bg-[#111522] border-blue-500/40 text-blue-300 shadow-blue-950/50'
+          <div className={`px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 border text-xs font-bold backdrop-blur-xl ${
+            isDark
+              ? toast.type === 'success' 
+                ? 'bg-[#232634] border-emerald-400/45 text-emerald-200 shadow-emerald-950/50' 
+                : toast.type === 'error'
+                ? 'bg-[#232634] border-rose-400/45 text-rose-200 shadow-rose-950/50'
+                : 'bg-[#232634] border-sky-400/45 text-sky-200 shadow-sky-950/50'
+              : toast.type === 'success'
+                ? 'bg-white border-emerald-300 text-emerald-800 shadow-[0_12px_28px_-6px_rgba(16,185,129,0.22)]'
+                : toast.type === 'error'
+                ? 'bg-white border-rose-300 text-rose-800 shadow-[0_12px_28px_-6px_rgba(225,29,72,0.22)]'
+                : 'bg-white border-blue-300 text-blue-800 shadow-[0_12px_28px_-6px_rgba(37,99,235,0.2)]'
           }`}>
-            {toast.type === 'success' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+            {toast.type === 'success' ? <CheckCircle2 size={15} className="shrink-0" /> : <AlertCircle size={15} className="shrink-0" />}
             <span>{toast.message}</span>
           </div>
         </div>
       )}
 
-      {/* COMPACT 3D TOP HEADER */}
-      <header className="h-14 border-b border-white/15 bg-gradient-to-b from-[#151928]/95 to-[#0c0f19]/95 shadow-[0_8px_28px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.16)] backdrop-blur-xl px-4 md:px-6 flex items-center justify-between sticky top-0 z-40">
+      {/* ELEVATED SHINY TOP COMMAND HEADER */}
+      <header
+        className={`h-16 border-b backdrop-blur-xl px-4 md:px-6 flex items-center justify-between sticky top-0 z-40 transition-colors duration-300 ${
+          isDark
+            ? 'bg-gradient-to-b from-[#252836]/95 to-[#1d202b]/95 border-white/[0.14] shadow-[0_10px_28px_-6px_rgba(0,0,0,0.55),inset_0_1px_0_0_rgba(255,255,255,0.18)]'
+            : 'bg-white/95 border-slate-200/90 shadow-[0_6px_24px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_0_#ffffff]'
+        }`}
+      >
         
         {/* Left: Branding & Cockpit Title */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-3">
           <button 
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-1.5 text-slate-400 hover:text-white"
+            className={`md:hidden p-2 rounded-xl border transition-colors cursor-pointer ${
+              isDark
+                ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/10'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
           >
             {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
           </button>
 
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 to-purple-600 border border-rose-400/40 flex items-center justify-center shadow-[0_4px_12px_rgba(225,29,72,0.4),inset_0_1px_0_0_rgba(255,255,255,0.35)]">
-            <ShieldCheck size={17} className="text-white" />
+          <button
+            type="button"
+            onClick={() => setIsSidebarCollapsed(v => !v)}
+            title={isSidebarCollapsed ? 'Déplier la barre latérale' : 'Réduire la barre latérale'}
+            className={`hidden md:flex p-2 rounded-xl border transition-all cursor-pointer ${
+              isDark
+                ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:text-white hover:bg-white/10'
+                : 'bg-slate-50/90 border-slate-200/90 text-slate-600 hover:text-slate-900 hover:bg-slate-100 shadow-2xs'
+            }`}
+          >
+            {isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+
+          <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-rose-500 via-rose-600 to-indigo-600 border border-white/30 flex items-center justify-center shadow-[0_6px_16px_rgba(225,29,72,0.38),inset_0_1px_0_0_rgba(255,255,255,0.45)] sa-keep-white shrink-0">
+            <ShieldCheck size={19} className="text-white" />
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span className="font-extrabold text-white text-sm tracking-tight">SmartHosto</span>
-            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/35">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className={`font-extrabold text-[15px] tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+              SmartHosto
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                isDark
+                  ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+            >
               Super Admin
             </span>
-            <span className="text-[11px] text-slate-400 font-semibold hidden lg:inline border-l border-white/10 pl-2.5">
+            <span
+              className={`text-xs font-semibold hidden lg:inline border-l pl-3 ${
+                isDark ? 'text-slate-300 border-white/15' : 'text-slate-500 border-slate-200'
+              }`}
+            >
               Gouvernance Commerciale & Multi-Tenant
             </span>
           </div>
         </div>
 
-        {/* Right: User Profile & Actions */}
+        {/* Right: White/Dark Theme Switcher, User Profile & Logout */}
         <div className="flex items-center gap-2.5">
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-[#161a29] border border-white/12 rounded-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></div>
-            <span className="text-xs font-bold text-slate-200">{currentUser?.name || 'Éditeur SmartHosto'}</span>
-            <span className="text-[10px] font-mono text-purple-300 font-bold">(@{currentUser?.username || 'superadmin'})</span>
+          {/* Crisp Light / Dark Mode Switcher */}
+          <button
+            type="button"
+            onClick={handleToggleTheme}
+            title={isDark ? 'Passer en Mode Clair (Blanc)' : 'Passer en Mode Sombre'}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              isDark
+                ? 'bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 border-amber-300/35 shadow-[0_4px_14px_rgba(251,191,36,0.16),inset_0_1px_0_0_rgba(255,255,255,0.18)]'
+                : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.18)] sa-keep-white'
+            }`}
+          >
+            {isDark ? <Sun size={14} className="text-amber-300" /> : <Moon size={14} className="text-sky-300" />}
+            <span className="hidden sm:inline">{isDark ? 'Mode Clair' : 'Mode Sombre'}</span>
+          </button>
+
+          <div
+            className={`hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-colors ${
+              isDark
+                ? 'bg-[#262a38] border-white/15 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15)]'
+                : 'bg-slate-50/90 border-slate-200/90 shadow-[inset_0_1px_0_0_#ffffff]'
+            }`}
+          >
+            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
+            <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>
+              {currentUser?.name || 'Éditeur SmartHosto'}
+            </span>
+            <span className={`text-[11px] font-mono font-bold ${isDark ? 'text-indigo-300' : 'text-indigo-600'}`}>
+              (@{currentUser?.username || 'superadmin'})
+            </span>
           </div>
 
           <button
+            type="button"
             onClick={onBackToDashboard}
             data-guide-title="Déconnexion Super Admin"
             data-guide-desc="Ferme la session du Centre de Contrôle multi-tenant et retourne à l'écran de connexion."
-            className="px-3 py-1.5 bg-[#181c2c] hover:bg-rose-600/25 text-slate-200 hover:text-rose-200 border border-white/15 hover:border-rose-500/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.4),inset_0_1px_0_0_rgba(255,255,255,0.14)]"
+            className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              isDark
+                ? 'bg-[#262a38] hover:bg-rose-600/30 text-slate-100 hover:text-white border-white/15 hover:border-rose-400/50 shadow-[0_4px_12px_rgba(0,0,0,0.35),inset_0_1px_0_0_rgba(255,255,255,0.14)]'
+                : 'bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-300/90 hover:border-rose-300 shadow-[0_3px_10px_rgba(15,23,42,0.06)]'
+            }`}
             title="Quitter la session d'administration"
           >
-            <LogOut size={13} /> Déconnexion
+            <LogOut size={13} />
+            <span className="hidden xs:inline">Déconnexion</span>
           </button>
         </div>
 
       </header>
 
-      {/* MAIN LAYOUT: SIDEBAR + CONTENT AREA */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* MAIN LAYOUT: ELEVATED FLOATING SIDEBAR + CRISP WORKSPACE */}
+      <div className="flex-1 flex overflow-hidden relative">
         
-        {/* LATERAL SIDEBAR NAVIGATION */}
-        <aside className={`w-60 border-r border-white/12 bg-gradient-to-b from-[#111522] to-[#0a0d16] shadow-[6px_0_24px_rgba(0,0,0,0.5)] flex flex-col justify-between shrink-0 transition-all ${
-          mobileMenuOpen ? 'fixed inset-y-14 left-0 z-40 bg-[#0b0e18] w-64' : 'hidden md:flex'
-        }`}>
+        {/* Mobile Backdrop */}
+        {mobileMenuOpen && (
+          <div
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 top-16 bg-slate-950/45 backdrop-blur-xs z-30 md:hidden"
+          />
+        )}
+
+        {/* SCULPTED FLOATING SHINY SIDEBAR NAVIGATION */}
+        <aside
+          className={`${
+            isSidebarCollapsed ? 'w-[78px]' : 'w-64'
+          } flex flex-col justify-between shrink-0 transition-all duration-300 md:my-3 md:ml-3 md:rounded-[1.4rem] border ${
+            isDark
+              ? 'bg-gradient-to-b from-[#252836] to-[#1d202b] border-white/[0.16] shadow-[0_18px_42px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.22)]'
+              : 'bg-gradient-to-b from-white to-[#f9fbff] border-slate-200/95 shadow-[0_14px_38px_-8px_rgba(15,23,42,0.13),inset_0_1px_0_0_#ffffff]'
+          } ${
+            mobileMenuOpen
+              ? 'fixed inset-y-16 left-0 z-40 w-64 rounded-none my-0 ml-0'
+              : 'hidden md:flex'
+          }`}
+        >
           
           {/* Menu Items */}
-          <div className="p-3 space-y-1 overflow-y-auto">
-            <div className="px-2.5 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
-              Navigation Plateforme
-            </div>
+          <div className="p-3 space-y-1.5 overflow-y-auto">
+            {!isSidebarCollapsed && (
+              <div
+                className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Navigation Plateforme
+              </div>
+            )}
 
             {navMenuItems.map((item) => {
               const isActive = activeMenu === item.id;
@@ -488,6 +627,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  title={isSidebarCollapsed ? item.label : undefined}
                   onClick={() => {
                     setActiveMenu(item.id);
                     setMobileMenuOpen(false);
@@ -497,21 +638,41 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
                   }}
                   data-guide-title={`Super Admin — ${item.label}`}
                   data-guide-desc={`Ouvre la section ${item.label} du Centre de Contrôle pour piloter les établissements, licences et services SaaS.`}
-                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between text-left cursor-pointer group ${
-                    isActive 
-                      ? 'bg-gradient-to-b from-rose-500 to-rose-700 text-white shadow-[0_6px_16px_rgba(225,29,72,0.4),inset_0_1px_0_0_rgba(255,255,255,0.3)] border border-rose-400/40' 
-                      : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border border-transparent hover:border-white/10'
+                  className={`w-full ${
+                    isSidebarCollapsed ? 'px-2 py-3 justify-center' : 'px-3.5 py-2.5 justify-between'
+                  } rounded-2xl text-xs font-bold transition-all flex items-center text-left cursor-pointer group ${
+                    isActive
+                      ? 'bg-gradient-to-r from-rose-600 via-rose-600 to-indigo-600 text-white shadow-[0_8px_20px_-4px_rgba(225,29,72,0.45),inset_0_1px_0_0_rgba(255,255,255,0.35)] border border-rose-400/45 sa-keep-white'
+                      : isDark
+                      ? 'text-slate-200 hover:text-white hover:bg-white/[0.08] border border-transparent hover:border-white/[0.12]'
+                      : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100/90 border border-transparent hover:border-slate-200/80'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Icon size={16} className={isActive ? 'text-white' : 'text-slate-400 group-hover:text-rose-400'} />
-                    <span>{item.label}</span>
+                  <div className={`flex items-center ${isSidebarCollapsed ? 'justify-center' : 'gap-2.5 min-w-0'}`}>
+                    <div
+                      className={`p-1.5 rounded-xl transition-colors shrink-0 ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : isDark
+                          ? 'bg-white/[0.06] text-slate-300 group-hover:text-rose-300 group-hover:bg-rose-500/15'
+                          : 'bg-slate-100 text-slate-600 group-hover:text-rose-600 group-hover:bg-rose-50'
+                      }`}
+                    >
+                      <Icon size={16} />
+                    </div>
+                    {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
                   </div>
 
-                  {item.badge && (
-                    <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-white/10 text-slate-300'
-                    }`}>
+                  {!isSidebarCollapsed && item.badge && (
+                    <span
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 ${
+                        isActive
+                          ? 'bg-white/22 text-white'
+                          : isDark
+                          ? 'bg-white/10 text-slate-200 border border-white/10'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200/80'
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   )}
@@ -520,25 +681,67 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
             })}
           </div>
 
-          {/* Bottom Card in Sidebar */}
-          <div className="p-3 border-t border-white/10">
-            <div
-              data-guide-title="Portefeuille Établissements Multi-Tenant"
-              data-guide-desc="Synthèse du nombre total d'hôpitaux/cliniques hébergés sur la plateforme avec isolation stricte des données par tenant."
-              className="p-3 bg-[#141826] border border-white/12 rounded-xl text-[11px] text-slate-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]"
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-bold text-white">Portefeuille Clients</span>
-                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/30 font-black text-rose-300 text-[10px]">{clinics.length}</span>
+          {/* Bottom Portfolio Card in Sidebar */}
+          <div className={`p-3 border-t ${isDark ? 'border-white/12' : 'border-slate-200/80'}`}>
+            {isSidebarCollapsed ? (
+              <div
+                title={`${clinics.length} structures (${activeClinicsCount} actives)`}
+                className={`p-2 rounded-2xl border flex flex-col items-center justify-center ${
+                  isDark
+                    ? 'bg-rose-500/15 border-rose-400/30 text-rose-200'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                <span className="text-sm font-black leading-none">{clinics.length}</span>
+                <span className="text-[9px] font-bold mt-0.5">Hôp.</span>
               </div>
-              <p className="text-[10px] text-slate-400">Isolation multi-tenant active ({superAdminsCount} Super Admins).</p>
-            </div>
+            ) : (
+              <div
+                data-guide-title="Portefeuille Établissements Multi-Tenant"
+                data-guide-desc="Synthèse du nombre total d'hôpitaux/cliniques hébergés sur la plateforme avec isolation stricte des données par tenant."
+                className={`p-3.5 rounded-2xl border text-[11px] transition-colors ${
+                  isDark
+                    ? 'bg-[#1b1e29] border-white/14 text-slate-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]'
+                    : 'bg-gradient-to-br from-slate-50 to-indigo-50/60 border-slate-200/90 text-slate-700 shadow-[inset_0_1px_0_0_#ffffff]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className={`font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    Portefeuille Clients
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-black text-[10px] border ${
+                      isDark
+                        ? 'bg-rose-500/20 border-rose-400/35 text-rose-200'
+                        : 'bg-rose-100 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {clinics.length}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className={isDark ? 'text-emerald-300 font-bold' : 'text-emerald-700 font-bold'}>
+                    ● {activeClinicsCount} actives
+                  </span>
+                  <span className={isDark ? 'text-slate-400 font-semibold' : 'text-slate-500 font-semibold'}>
+                    {superAdminsCount} Super Admin{superAdminsCount > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <p className={`text-[10.5px] mt-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Isolation multi-tenant active & sécurisée.
+                </p>
+              </div>
+            )}
           </div>
 
         </aside>
 
         {/* CONTENT WORKSPACE */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-5 bg-[#070910]">
+        <main
+          className={`flex-1 overflow-y-auto p-4 md:p-6 transition-colors duration-300 ${
+            isDark ? 'bg-[#171923]' : 'bg-[#f3f5fa]'
+          }`}
+        >
           <div className="max-w-7xl mx-auto">
             
             {/* 1. Tableau de bord */}
@@ -549,6 +752,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({ onBackToDashboard,
                 plans={plans}
                 superAdminsCount={superAdminsCount}
                 totalHospitalUsersCount={totalHospitalUsersCount}
+                theme={effectiveTheme}
+                onInspectTenant={handleSwitchTenantContext}
                 onNavigateToTab={(tab) => {
                   if (tab === 'USERS') setActiveMenu('USERS');
                   else if (tab === 'LICENSES') setActiveMenu('LICENSES');

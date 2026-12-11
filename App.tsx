@@ -1035,9 +1035,11 @@ const App: React.FC = () => {
       return null;
     }
     return (
-      <div className="min-h-screen bg-[#070910]">
+      <div className={`min-h-screen transition-colors duration-300 ${theme === 'dark' ? 'bg-[#171923]' : 'bg-[#f3f5fa]'}`}>
         <ControlCenter 
           currentUser={user} 
+          theme={theme}
+          toggleTheme={toggleTheme}
           onBackToDashboard={handleLogout}
           onInspectTenant={(clinic) => {
             setInspectingTenant({ id: clinic.id, name: clinic.name });
