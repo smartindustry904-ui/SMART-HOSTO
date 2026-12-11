@@ -15,6 +15,7 @@ import { CARE_FREQUENCY_OPTIONS, CareFrequencyCode, generateCareScheduleTasks } 
 import { offlineDb } from '../../src/offline/offlineDb';
 import { enqueueOfflineMutation } from '../../src/offline/offlineSyncEngine';
 import { computePartnerPricing, fetchActivePartnersAndRules } from '../../src/utils/partenairesEngine';
+import { SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { 
   Bed, Room, InpatientRecord, InpatientVitalSign, 
   InpatientCare, InpatientObservation, User as UserType 
@@ -457,12 +458,12 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
       const grossCareCost = unitPrice * slots.length;
       const partnerPricing = activePartnerContext
         ? computePartnerPricing({
-            prixUnitaireInitial: unitPrice,
-            quantite: slots.length,
+            prixInitial: grossCareCost,
             partner: activePartnerContext.partner,
             rules: activePartnerContext.rules,
             moduleCode: 'SOINS_INFIRMIERS',
             acteId: selectedAct.id,
+            acteLabel: selectedAct.name || selectedAct.nom,
           })
         : null;
       const netCareCost = partnerPricing ? partnerPricing.net_a_payer_patient : grossCareCost;
@@ -1188,12 +1189,12 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                   const partnerPricing =
                     act && activePartnerContext
                       ? computePartnerPricing({
-                          prixUnitaireInitial: p,
-                          quantite: count,
+                          prixInitial: gross,
                           partner: activePartnerContext.partner,
                           rules: activePartnerContext.rules,
                           moduleCode: 'SOINS_INFIRMIERS',
                           acteId: act.id,
+                          acteLabel: act.name || act.nom,
                         })
                       : null;
                   const net = partnerPricing ? partnerPricing.net_a_payer_patient : gross;
@@ -1639,10 +1640,11 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                     fieldLabel="Observation médicale"
                   />
                 </div>
-                <textarea
+                <SmartAutocompleteTextarea
+                  domain="hospitalisation"
                   rows={4}
                   value={obsForm.content}
-                  onChange={(e) => setObsForm({ ...obsForm, content: e.target.value })}
+                  onValueChange={(val) => setObsForm({ ...obsForm, content: val })}
                   placeholder="État général, examen clinique du jour, auscultation, bilan biologique en cours, adaptation thérapeutique..."
                   className="w-full p-4 bg-white border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-bold text-slate-900 text-sm resize-none"
                 />

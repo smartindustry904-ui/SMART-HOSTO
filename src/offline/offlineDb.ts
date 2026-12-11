@@ -57,6 +57,16 @@ export interface OfflineHospitalBrandingRow {
   updated_at: string;
 }
 
+export interface OfflineClinicalPhraseRow {
+  id: string; // `${hospital_id}::${domain}::${normalizedKey}`
+  hospital_id: string;
+  domain: string;
+  text: string;
+  lowerText: string;
+  usageCount: number;
+  updated_at: string;
+}
+
 export class SmartHostoOfflineDB extends Dexie {
   patients!: Table<OfflineEntityRow, string>;
   visites!: Table<OfflineEntityRow, string>;
@@ -72,6 +82,7 @@ export class SmartHostoOfflineDB extends Dexie {
   labo_demandes!: Table<OfflineEntityRow, string>;
   user_permissions!: Table<OfflineEntityRow, string>;
   hospital_branding!: Table<OfflineHospitalBrandingRow, string>;
+  clinical_phrases!: Table<OfflineClinicalPhraseRow, string>;
   offline_outbox!: Table<OfflineOutboxRecord, number>;
   sync_meta!: Table<OfflineSyncMeta, string>;
 
@@ -96,6 +107,9 @@ export class SmartHostoOfflineDB extends Dexie {
     });
     this.version(2).stores({
       hospital_branding: '&hospital_id, updated_at',
+    });
+    this.version(3).stores({
+      clinical_phrases: '&id, hospital_id, domain, lowerText, usageCount, updated_at',
     });
   }
 }

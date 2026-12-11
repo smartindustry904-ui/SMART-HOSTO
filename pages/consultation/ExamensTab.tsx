@@ -8,6 +8,7 @@ import { useSettings } from '../../hooks/useSettings';
 import { offlineDb } from '../../src/offline/offlineDb';
 import { enqueueOfflineMutation } from '../../src/offline/offlineSyncEngine';
 import { ConsultationLabResultsBoard } from '../../components/consultation/ConsultationLabResultsBoard';
+import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
 
 interface ExamensTabProps {
   patient: Patient;
@@ -110,11 +111,31 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
           };
         })
         .filter((it) => it.totalPrice > 0);
-      const totalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
+      const grossTotalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
+      const partnerEval =
+        grossTotalAmount > 0
+          ? await resolvePatientPartnerAndPricing({
+              tenantId: activeTenantId,
+              patientId: patient.id,
+              visiteId: (patient as any).visite_id || '',
+              patientRecord: patient,
+              moduleCode: 'LABORATOIRE',
+              prixInitial: grossTotalAmount,
+              acteId: invoiceItems.length === 1 ? invoiceItems[0].acte_id || undefined : undefined,
+              acteLabel: invoiceItems.length === 1 ? invoiceItems[0].name : undefined,
+            })
+          : { partner: null, matricule: '', pricing: null };
+
+      const partnerPricing = partnerEval.pricing;
+      const totalAmount = partnerPricing ? partnerPricing.net_a_payer_patient : grossTotalAmount;
+      const isPartnerFullFree = grossTotalAmount > 0 && totalAmount === 0 && Boolean(partnerPricing);
+      if (isPartnerFullFree) {
+        newRequest.billingStatus = 'exonéré';
+      }
       const invoiceId = `PR-${Date.now().toString().slice(-6)}`;
 
       const prPayload =
-        totalAmount > 0
+        grossTotalAmount > 0
           ? sanitizeData(
               stampTenantData(
                 {
@@ -128,7 +149,21 @@ const ExamensTab: React.FC<ExamensTabProps> = ({ patient, user }) => {
                   items: invoiceItems,
                   totalAmount,
                   amountPaid: 0,
-                  status: 'PENDING',
+                  status: totalAmount <= 0 ? 'PAID' : 'PENDING',
+                  ...(partnerPricing
+                    ? {
+                        partenaire_id: partnerPricing.partenaire_id,
+                        partenaire_nom: partnerPricing.partenaire_nom,
+                        partenaire_code: partnerPricing.partenaire_code,
+                        partenaire_matricule: partnerEval.matricule || '',
+                        mode_avantage: partnerPricing.mode_avantage,
+                        partenaire_module_code: 'LABORATOIRE',
+                        prix_unitaire_initial: partnerPricing.prix_unitaire_initial,
+                        taux_avantage_applique: partnerPricing.taux_avantage_applique,
+                        montant_avantage: partnerPricing.montant_avantage,
+                        net_a_payer_patient: partnerPricing.net_a_payer_patient,
+                      }
+                    : {}),
                   createdAt: today.toISOString(),
                   createdBy: doctorName,
                   createdById: doctorId,

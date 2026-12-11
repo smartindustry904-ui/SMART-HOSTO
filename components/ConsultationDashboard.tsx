@@ -2,6 +2,7 @@
 import React, { useMemo } from 'react';
 import { Users, Clock, Calendar, Activity, CheckCircle, Lock, Zap, MessageSquare } from 'lucide-react';
 import StatCard from './StatCard';
+import { HospitalBrandLogo } from './common/HospitalBrandLogo';
 
 interface ConsultationDashboardProps {
   theme: 'light' | 'dark';
@@ -113,9 +114,7 @@ const ConsultationDashboard: React.FC<ConsultationDashboardProps> = ({
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-lg shrink-0 flex items-center justify-center bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white shadow-xs">
-            <Activity size={16} />
-          </span>
+          <HospitalBrandLogo size="sm" isDark={theme === 'dark'} />
           <div className="min-w-0">
             <h2 className={`text-sm font-bold tracking-tight truncate leading-tight ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
               Tableau de Bord Consultation

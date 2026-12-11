@@ -218,7 +218,7 @@ export interface EmergencyEncounter {
 
 export type NurseSubMenu = 'dashboard' | 'triage' | 'soins' | 'soins_hosp' | 'historique' | 'hospitalisation';
 
-export type ReceptionSubMenu = 'dashboard' | 'admissions' | 'historique' | 'sorties' | 'demandes' | 'profil';
+export type ReceptionSubMenu = 'dashboard' | 'admissions' | 'triage' | 'registre' | 'historique' | 'sorties' | 'demandes' | 'profil';
 
 export type CashierSubMenu = 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes';
 
@@ -671,6 +671,9 @@ export interface User {
   clinicId?: string;
   hospital_id?: string;
   structureName?: string;
+  serviceId?: string;
+  serviceName?: string;
+  allowedModules?: string[];
 }
 
 export interface CustomRole {
@@ -1214,6 +1217,10 @@ export interface Patient {
   admittedRoomName?: string | null;
   lastHospitalizationDate?: string;
   dischargeDate?: string;
+  profession?: string;
+  partenaire_id?: string;
+  partenaire_nom?: string;
+  partenaire_matricule?: string;
   // Paramètres cliniques de triage
   vitals?: {
     bpSys: number;

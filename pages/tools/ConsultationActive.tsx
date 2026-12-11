@@ -14,6 +14,11 @@ import { PaymentStatusBadge } from '../../src/components/PaymentStatusBadge';
 import { resolvePaymentBadgeStatus } from '../../src/utils/visitCycle';
 import { collection, doc, setDoc, getDocs, query, where, updateDoc, addDoc, onSnapshot, orderBy } from 'firebase/firestore';
 import VoiceDictationButton from '../../components/VoiceDictationButton';
+import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
+import { PrintableHeader } from '../../components/common/PrintableHeader';
+import { useSettings } from '../../hooks/useSettings';
+import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
+import { printElementDirectly } from '../../src/utils/print';
 import { 
   symptom_catalog, 
   system_review_catalog, 
@@ -107,16 +112,33 @@ export default function ConsultationActive({
   paymentRequests,
   setPaymentRequests
 }: ConsultationActiveProps) {
+  const { establishment } = useSettings();
+  const activeTenantId = getActiveTenantId(user, establishment);
+  const hospitalBranding = useHospitalBranding(establishment, activeTenantId);
+  const [showReportPrintModal, setShowReportPrintModal] = useState(false);
+  const [reportPrintFormat, setReportPrintFormat] = useState<'A4' | 'BOOKLET_A5'>('A4');
+
   const [mode, setMode] = useState<ConsultationMode | null>(() => {
     if (!patient) return null;
-    
-    // Check motifId or motif
-    const mId = patient.motifId || '';
-    const mot = (patient.motif || '').toLowerCase();
-    const spec = (patient.speciality || '').toLowerCase();
-    const qName = (patient.queueName || '').toLowerCase();
 
-    // Mapping based on motifId
+    // Inspect all fields Accueil / Visite / Queue can pass so a consultation already
+    // configured in Accueil automatically bypasses the Configuration card.
+    const mId = String(patient.motifId || patient.acte_id || patient.actId || '').toLowerCase();
+    const combinedText = [
+      patient.motif,
+      patient.motifLabel,
+      patient.motif_consultation,
+      patient.speciality,
+      patient.specialty,
+      patient.consultationType,
+      patient.queueName,
+      patient.service,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    // Exact slug mapping
     if (['medecine_generale', 'medecine_interne'].includes(mId)) return 'medecine_generale';
     if (['pediatrie', 'urgence_pediatrique'].includes(mId)) return 'pediatrie';
     if (['gynecologie', 'consultation_gynecologique'].includes(mId)) return 'gynecologie';
@@ -124,15 +146,34 @@ export default function ConsultationActive({
     if (mId === 'chirurgie') return 'chirurgie';
     if (['traumatologie', 'traumatisme'].includes(mId)) return 'traumatologie';
 
-    // Fallbacks using text matches
-    if (mot.includes('pédiatrie') || spec.includes('pédiatrie') || qName.includes('pédiatrie') || mot.includes('pediatrie') || spec.includes('pediatrie') || qName.includes('pediatrie')) return 'pediatrie';
-    if (mot.includes('gynéco') || spec.includes('gynéco') || qName.includes('gynéco') || mot.includes('gyneco') || spec.includes('gyneco') || qName.includes('gyneco')) return 'gynecologie';
-    if (mot.includes('obstétrique') || mot.includes('maternité') || mot.includes('cpn') || spec.includes('obstétrique') || spec.includes('maternité') || qName.includes('obstétrique') || qName.includes('cpn') || mot.includes('obstetrique') || mot.includes('maternite') || spec.includes('obstetrique') || spec.includes('maternite') || qName.includes('obstetrique')) return 'obstetrique';
-    if (mot.includes('chirurgie') || spec.includes('chirurgie') || qName.includes('chirurgie')) return 'chirurgie';
-    if (mot.includes('traumato') || mot.includes('traumatisme') || spec.includes('traumato') || qName.includes('traumato')) return 'traumatologie';
-    if (mot.includes('générale') || mot.includes('interne') || spec.includes('générale') || spec.includes('interne') || qName.includes('générale') || qName.includes('interne') || mot.includes('generale') || spec.includes('generale') || qName.includes('generale')) return 'medecine_generale';
+    // Text-based specialty matching across motifLabel, motif_consultation, speciality, queueName, service
+    if (/p[ée]diatr|enfant|nourrisson/i.test(combinedText)) return 'pediatrie';
+    if (/gyn[ée]co/i.test(combinedText)) return 'gynecologie';
+    if (/obst[ée]tr|maternit|cpn|pr[ée]natal|grossesse|accouchement/i.test(combinedText)) return 'obstetrique';
+    if (/chirurg/i.test(combinedText)) return 'chirurgie';
+    if (/traumato|traumatisme|orthop/i.test(combinedText)) return 'traumatologie';
+    if (/g[ée]n[ée]rale|interne|adulte|suivi/i.test(combinedText)) return 'medecine_generale';
 
-    // Default fallback to 'medecine_generale' so starting/resuming doesn't prompt to select specialty
+    // If routed from Accueil (active visite_id, queueDocId, motifId, motifLabel, motif_consultation, acte_id, or service set),
+    // skip the Configuration de la consultation card and open directly into Médecine Générale.
+    const isRoutedFromAccueil = Boolean(
+      patient.visite_id ||
+      patient.queueDocId ||
+      patient.motifId ||
+      patient.motifLabel ||
+      patient.motif_consultation ||
+      patient.acte_id ||
+      patient.actId ||
+      patient.speciality ||
+      patient.specialty ||
+      patient.consultationType ||
+      patient.service ||
+      (patient.motif && String(patient.motif).trim().length > 0)
+    );
+    if (isRoutedFromAccueil) {
+      return 'medecine_generale';
+    }
+
     return null;
   });
   const [activeTab, setActiveTab] = useState<TabId>('motif');
@@ -1725,12 +1766,14 @@ Orientation: ${orientation}
                   <div className="space-y-6">
                     {/* Search & Custom Add */}
                     <div className="flex items-center gap-2">
-                       <input 
-                         type="text" 
+                       <SmartAutocompleteInput
+                         domain="motif"
+                         hospitalId={activeTenantId}
                          value={symptomSearch}
-                         onChange={e => setSymptomSearch(e.target.value)}
-                         placeholder="Rechercher un symptôme dans les référentiels..."
-                         className="flex-1 p-3 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-semibold"
+                         onValueChange={(val) => setSymptomSearch(val)}
+                         placeholder="Rechercher un symptôme ou saisir un motif (Tab pour compléter)..."
+                         className="w-full p-3 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-semibold bg-white"
+                         wrapperClassName="flex-1"
                        />
                        {symptomSearch && !symptom_catalog.some(s => (s?.label || '').toLowerCase() === symptomSearch.toLowerCase()) && ![...customSymptoms].some(s => (s || '').toLowerCase() === symptomSearch.toLowerCase()) && (
                          <button 
@@ -2371,14 +2414,24 @@ Orientation: ${orientation}
                         {symptomesGeneraux[symp] && (
                           <div className="animate-in slide-in-from-top-2 duration-200">
                              <div className="p-3 bg-white border border-orange-100 rounded-xl shadow-sm space-y-2">
-                               <div className="flex justify-between items-center">
+                               <div className="flex justify-between items-center gap-2">
                                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Précisions ({symp})</label>
+                                 {!isReadOnly && (
+                                   <VoiceDictationButton
+                                     currentValue={systemDetails[symp] || ''}
+                                     onTranscript={(txt) => setSystemDetails(prev => ({ ...prev, [symp]: txt }))}
+                                     fieldLabel={`Précisions ${symp}`}
+                                   />
+                                 )}
                                </div>
-                               <textarea
+                               <SmartAutocompleteTextarea
+                                 domain="systemes"
+                                 hospitalId={activeTenantId}
                                  value={systemDetails[symp] || ''}
-                                 onChange={(e) => setSystemDetails({...systemDetails, [symp]: e.target.value})}
-                                 placeholder="Détails..."
-                                 className="w-full p-2 text-xs border border-slate-100 rounded-lg outline-none focus:border-orange-300 min-h-[50px] resize-none"
+                                 readOnly={isReadOnly}
+                                 onValueChange={(val) => setSystemDetails(prev => ({ ...prev, [symp]: val }))}
+                                 placeholder="Détails cliniques (dictée vocale ou Tab pour compléter)..."
+                                 className="w-full p-2 text-xs border border-slate-100 rounded-lg outline-none focus:border-orange-300 min-h-[56px] resize-none bg-white"
                                />
                              </div>
                           </div>
@@ -2445,14 +2498,24 @@ Orientation: ${orientation}
                                    })}
                                  </div>
 
-                                 <div className="flex justify-between items-center">
+                                 <div className="flex justify-between items-center gap-2">
                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Symptômes observés ({sys})</label>
+                                   {!isReadOnly && (
+                                     <VoiceDictationButton
+                                       currentValue={systemDetails[sys] || ''}
+                                       onTranscript={(txt) => setSystemDetails(prev => ({ ...prev, [sys]: txt }))}
+                                       fieldLabel={`Enquête ${sys}`}
+                                     />
+                                   )}
                                  </div>
-                                 <textarea
+                                 <SmartAutocompleteTextarea
+                                   domain="systemes"
+                                   hospitalId={activeTenantId}
                                    value={systemDetails[sys] || ''}
-                                   onChange={(e) => setSystemDetails({...systemDetails, [sys]: e.target.value})}
-                                   placeholder="Précisez les symptômes ou complétez..."
-                                   className="w-full p-2 text-xs border border-slate-100 rounded-lg outline-none focus:border-blue-300 min-h-[60px] resize-none font-medium"
+                                   readOnly={isReadOnly}
+                                   onValueChange={(val) => setSystemDetails(prev => ({ ...prev, [sys]: val }))}
+                                   placeholder="Précisez les symptômes (dictée vocale ou Tab pour compléter)..."
+                                   className="w-full p-2 text-xs border border-slate-100 rounded-lg outline-none focus:border-blue-300 min-h-[64px] resize-none font-medium bg-white"
                                  />
                                </div>
                             </div>
@@ -2504,9 +2567,11 @@ Orientation: ${orientation}
                       fieldLabel="État Général"
                     />
                   </div>
-                  <textarea
+                  <SmartAutocompleteTextarea
+                    domain="observation"
+                    hospitalId={activeTenantId}
                     value={etatGeneral}
-                    onChange={e => setEtatGeneral(e.target.value)}
+                    onValueChange={(val) => setEtatGeneral(val)}
                     className="w-full p-3 border border-slate-200 rounded-xl outline-none focus:border-blue-500 bg-white"
                     rows={2}
                     placeholder="Bon état général / altéré, faciès, coloration des téguments..."
@@ -2522,15 +2587,18 @@ Orientation: ${orientation}
                           <span className="text-xs font-bold text-slate-700">{app}</span>
                           <VoiceDictationButton
                             currentValue={examenAppareils[app] || ''}
-                            onTranscript={text => setExamenAppareils({...examenAppareils, [app]: text})}
+                            onTranscript={text => setExamenAppareils(prev => ({ ...prev, [app]: text }))}
                             fieldLabel={app}
                           />
                         </div>
-                        <textarea
+                        <SmartAutocompleteTextarea
+                          domain="observation"
+                          hospitalId={activeTenantId}
                           value={examenAppareils[app] || ''}
-                          onChange={e => setExamenAppareils({...examenAppareils, [app]: e.target.value})}
+                          onValueChange={val => setExamenAppareils(prev => ({ ...prev, [app]: val }))}
                           placeholder={`Constatations pour ${(app || '').toLowerCase()}...`}
-                          className="flex-1 w-full p-2.5 border border-slate-200 rounded-lg text-xs outline-none focus:border-blue-500 bg-white"
+                          className="w-full p-2.5 border border-slate-200 rounded-lg text-xs outline-none focus:border-blue-500 bg-white"
+                          wrapperClassName="flex-1"
                           rows={2}
                         />
                       </div>
@@ -2600,12 +2668,14 @@ Orientation: ${orientation}
                       <div>
                         <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 block">Diagnostic Principal (Requis pour clôturer la consultation)</label>
                         <div className="flex gap-3">
-                          <input
-                            type="text"
+                          <SmartAutocompleteInput
+                            domain="diagnostic"
+                            hospitalId={activeTenantId}
                             value={hypotheses.principal}
-                            onChange={e => setHypotheses({...hypotheses, principal: e.target.value})}
-                            className="flex-1 p-4 border-2 border-blue-100 bg-blue-50/50 rounded-2xl outline-none focus:border-blue-500 font-bold text-blue-900 text-sm shadow-inner"
-                            placeholder="Sélectionnez dans le catalogue CIM-11 ou saisissez directement..."
+                            onValueChange={val => setHypotheses({ ...hypotheses, principal: val })}
+                            className="w-full p-4 border-2 border-blue-100 bg-blue-50/50 rounded-2xl outline-none focus:border-blue-500 font-bold text-blue-900 text-sm shadow-inner"
+                            wrapperClassName="flex-1"
+                            placeholder="Sélectionnez dans le catalogue CIM-11 ou saisissez (Tab pour compléter)..."
                           />
                           {hypotheses.principal && (
                             <button 
@@ -3896,9 +3966,11 @@ Orientation: ${orientation}
                         fieldLabel="Orientation & Conduite"
                       />
                     </div>
-                    <textarea
+                    <SmartAutocompleteTextarea
+                      domain="observation"
+                      hospitalId={activeTenantId}
                       value={orientation}
-                      onChange={e => setOrientation(e.target.value)}
+                      onValueChange={val => setOrientation(val)}
                       className="w-full p-4 border border-slate-200 rounded-2xl outline-none text-xs font-semibold focus:border-blue-500 bg-white"
                       placeholder="Ex: Patient orienté de toute urgence pour surveillance continue clinique..."
                       rows={3}
@@ -3923,13 +3995,24 @@ Orientation: ${orientation}
                     <button onClick={generateObservation} className="px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-200">
                       Régénérer
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReportPrintModal(true)}
+                      className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 inline-flex items-center gap-1.5"
+                    >
+                      <Printer size={13} /> Imprimer Rapport (A4 / Carnet)
+                    </button>
                   </div>
                 </div>
-                <textarea
+                <SmartAutocompleteTextarea
+                  domain="observation"
+                  hospitalId={activeTenantId}
                   value={observation}
                   readOnly={isReadOnly}
-                  onChange={e => setObservation(e.target.value)}
-                  className={`flex-1 w-full p-6 border rounded-2xl outline-none font-mono text-sm ${
+                  disableAutocomplete={isReadOnly}
+                  onValueChange={val => setObservation(val)}
+                  wrapperClassName="flex-1 flex flex-col"
+                  className={`flex-1 w-full p-6 border rounded-2xl outline-none font-mono text-sm min-h-[260px] ${
                     isReadOnly 
                       ? 'bg-slate-50 text-slate-700 border-slate-200 cursor-not-allowed select-text' 
                       : 'bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 border-slate-200'
@@ -4057,6 +4140,13 @@ Orientation: ${orientation}
                 >
                   <Plus size={16} /> Ajouter un Addendum
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowReportPrintModal(true)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 border border-slate-200"
+                >
+                  <Printer size={15} /> Imprimer Rapport
+                </button>
                 <button 
                   type="button"
                   onClick={handleClose}
@@ -4067,6 +4157,14 @@ Orientation: ${orientation}
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => setShowReportPrintModal(true)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 border border-slate-200 cursor-pointer"
+                  title="Imprimer le rapport de consultation (Format A4 ou Petit Carnet A5)"
+                >
+                  <Printer size={15} /> Imprimer
+                </button>
                 {(isCurrentlyHospitalized || patient?.hospitalizationStatus === 'en_cours' || patient?.status === 'hospitalise') ? (
                   <button 
                     disabled
@@ -4111,6 +4209,208 @@ Orientation: ${orientation}
           </div>
         </div>
       </div>
+
+      {/* Dual-Format Printable Consultation Report Modal (Format A4 vs Petit Carnet A5) */}
+      {showReportPrintModal && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs z-[130] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="no-print px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Printer size={18} className="text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-black">Impression — Rapport de Consultation</h3>
+                  <p className="text-[11px] text-slate-300">
+                    Choisissez le format adapté au dossier patient ou au carnet de santé
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setReportPrintFormat('A4')}
+                    className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                      reportPrintFormat === 'A4'
+                        ? 'bg-white text-slate-900 font-black shadow-xs'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    Format A4 (Dossier Patient)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportPrintFormat('BOOKLET_A5')}
+                    className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                      reportPrintFormat === 'BOOKLET_A5'
+                        ? 'bg-white text-slate-900 font-black shadow-xs'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    Petit Carnet / Livret (A5)
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    printElementDirectly('active-consultation-report-print-area', {
+                      format: reportPrintFormat,
+                      title: `Rapport Consultation (${reportPrintFormat === 'BOOKLET_A5' ? 'Carnet A5' : 'A4'}) - ${patient?.lastName || ''} ${patient?.firstName || ''}`,
+                    });
+                  }}
+                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer size={14} />
+                  Imprimer ({reportPrintFormat === 'BOOKLET_A5' ? 'A5 Carnet' : 'A4'})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowReportPrintModal(false)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100/80">
+              <div
+                id="active-consultation-report-print-area"
+                className={`bg-white border border-slate-200 rounded-2xl mx-auto text-slate-900 transition-all ${
+                  reportPrintFormat === 'BOOKLET_A5'
+                    ? 'booklet-print-root max-w-[148mm] p-4 space-y-3 text-xs'
+                    : 'a4-print-root max-w-[210mm] p-6 space-y-5 text-sm'
+                }`}
+                style={{ fontFamily: getPrintFontCss(hospitalBranding.printFontFamily) }}
+              >
+                <PrintableHeader
+                  branding={hospitalBranding}
+                  variant="A4"
+                  compact
+                  documentBadge={reportPrintFormat === 'BOOKLET_A5' ? 'CARNET DE SANTÉ (A5)' : 'DOSSIER PATIENT (A4)'}
+                  documentTitle="RAPPORT DE CONSULTATION MÉDICALE"
+                  documentRef={patient?.visite_id || patient?.dmeId || patient?.id || ''}
+                  documentDate={new Date().toLocaleDateString('fr-FR')}
+                />
+
+                {/* Patient & Vitals */}
+                <section className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-slate-400">Patient</p>
+                    <p className="font-black text-slate-900">{patient?.lastName} {patient?.firstName}</p>
+                    <p className="text-[11px] text-slate-600">
+                      DME : {patient?.dmeId || patient?.id || '—'} • {patient?.age ? `${patient.age} ans` : '—'} • {patient?.gender || '—'}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-black uppercase text-slate-400">Médecin / Service</p>
+                    <p className="font-bold text-slate-900">{user?.name || user?.username || 'Médecin'}</p>
+                    <p className="text-[11px] text-slate-600 capitalize">{(mode || 'medecine_generale').replace('_', ' ')}</p>
+                  </div>
+                  {(constantes?.taSys || constantes?.temp || constantes?.poids || constantes?.pouls) && (
+                    <div className="col-span-2 pt-2 border-t border-slate-200 flex flex-wrap gap-3 text-[11px] font-bold text-slate-700">
+                      {constantes?.taSys && <span>TA: {constantes.taSys}/{constantes.taDia || '--'} mmHg</span>}
+                      {constantes?.pouls && <span>FC: {constantes.pouls} bpm</span>}
+                      {constantes?.temp && <span>T°: {constantes.temp} °C</span>}
+                      {constantes?.spo2 && <span>SpO2: {constantes.spo2}%</span>}
+                      {constantes?.poids && <span>Poids: {constantes.poids} kg</span>}
+                    </div>
+                  )}
+                </section>
+
+                {/* Motif & Diagnostic */}
+                <section className="space-y-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-blue-900 border-b border-slate-200 pb-1">
+                    1. Motif &amp; Diagnostic Clinique
+                  </h4>
+                  <p className="text-xs"><strong>Motif :</strong> {motif || motifSymptoms.join(', ') || patient?.motifLabel || patient?.motif || 'Non précisé'}</p>
+                  <p className="text-xs"><strong>Diagnostic Principal :</strong> {hypotheses.principal || 'En cours d’évaluation'}</p>
+                  {hypotheses.differentiels.length > 0 && (
+                    <p className="text-xs"><strong>Diagnostics Différentiels :</strong> {hypotheses.differentiels.join(', ')}</p>
+                  )}
+                </section>
+
+                {/* Enquête des systèmes & Examen Physique */}
+                {(Object.values(systemDetails).some((v) => String(v || '').trim()) || etatGeneral || Object.values(examenAppareils).some((v) => String(v || '').trim())) && (
+                  <section className="space-y-1.5">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-blue-900 border-b border-slate-200 pb-1">
+                      2. Enquête des Systèmes &amp; Examen Physique
+                    </h4>
+                    {Object.entries(systemDetails)
+                      .filter(([, val]) => String(val || '').trim())
+                      .map(([k, val]) => (
+                        <p key={k} className="text-xs">
+                          <strong className="capitalize">{k} :</strong> {val}
+                        </p>
+                      ))}
+                    {etatGeneral && <p className="text-xs"><strong>État général :</strong> {etatGeneral}</p>}
+                    {Object.entries(examenAppareils)
+                      .filter(([, val]) => String(val || '').trim())
+                      .map(([app, val]) => (
+                        <p key={app} className="text-xs">
+                          <strong>{app} :</strong> {val}
+                        </p>
+                      ))}
+                  </section>
+                )}
+
+                {/* Examens & Ordonnance */}
+                {examensDemandes.length > 0 && (
+                  <section className="space-y-1">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-blue-900 border-b border-slate-200 pb-1">
+                      3. Examens Complémentaires Demandés
+                    </h4>
+                    <ul className="list-disc pl-4 space-y-0.5 text-xs">
+                      {examensDemandes.map((ex: any, i: number) => (
+                        <li key={i}>{ex.name}{ex.urgent ? ' (URGENT)' : ''}</li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {prescriptions.length > 0 && (
+                  <section className="space-y-1">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-blue-900 border-b border-slate-200 pb-1">
+                      4. Traitement Prescrit (Ordonnance)
+                    </h4>
+                    <ul className="list-disc pl-4 space-y-0.5 text-xs">
+                      {prescriptions.map((rx: any, i: number) => (
+                        <li key={i}>
+                          <strong>{rx.name}</strong> {rx.quantity ? `(Qté: ${rx.quantity})` : ''} {rx.posologie ? `— ${rx.posologie}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {/* Observations & Orientation */}
+                {(observation || orientation) && (
+                  <section className="space-y-1">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-blue-900 border-b border-slate-200 pb-1">
+                      5. Synthèse, Observations &amp; Conduite à Tenir
+                    </h4>
+                    {observation && <p className="text-xs whitespace-pre-wrap">{observation}</p>}
+                    {orientation && <p className="text-xs"><strong>Orientation / Consignes :</strong> {orientation}</p>}
+                  </section>
+                )}
+
+                {/* Footer signature */}
+                <section className="pt-4 mt-4 border-t border-slate-200 flex items-end justify-between text-[11px] text-slate-600">
+                  <div>
+                    <p>Imprimé le {new Date().toLocaleDateString('fr-FR')} à {new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>
+                    <p className="font-semibold">{hospitalBranding.name}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-bold text-slate-900">Signature &amp; Cachet du Médecin</p>
+                    <p className="mt-4 font-semibold">{user?.name || user?.username || 'Médecin Traitant'}</p>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Addendum Modal */}
       {showAddendumModal && (

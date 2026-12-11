@@ -157,3 +157,84 @@ export const GLOBAL_PERMISSIONS = [
   { id: 'access_reports', label: 'Accès rapports' },
   { id: 'full_admin', label: 'Administration complète' }
 ];
+
+/**
+ * Returns a tenant-scoped Firestore document ID for `hospital_roles` so customizing
+ * a baseline system role (e.g. `role_medecin`) in Tenant B never overwrites Tenant A.
+ */
+export function getTenantRoleDocId(tenantId: string, roleId: string): string {
+  const cleanRoleId = String(roleId || '').trim();
+  const cleanTenant = String(tenantId || '').trim();
+  if (!cleanTenant || cleanTenant === 'default_hospital' || cleanTenant === 'ALL') {
+    return cleanRoleId;
+  }
+  if (cleanRoleId.startsWith(`${cleanTenant}__`)) {
+    return cleanRoleId;
+  }
+  return `${cleanTenant}__${cleanRoleId}`;
+}
+
+/**
+ * Extracts the canonical role ID (e.g., `role_infirmier`) from a Firestore document
+ * that may have been persisted with a tenant-scoped doc ID (`tenant_xxx__role_infirmier`).
+ */
+export function extractCanonicalRoleId(role: Partial<CustomRole> & Record<string, any>): string {
+  if (role?.baseRoleId && typeof role.baseRoleId === 'string') {
+    return role.baseRoleId;
+  }
+  const rawId = String(role?.id || '').trim();
+  const sepIdx = rawId.indexOf('__');
+  if (sepIdx >= 0 && rawId.slice(sepIdx + 2).length > 0) {
+    return rawId.slice(sepIdx + 2);
+  }
+  return rawId;
+}
+
+/**
+ * Always preserves the complete baseline list of default system roles and merges
+ * any tenant-specific custom overrides or extra custom roles on top.
+ * Prevents customizing 1 role from hiding all other default roles.
+ */
+export function mergeRolesWithDefaults(tenantRoles: Array<CustomRole & Record<string, any>>): CustomRole[] {
+  const mergedMap = new Map<string, CustomRole & Record<string, any>>();
+
+  // 1. Seed with full baseline default system roles
+  for (const baseRole of DEFAULT_ROLES) {
+    mergedMap.set(baseRole.id, {
+      ...baseRole,
+      permissions: { ...baseRole.permissions },
+      isSystem: true,
+    });
+  }
+
+  // 2. Overlay tenant-specific overrides & append custom hospital roles
+  for (const saved of tenantRoles || []) {
+    if (!saved || (saved as any).isDeleted === true) continue;
+    const canonicalId = extractCanonicalRoleId(saved);
+    if (!canonicalId) continue;
+
+    const existingDefault = mergedMap.get(canonicalId);
+    if (existingDefault) {
+      mergedMap.set(canonicalId, {
+        ...existingDefault,
+        ...saved,
+        id: canonicalId,
+        baseRoleId: canonicalId,
+        _docId: (saved as any)._docId || saved.id,
+        isSystem: true,
+        isCustomized: true,
+        permissions: saved.permissions ? { ...saved.permissions } : { ...existingDefault.permissions },
+      });
+    } else {
+      mergedMap.set(canonicalId, {
+        ...saved,
+        id: canonicalId,
+        _docId: (saved as any)._docId || saved.id,
+        isSystem: Boolean(saved.isSystem),
+        permissions: saved.permissions ? { ...saved.permissions } : {},
+      });
+    }
+  }
+
+  return Array.from(mergedMap.values());
+}

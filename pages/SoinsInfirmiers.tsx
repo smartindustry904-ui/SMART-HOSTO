@@ -18,6 +18,7 @@ import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { PaymentStatusBadge } from '../src/components/PaymentStatusBadge';
 import { resolvePaymentBadgeStatus } from '../src/utils/visitCycle';
 import { isBedOccupe, recalculateLateCareSchedule } from '../src/utils/hospitalisation';
+import { offlineDb } from '../src/offline/offlineDb';
 
 interface SoinsInfirmiersProps {
   user?: UserType;
@@ -92,18 +93,197 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
   const [soinSearchQuery, setSoinSearchQuery] = useState('');
   const [soinStatusFilter, setSoinStatusFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('PENDING');
   const [soinOriginFilter, setSoinOriginFilter] = useState<'ALL' | 'URGENCES' | 'CONSULTATION' | 'ACCUEIL'>('ALL');
+  const [hospitalStaffMap, setHospitalStaffMap] = useState<Record<string, string>>({});
+  const [hospitalPatientsMap, setHospitalPatientsMap] = useState<Record<string, string>>({});
+  const [historySubView, setHistorySubView] = useState<'soins' | 'triages'>('soins');
+  const [historyNurseFilter, setHistoryNurseFilter] = useState<string>('ALL');
 
-  // Listen to triage history from Firestore
+  // Hydrate & subscribe to complete hospital staff directory (online + IndexedDB offline cache)
+  // so Historique resolves EVERY executing nurse (Infirmier 1, 2, 3, etc.) accurately.
+  useEffect(() => {
+    let cancelled = false;
+
+    const indexStaffList = (list: any[]) => {
+      const next: Record<string, string> = {};
+      list.forEach((u: any) => {
+        if (!u) return;
+        const displayName = String(u.name || u.fullName || u.username || u.email || '').trim();
+        if (!displayName) return;
+        if (u.id) next[String(u.id)] = displayName;
+        if (u.uid) next[String(u.uid)] = displayName;
+        if (u.username) next[String(u.username).toLowerCase()] = displayName;
+        if (u.email) next[String(u.email).toLowerCase()] = displayName;
+      });
+      if (user?.id) {
+        const selfName = String(user.name || user.username || user.email || '').trim();
+        if (selfName) {
+          next[String(user.id)] = selfName;
+          if (user.username) next[String(user.username).toLowerCase()] = selfName;
+        }
+      }
+      return next;
+    };
+
+    // 1. Immediate offline IndexedDB hydration
+    offlineDb.user_permissions
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((rows) => {
+        if (cancelled) return;
+        const usersFromCache = rows
+          .filter((r) => r.source_collection === 'hospital_users' || r.data?.username || r.data?.role)
+          .map((r) => ({ id: r.id, ...r.data }));
+        if (usersFromCache.length > 0) {
+          setHospitalStaffMap((prev) => ({ ...prev, ...indexStaffList(usersFromCache) }));
+        }
+      })
+      .catch(() => {});
+
+    // 2. Live Firestore staff directory for active hospital_id
+    const unsubUsers = onSnapshot(
+      collection(db, 'hospital_users'),
+      (snap) => {
+        if (cancelled) return;
+        const tenantUsers = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((u: any) => belongsToTenant(u, activeTenantId));
+        setHospitalStaffMap((prev) => ({ ...prev, ...indexStaffList(tenantUsers) }));
+        // Refresh IndexedDB offline cache for offline parity
+        if (tenantUsers.length > 0) {
+          const nowIso = new Date().toISOString();
+          offlineDb.user_permissions
+            .bulkPut(
+              tenantUsers.map((u: any) => ({
+                pk: `${activeTenantId}::${u.id}`,
+                id: String(u.id),
+                hospital_id: activeTenantId,
+                source_collection: 'hospital_users',
+                updated_at: nowIso,
+                data: u,
+              }))
+            )
+            .catch(() => {});
+        }
+      },
+      (err) => console.warn('Error listening to hospital_users in SoinsInfirmiers:', err)
+    );
+
+    return () => {
+      cancelled = true;
+      unsubUsers();
+    };
+  }, [activeTenantId, user?.id, user?.name]);
+
+  // Hydrate & subscribe to hospital patients map so older triage/care records without inline patientName resolve cleanly
+  useEffect(() => {
+    let cancelled = false;
+
+    const indexPatients = (list: any[]) => {
+      const next: Record<string, string> = {};
+      list.forEach((p: any) => {
+        if (!p) return;
+        const fullName = `${p.lastName || ''} ${p.firstName || ''}`.trim() || String(p.name || p.patientName || '').trim();
+        if (!fullName || fullName.toLowerCase() === 'undefined undefined') return;
+        if (p.id) next[String(p.id)] = fullName;
+        if (p.dmeId) next[String(p.dmeId)] = fullName;
+      });
+      return next;
+    };
+
+    offlineDb.patients
+      .where('hospital_id')
+      .equals(activeTenantId)
+      .toArray()
+      .then((rows) => {
+        if (cancelled) return;
+        if (rows.length > 0) {
+          setHospitalPatientsMap((prev) => ({ ...prev, ...indexPatients(rows.map((r) => ({ id: r.id, ...r.data }))) }));
+        }
+      })
+      .catch(() => {});
+
+    const unsubPatients = onSnapshot(
+      collection(db, 'patients'),
+      (snap) => {
+        if (cancelled) return;
+        const tenantPatients = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((p: any) => belongsToTenant(p, activeTenantId));
+        setHospitalPatientsMap((prev) => ({ ...prev, ...indexPatients(tenantPatients) }));
+      },
+      (err) => console.warn('Error listening to patients in SoinsInfirmiers:', err)
+    );
+
+    return () => {
+      cancelled = true;
+      unsubPatients();
+    };
+  }, [activeTenantId]);
+
+  const resolveHistoryPatientName = (rec: any): string => {
+    const rawName = String(rec?.patientName || '').trim();
+    if (rawName && !rawName.toLowerCase().includes('undefined')) return rawName;
+    const lookupIds = [rec?.patientId, rec?.patientDme, rec?.dmeId].filter(Boolean).map(String);
+    for (const id of lookupIds) {
+      if (hospitalPatientsMap[id]) return hospitalPatientsMap[id];
+    }
+    const queueMatch = (globalWaitingQueue || []).find(
+      (q: any) => lookupIds.includes(String(q.id || '')) || lookupIds.includes(String(q.patientId || ''))
+    );
+    if (queueMatch) {
+      const qName = `${queueMatch.lastName || ''} ${queueMatch.firstName || ''}`.trim();
+      if (qName) return qName;
+    }
+    return lookupIds[0] ? `Patient (${lookupIds[0].slice(-6)})` : 'Patient';
+  };
+
+  const resolveHistoryNurseName = (rec: any): string => {
+    const idCandidates = [
+      rec?.executed_by_user_id,
+      rec?.executedById,
+      rec?.nurseId,
+      rec?.practitionerId,
+      rec?.cloturedById,
+      rec?.triagedById,
+      rec?.createdById,
+    ]
+      .filter(Boolean)
+      .map(String);
+
+    for (const staffId of idCandidates) {
+      if (hospitalStaffMap[staffId]) return hospitalStaffMap[staffId];
+      if (hospitalStaffMap[staffId.toLowerCase()]) return hospitalStaffMap[staffId.toLowerCase()];
+    }
+
+    const nameCandidates = [
+      rec?.executedBy,
+      rec?.nurseName,
+      rec?.practitionerName,
+      rec?.completedBy,
+      rec?.cloturedBy,
+      rec?.triagedBy,
+      rec?.createdBy,
+    ];
+    for (const candidate of nameCandidates) {
+      const clean = String(candidate || '').trim();
+      if (clean && clean !== '--' && !clean.toLowerCase().includes('undefined')) {
+        // Also upgrade username/email into full staff name if present in hospitalStaffMap
+        return hospitalStaffMap[clean.toLowerCase()] || clean;
+      }
+    }
+    return '--';
+  };
+
+  // Listen to ALL triage history records for this hospital_id (no cross-tenant limit truncation)
   useEffect(() => {
     try {
-      const q = query(
-        collection(db, 'triage_records'),
-        orderBy('createdAt', 'desc'),
-        limit(100)
-      );
+      const q = query(collection(db, 'triage_records'), orderBy('createdAt', 'desc'));
       const unsubscribe = onSnapshot(q, (snapshot) => {
-        const records = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setTriageHistory(records.filter(r => belongsToTenant(r, activeTenantId)));
+        const records = snapshot.docs
+          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .filter(r => belongsToTenant(r, activeTenantId));
+        setTriageHistory(records);
       }, (err) => {
         console.warn("Error listening to triage_records:", err);
       });
@@ -113,17 +293,15 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
     }
   }, [activeTenantId]);
 
-  // Listen to nursing care acts from Firestore
+  // Listen to ALL nursing care acts for this hospital_id (not filtered by logged-in nurse & no cross-tenant limit truncation)
   useEffect(() => {
     try {
-      const q = query(
-        collection(db, 'nursing_acts'),
-        orderBy('createdAt', 'desc'),
-        limit(50)
-      );
+      const q = query(collection(db, 'nursing_acts'), orderBy('createdAt', 'desc'));
       const unsubscribe = onSnapshot(q, (snapshot) => {
-        const acts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setNursingActs(acts.filter(a => belongsToTenant(a, activeTenantId)));
+        const acts = snapshot.docs
+          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .filter(a => belongsToTenant(a, activeTenantId));
+        setNursingActs(acts);
       }, (err) => {
         console.warn("Error listening to nursing_acts:", err);
       });
@@ -655,16 +833,24 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       }
 
       const triageDocRef = doc(collection(db, 'triage_records'));
+      const safeTriagePatientName =
+        `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() ||
+        activePatient.patientName ||
+        activePatient.name ||
+        'Patient';
       setDoc(triageDocRef, sanitizeData(stampTenantData({
         id: triageDocRef.id,
         patientId: pId,
-        patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+        patientName: safeTriagePatientName,
         queueId: directQueueDocId || fallbackDocId,
         vitals: finalVitalsData,
         priority: assessPriority.priority,
         priorityAlerts: assessPriority.alerts,
         nurseName: nurseName,
         nurseId: user?.id || '',
+        executedBy: nurseName,
+        executedById: user?.id || '',
+        executed_by_user_id: user?.id || '',
         practitionerId: user?.id || '',
         practitionerName: nurseName,
         practitionerRole: user?.role || 'INFIRMIER',
@@ -758,11 +944,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       // 3. Mark or create act in nursing_acts as FAIT
       const actDocRef = doc(collection(db, 'nursing_acts'));
       const actLabel = activePatient.motifLabel || activePatient.motif || 'Soin Infirmier Ambulatoire';
+      const safeCarePatientName =
+        `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() ||
+        activePatient.patientName ||
+        activePatient.name ||
+        'Patient';
       setDoc(actDocRef, sanitizeData(stampTenantData({
         id: actDocRef.id,
         patientId: pId,
         patientDme: activePatient.dmeId || pId,
-        patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+        patientName: safeCarePatientName,
         careName: actLabel,
         actName: actLabel,
         name: actLabel,
@@ -771,9 +962,15 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         source: 'ACCUEIL',
         origin: 'ACCUEIL',
         status: 'FAIT',
+        statut: 'FAIT',
         priority: 'NORMAL',
+        nurseName: nurseName,
+        nurseId: nurseId,
         executedBy: nurseName,
         executedById: nurseId,
+        executed_by_user_id: nurseId,
+        practitionerId: nurseId,
+        practitionerName: nurseName,
         executedAt: today.toISOString(),
         createdAt: today.toISOString()
       }, user, establishment)), { merge: true }).catch(() => {});
@@ -783,13 +980,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
       setDoc(triageDocRef, sanitizeData(stampTenantData({
         id: triageDocRef.id,
         patientId: pId,
-        patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+        patientName: safeCarePatientName,
         queueId: directQueueDocId || '',
         vitals: finalVitalsData,
         priority: assessPriority.priority,
         priorityAlerts: assessPriority.alerts,
         nurseName: nurseName,
         nurseId: nurseId,
+        executedBy: nurseName,
+        executedById: nurseId,
+        executed_by_user_id: nurseId,
         practitionerId: nurseId,
         practitionerName: nurseName,
         practitionerRole: user?.role || 'INFIRMIER',
@@ -861,6 +1061,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
 
       const completedActPayload: Record<string, any> = {
         status: 'FAIT',
+        statut: 'FAIT',
         clinicalStatus: 'Fait',
         isClotured: true,
         cloturedAt: isoNow,
@@ -870,8 +1071,10 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         practitionerName: nurseName,
         practitionerRole: user?.role || 'INFIRMIER',
         nurseId: nurseId,
+        nurseName: nurseName,
         executedBy: nurseName,
         executedById: nurseId,
+        executed_by_user_id: nurseId,
         completedBy: nurseName,
         executedByRole: 'Infirmier(ère)',
         executionNotes: notesToSave,
@@ -2175,85 +2378,270 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         </div>
       )}
 
-      {/* HISTORIQUE TRIAGES TAB */}
-      {activeTab === 'historique' && (
-        <div className="bg-white p-6 md:p-8 rounded-[32px] border border-slate-200 shadow-xs space-y-6 animate-in fade-in duration-300">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-xl font-black text-slate-900">Historique & Registre des Triages</h3>
-              <p className="text-xs text-slate-400 font-medium">Recherchez parmi l'ensemble des constantes et évaluations effectuées</p>
+      {/* HISTORIQUE SOINS & TRIAGES TAB (Tous les infirmiers de l'établissement) */}
+      {activeTab === 'historique' && (() => {
+        const executedSoinsHistory = nursingActs.filter((a) => {
+          const st = String(a.statut || a.status || a.clinicalStatus || '').toUpperCase();
+          return ['FAIT', 'REALISE', 'RÉALISÉ', 'TERMINE', 'TERMINÉ', 'EFFECTUE', 'EFFECTUÉ', 'COMPLETED', 'DONE'].includes(st);
+        });
+
+        // Distinct executing nurse names across both soins and triages for optional filter
+        const availableNurses = Array.from(
+          new Set([
+            ...executedSoinsHistory.map((a) => resolveHistoryNurseName(a)),
+            ...triageHistory.map((t) => resolveHistoryNurseName(t)),
+          ].filter((n) => n && n !== '--'))
+        ).sort((a, b) => a.localeCompare(b, 'fr'));
+
+        const qLower = historySearch.trim().toLowerCase();
+
+        const filteredSoinsHistory = executedSoinsHistory.filter((a) => {
+          const ts = a.executedAt || a.completedAt || a.cloturedAt || a.createdAt || '';
+          const matchesDate = !selectedDate || ts.startsWith(selectedDate);
+          const pName = resolveHistoryPatientName(a);
+          const nName = resolveHistoryNurseName(a);
+          const actLabel = String(a.careName || a.actName || a.actType || a.name || a.motif || '').trim();
+          const matchesNurse = historyNurseFilter === 'ALL' || nName === historyNurseFilter;
+          const matchesSearch =
+            !qLower ||
+            pName.toLowerCase().includes(qLower) ||
+            nName.toLowerCase().includes(qLower) ||
+            actLabel.toLowerCase().includes(qLower);
+          return matchesDate && matchesNurse && matchesSearch;
+        });
+
+        const filteredTriageHistory = triageHistory.filter((t) => {
+          const matchesDate = !selectedDate || t.createdAt?.startsWith(selectedDate);
+          const pName = resolveHistoryPatientName(t);
+          const nName = resolveHistoryNurseName(t);
+          const matchesNurse = historyNurseFilter === 'ALL' || nName === historyNurseFilter;
+          const matchesSearch =
+            !qLower ||
+            pName.toLowerCase().includes(qLower) ||
+            nName.toLowerCase().includes(qLower);
+          return matchesDate && matchesNurse && matchesSearch;
+        });
+
+        const formatDateTimeCell = (iso?: string) => {
+          if (!iso) return '--';
+          const d = new Date(iso);
+          if (isNaN(d.getTime())) return iso;
+          const timeStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+          if (selectedDate) return timeStr;
+          return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} • ${timeStr}`;
+        };
+
+        return (
+          <div className="bg-white p-6 md:p-8 rounded-[32px] border border-slate-200 shadow-xs space-y-6 animate-in fade-in duration-300">
+            <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-xl font-black text-slate-900">
+                  {historySubView === 'soins'
+                    ? 'Historique des Soins & Actes Réalisés'
+                    : 'Historique & Registre des Triages'}
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  Traçabilité complète de tous les infirmiers de l&apos;établissement ({executedSoinsHistory.length} soin{executedSoinsHistory.length > 1 ? 's' : ''} réalisé{executedSoinsHistory.length > 1 ? 's' : ''} • {triageHistory.length} triage{triageHistory.length > 1 ? 's' : ''})
+                </p>
+              </div>
+
+              {/* Sub-view Switcher: Soins Réalisés vs Triages */}
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setHistorySubView('soins')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    historySubView === 'soins'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Syringe size={13} />
+                  Soins Réalisés ({filteredSoinsHistory.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistorySubView('triages')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    historySubView === 'triages'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Activity size={13} />
+                  Triages & Constantes ({filteredTriageHistory.length})
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+            {/* Filters row */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                />
+                {selectedDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate('')}
+                    className="px-2.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-[11px] font-bold transition-colors"
+                    title="Afficher toutes les dates"
+                  >
+                    Toutes dates
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={historyNurseFilter}
+                onChange={(e) => setHistoryNurseFilter(e.target.value)}
                 className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-              />
-              <div className="relative flex-1 sm:w-60">
+              >
+                <option value="ALL">Tous les infirmiers ({availableNurses.length})</option>
+                {availableNurses.map((nurse) => (
+                  <option key={nurse} value={nurse}>{nurse}</option>
+                ))}
+              </select>
+
+              <div className="relative flex-1 min-w-[220px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input
                   type="text"
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Rechercher patient..."
+                  placeholder="Rechercher patient, soin ou infirmier(ère)..."
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                 />
               </div>
             </div>
-          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                  <th className="pb-3">Heure & Date</th>
-                  <th className="pb-3">Patient</th>
-                  <th className="pb-3">TA (mmHg)</th>
-                  <th className="pb-3">FC (bpm)</th>
-                  <th className="pb-3">T° (°C)</th>
-                  <th className="pb-3">SpO2 (%)</th>
-                  <th className="pb-3">IMC</th>
-                  <th className="pb-3">Priorité</th>
-                  <th className="pb-3">Infirmier(ère)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {triageHistory
-                  .filter(t => {
-                    const matchesDate = !selectedDate || t.createdAt?.startsWith(selectedDate);
-                    const matchesSearch = !historySearch.trim() || (t.patientName && t.patientName.toLowerCase().includes(historySearch.toLowerCase()));
-                    return matchesDate && matchesSearch;
-                  })
-                  .map((t, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 font-mono text-[11px] text-slate-500">
-                        {t.createdAt ? new Date(t.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--'}
-                      </td>
-                      <td className="py-3 font-black text-slate-900">{t.patientName}</td>
-                      <td className="py-3 font-bold text-slate-700">{t.vitals?.bp || (t.vitals?.bpSys ? `${t.vitals.bpSys}/${t.vitals.bpDia}` : '--')}</td>
-                      <td className="py-3 font-bold text-slate-700">{t.vitals?.heartRate || t.vitals?.pulse || '--'}</td>
-                      <td className="py-3 font-bold text-slate-700">{t.vitals?.temp || '--'}°</td>
-                      <td className="py-3 font-bold text-slate-700">{t.vitals?.spo2 || '--'}%</td>
-                      <td className="py-3 font-bold text-slate-700">{t.vitals?.bmi || '--'}</td>
-                      <td className="py-3">
-                        <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                          t.priority === 'critique' ? 'bg-rose-100 text-rose-700' :
-                          t.priority === 'urgent' ? 'bg-amber-100 text-amber-700' :
-                          'bg-emerald-100 text-emerald-700'
-                        }`}>
-                          {t.priority || 'normal'}
-                        </span>
-                      </td>
-                      <td className="py-3 text-slate-500 font-medium">{t.nurseName || '--'}</td>
+            {historySubView === 'soins' ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                      <th className="pb-3">Heure & Date</th>
+                      <th className="pb-3">Patient</th>
+                      <th className="pb-3">Soin / Acte Réalisé</th>
+                      <th className="pb-3">Origine</th>
+                      <th className="pb-3">Notes / Observations</th>
+                      <th className="pb-3">Statut</th>
+                      <th className="pb-3">Infirmier(ère) Exécutant(e)</th>
                     </tr>
-                  ))}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredSoinsHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-400 font-medium">
+                          Aucun soin réalisé trouvé pour les filtres sélectionnés.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSoinsHistory.map((act, idx) => {
+                        const pName = resolveHistoryPatientName(act);
+                        const nName = resolveHistoryNurseName(act);
+                        const actLabel = act.careName || act.actName || act.actType || act.name || act.motif || 'Soin infirmier';
+                        const originLabel = act.origin || act.source || act.service || 'SOINS';
+                        const ts = act.executedAt || act.completedAt || act.cloturedAt || act.createdAt;
+                        return (
+                          <tr key={act.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                              {formatDateTimeCell(ts)}
+                            </td>
+                            <td className="py-3 font-black text-slate-900">{pName}</td>
+                            <td className="py-3 font-bold text-slate-800">{actLabel}</td>
+                            <td className="py-3">
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold uppercase">
+                                {originLabel}
+                              </span>
+                            </td>
+                            <td className="py-3 text-slate-500 max-w-[240px] truncate" title={act.executionNotes || ''}>
+                              {act.executionNotes || '—'}
+                            </td>
+                            <td className="py-3">
+                              <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-700">
+                                FAIT
+                              </span>
+                            </td>
+                            <td className="py-3 font-bold text-slate-800">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-100 text-[11px] font-bold">
+                                <User size={12} className="text-blue-600 shrink-0" />
+                                {nName}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                      <th className="pb-3">Heure & Date</th>
+                      <th className="pb-3">Patient</th>
+                      <th className="pb-3">TA (mmHg)</th>
+                      <th className="pb-3">FC (bpm)</th>
+                      <th className="pb-3">T° (°C)</th>
+                      <th className="pb-3">SpO2 (%)</th>
+                      <th className="pb-3">IMC</th>
+                      <th className="pb-3">Priorité</th>
+                      <th className="pb-3">Infirmier(ère)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredTriageHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-10 text-center text-slate-400 font-medium">
+                          Aucun triage enregistré pour les filtres sélectionnés.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredTriageHistory.map((t, idx) => {
+                        const pName = resolveHistoryPatientName(t);
+                        const nName = resolveHistoryNurseName(t);
+                        return (
+                          <tr key={t.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                              {formatDateTimeCell(t.createdAt)}
+                            </td>
+                            <td className="py-3 font-black text-slate-900">{pName}</td>
+                            <td className="py-3 font-bold text-slate-700">{t.vitals?.bp || (t.vitals?.bpSys ? `${t.vitals.bpSys}/${t.vitals.bpDia}` : '--')}</td>
+                            <td className="py-3 font-bold text-slate-700">{t.vitals?.heartRate || t.vitals?.pulse || '--'}</td>
+                            <td className="py-3 font-bold text-slate-700">{t.vitals?.temp ? `${t.vitals.temp}°` : '--'}</td>
+                            <td className="py-3 font-bold text-slate-700">{t.vitals?.spo2 ? `${t.vitals.spo2}%` : '--'}</td>
+                            <td className="py-3 font-bold text-slate-700">{t.vitals?.bmi || '--'}</td>
+                            <td className="py-3">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                t.priority === 'critique' ? 'bg-rose-100 text-rose-700' :
+                                t.priority === 'urgent' ? 'bg-amber-100 text-amber-700' :
+                                'bg-emerald-100 text-emerald-700'
+                              }`}>
+                                {t.priority || 'normal'}
+                              </span>
+                            </td>
+                            <td className="py-3 font-bold text-slate-800">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-bold">
+                                {nName}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* UNIFIED SOINS & ACTES INFIRMIERS — GROUPED BY PATIENT ACROSS ALL MODULES */}
       {(activeTab === 'soins' || activeTab === 'soins_hosp' || activeTab === 'hospitalisation') && (

@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Avatar } from '../components/common/Avatar';
+import { HospitalBrandLogo } from '../components/common/HospitalBrandLogo';
+import { useHospitalBranding } from '../src/utils/hospitalBranding';
+import { getActiveTenantId } from '../src/utils/tenant';
 import {
   Users,
   Stethoscope,
@@ -262,6 +265,7 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
   const { alerts, criticalCount, totalCount, navigateToAlert } = useSystemAlerts(user);
   const { services, loading: servicesLoading } = useHospitalServices();
   const { establishment } = useSettings();
+  const hospitalBranding = useHospitalBranding(establishment, getActiveTenantId(user, establishment));
   const { roles: customRoles } = useCustomRoles(user);
   const [sidebarIconSize, setSidebarIconSize] = useState<number>(() =>
     establishment?.sidebarIconSize
@@ -587,30 +591,33 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
               : 'bg-[#f3f4f8]/95'
         }`}
       >
-        {/* Left App Brand Mark */}
-        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+        {/* Left Hospital Brand Mark */}
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0 max-w-[34%]">
           <button
             type="button"
             onClick={() => {
               setActiveCategory('home');
               setSearchTerm('');
             }}
-            className="flex items-center gap-2.5 cursor-pointer group"
-            title="Accueil SmartHosto"
+            className="flex items-center gap-2.5 cursor-pointer group min-w-0"
+            title={`Accueil — ${hospitalBranding.name}`}
           >
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#2899f5] to-[#005fb8] flex items-center justify-center shadow-[0_2px_10px_rgba(0,120,212,0.45),inset_0_1px_0_rgba(255,255,255,0.35)]">
-              <Activity size={16} className="text-white" />
-            </div>
-            <div className="flex items-baseline gap-1.5">
+            <HospitalBrandLogo
+              establishment={establishment}
+              size="xs"
+              isDark={isDark || isFestive}
+              className="group-hover:scale-[1.04]"
+            />
+            <div className="flex items-baseline gap-1.5 min-w-0">
               <span
-                className={`text-[13.5px] font-semibold tracking-tight ${
+                className={`text-[13.5px] font-bold tracking-tight truncate ${
                   isDark ? 'text-zinc-100' : 'text-slate-900'
                 }`}
               >
-                SmartHosto
+                {hospitalBranding.name}
               </span>
               <span
-                className={`hidden xl:inline text-[11px] font-medium ${
+                className={`hidden xl:inline text-[11px] font-medium shrink-0 ${
                   isDark ? 'text-zinc-400' : 'text-slate-500'
                 }`}
               >

@@ -9,7 +9,9 @@ import {
   collection, where, getDocs, setDoc 
 } from 'firebase/firestore';
 import { Bed, Room, User as UserType } from '../../types';
-import { stampTenantData } from '../../src/utils/tenant';
+import { getActiveTenantId, stampTenantData } from '../../src/utils/tenant';
+import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
+import { SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 
 interface BedDischargeModalProps {
   isOpen: boolean;
@@ -191,20 +193,51 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
           }
         });
 
-        const totalHospitalisationInvoice = billingItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
-        if (totalHospitalisationInvoice > 0) {
+        const grossHospitalisationInvoice = billingItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+        const hospTenantId = getActiveTenantId(currentUser);
+        const hospPartnerEval =
+          grossHospitalisationInvoice > 0
+            ? await resolvePatientPartnerAndPricing({
+                tenantId: hospTenantId,
+                patientId: bed.patientId,
+                visiteId: (bed as any).visite_id || '',
+                moduleCode: 'HOSPITALISATION',
+                prixInitial: grossHospitalisationInvoice,
+              })
+            : { partner: null, matricule: '', pricing: null };
+        const hospPricing = hospPartnerEval.pricing;
+        const totalHospitalisationInvoice = hospPricing
+          ? hospPricing.net_a_payer_patient
+          : grossHospitalisationInvoice;
+
+        if (grossHospitalisationInvoice > 0) {
           const reqId = `REQ-HOSP-${Date.now()}`;
           batch.set(doc(db, 'payment_requests', reqId), sanitizeData(stampTenantData({
             id: reqId,
             patientId: bed.patientId,
             patientName: bed.patientName || 'Patient Hospitalisé',
+            visite_id: (bed as any).visite_id || '',
             requestingService: 'Hospitalisation',
             sourceModule: 'Inpatient',
             type: 'HOSPITALISATION',
             items: billingItems,
             totalAmount: totalHospitalisationInvoice,
             amountPaid: 0,
-            status: 'PENDING',
+            status: totalHospitalisationInvoice <= 0 ? 'PAID' : 'PENDING',
+            ...(hospPricing
+              ? {
+                  partenaire_id: hospPricing.partenaire_id,
+                  partenaire_nom: hospPricing.partenaire_nom,
+                  partenaire_code: hospPricing.partenaire_code,
+                  partenaire_matricule: hospPartnerEval.matricule || '',
+                  mode_avantage: hospPricing.mode_avantage,
+                  partenaire_module_code: 'HOSPITALISATION',
+                  prix_unitaire_initial: hospPricing.prix_unitaire_initial,
+                  taux_avantage_applique: hospPricing.taux_avantage_applique,
+                  montant_avantage: hospPricing.montant_avantage,
+                  net_a_payer_patient: hospPricing.net_a_payer_patient,
+                }
+              : {}),
             createdAt: now.toISOString(),
             createdBy: currentUser?.name || 'Hospitalisation',
             createdById: currentUser?.id || ''
@@ -375,10 +408,11 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
             <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest block">
               Observations de sortie (optionnel)
             </label>
-            <textarea
+            <SmartAutocompleteTextarea
+              domain="hospitalisation"
               rows={2}
               value={dischargeNotes}
-              onChange={(e) => setDischargeNotes(e.target.value)}
+              onValueChange={(val) => setDischargeNotes(val)}
               placeholder="Consignes de sortie, traitement post-hospitalisation, rendez-vous de contrôle..."
               className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-bold text-slate-900 text-sm resize-none"
             />

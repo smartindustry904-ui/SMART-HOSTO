@@ -36,6 +36,8 @@ import {
   syncInpatientProRataBilling,
 } from '../src/utils/hospitalisation';
 import { findActiveVisitForPatient, flagActiveVisitForUrgences } from '../src/utils/visitCycle';
+import { resolvePatientPartnerAndPricing } from '../src/utils/partenairesEngine';
+import { offlineDb } from '../src/offline/offlineDb';
 import { deductConsumablesForAct } from '../src/utils/consumablesStock';
 import { getApiUrl } from '../src/utils/apiConfig';
 import {
@@ -260,6 +262,8 @@ const Consultation: React.FC<ConsultationProps> = ({
   const [isClosing, setIsClosing] = useState(false);
   const [dispatchToPharmacy, setDispatchToPharmacy] = useState(true);
   const [dispatchToLab, setDispatchToLab] = useState(true);
+  const [selectedClosurePharmaKeys, setSelectedClosurePharmaKeys] = useState<string[]>([]);
+  const [selectedClosureLabKeys, setSelectedClosureLabKeys] = useState<string[]>([]);
   const [isEndingSession, setIsEndingSession] = useState(false);
   const [isHospitalizing, setIsHospitalizing] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
@@ -1603,9 +1607,21 @@ const Consultation: React.FC<ConsultationProps> = ({
       observation: fallbackObservation
     };
 
+    const getClosureItemKey = (it: any, idx: number) =>
+      String(it?.id || it?.acte_id || it?.actId || it?.produit_id || it?.medicationId || `${it?.name || 'item'}_${idx}`);
+
+    const untransmittedMeds = (validatedData.prescriptions || [])
+      .map((p: any, idx: number) => ({ p, key: getClosureItemKey(p, idx) }))
+      .filter(({ p }) => !p.isTransmitted && !p.est_externe && !p.isExternal);
+    const untransmittedLabItems = (validatedData.examensDemandes || [])
+      .map((e: any, idx: number) => ({ e, key: getClosureItemKey(e, idx) }))
+      .filter(({ e }) => !e.isTransmitted);
+
     setCompilationData(validatedData);
-    setDispatchToPharmacy((validatedData.prescriptions || []).some((p: any) => !p.isTransmitted));
-    setDispatchToLab((validatedData.examensDemandes || []).some((e: any) => !e.isTransmitted));
+    setSelectedClosurePharmaKeys(untransmittedMeds.map((x) => x.key));
+    setSelectedClosureLabKeys(untransmittedLabItems.map((x) => x.key));
+    setDispatchToPharmacy(untransmittedMeds.length > 0);
+    setDispatchToLab(untransmittedLabItems.length > 0);
     setShowClosureDialog(true);
   };
 
@@ -1691,17 +1707,27 @@ const Consultation: React.FC<ConsultationProps> = ({
         updatedAt: today.toISOString()
       }, user)));
 
-      // 2. Create the Pharmacy Request document in 'pending_prescriptions' ONLY when dispatchToPharmacy is checked
+      // 2. Create the Pharmacy Request document in 'pending_prescriptions' ONLY for selectively checked non-external items
+      const getClosureKey = (it: any, idx: number) =>
+        String(it?.id || it?.acte_id || it?.actId || it?.produit_id || it?.medicationId || `${it?.name || 'item'}_${idx}`);
+
       const untransmittedPrescriptions = dispatchToPharmacy
-        ? (compilationData.prescriptions || []).filter((p: any) => !p.isTransmitted)
+        ? (compilationData.prescriptions || []).filter((p: any, idx: number) => {
+            if (p.isTransmitted || p.est_externe || p.isExternal) return false;
+            return selectedClosurePharmaKeys.includes(getClosureKey(p, idx));
+          })
         : [];
       if (untransmittedPrescriptions.length > 0) {
         const prescId = compilationData.prescriptionId || `ORD-${activePatient.id}-${consultationId}`;
         const pharmDocRef = doc(db, 'pending_prescriptions', prescId);
         batch.set(pharmDocRef, sanitizeData(stampTenantData({
           id: prescId,
+          visite_id: activePatient.visite_id || '',
+          consultationId,
           patientId: activePatient.id,
+          dmeId: targetDmeId,
           patient: `${activePatient.lastName} ${activePatient.firstName}`,
+          patientName: `${activePatient.lastName} ${activePatient.firstName}`,
           doctor: practitionerName,
           doctorName: practitionerName,
           doctorId: practitionerId,
@@ -1712,30 +1738,46 @@ const Consultation: React.FC<ConsultationProps> = ({
           practitionerRole: user?.role || 'MEDECIN',
           date: dateStr,
           items: untransmittedPrescriptions.map((p: any) => ({
+            id: p.id || p.produit_id || p.medicationId || '',
+            produit_id: p.produit_id || p.medicationId || p.id || '',
+            medicationId: p.medicationId || p.produit_id || p.id || '',
             name: p.name,
-            posology: p.posologie,
+            posology: p.posologie || p.posology || '',
             quantity: Number(p.quantity) || 1,
-            price: p.price || 1500,
+            price: Number(p.price ?? p.unitPrice ?? 0) || 0,
             practitionerId: practitionerId,
             practitionerName: practitionerName
           })),
           createdAt: today.toISOString(),
-          status: 'pending'
-        }, user)), { merge: true });
+          status: 'pending',
+          statut: 'EN_ATTENTE_PHARMACIE'
+        }, user, establishment)), { merge: true });
       }
 
-      // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY when dispatchToLab is checked
+      // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY for selectively checked lab exams
       const untransmittedExams = dispatchToLab
-        ? (compilationData.examensDemandes || []).filter((e: any) => !e.isTransmitted)
+        ? (compilationData.examensDemandes || []).filter((e: any, idx: number) => {
+            if (e.isTransmitted) return false;
+            return selectedClosureLabKeys.includes(getClosureKey(e, idx));
+          })
         : [];
       if (untransmittedExams.length > 0) {
         const labId = compilationData.labRequestId || `LAB-${activePatient.id}-${consultationId}`;
         const labDocRef = doc(db, 'lab_requests', labId);
-        batch.set(labDocRef, sanitizeData(stampTenantData({
+        const labComputedTotal = untransmittedExams.reduce(
+          (sum: number, e: any) => sum + (Number(e.price ?? e.unitPrice ?? 0) || 0),
+          0
+        );
+        const labPayload = sanitizeData(stampTenantData({
           id: labId,
+          visite_id: activePatient.visite_id || '',
+          consultationId,
           patientId: activePatient.id,
+          dmeId: targetDmeId,
           patientName: `${activePatient.lastName} ${activePatient.firstName}`,
-          date: dateStr,
+          requestingService: 'Consultation',
+          department: 'Consultation',
+          date: today.toISOString(),
           time: timeStr,
           doctor: practitionerName,
           doctorName: practitionerName,
@@ -1746,14 +1788,29 @@ const Consultation: React.FC<ConsultationProps> = ({
           practitionerName: practitionerName,
           practitionerRole: user?.role || 'MEDECIN',
           status: 'en attente',
+          billingStatus: labComputedTotal === 0 ? 'exonéré' : 'pending',
+          totalAmount: labComputedTotal,
           exams: untransmittedExams.map((e: any) => ({
+            actId: e.acte_id || e.actId || e.id || '',
+            acte_id: e.acte_id || e.actId || e.id || null,
             name: e.name,
+            price: Number(e.price ?? e.unitPrice ?? 0) || 0,
+            category: e.category || 'Laboratoire',
             urgent: e.urgent || false,
             practitionerId: practitionerId,
             practitionerName: practitionerName
           })),
           createdAt: today.toISOString()
-        }, user)), { merge: true });
+        }, user, establishment));
+        batch.set(labDocRef, labPayload, { merge: true });
+        offlineDb.labo_demandes.put({
+          pk: `${activeTenantId}::${labId}`,
+          id: labId,
+          hospital_id: activeTenantId,
+          source_collection: 'lab_requests',
+          updated_at: today.toISOString(),
+          data: labPayload as any,
+        }).catch(() => {});
       }
 
       // 4. Update appointment status to COMPLETED asynchronously (offline-first, non-blocking)
@@ -1858,8 +1915,8 @@ const Consultation: React.FC<ConsultationProps> = ({
       // NOTE: Medications are routed EXCLUSIVELY to Pharmacie (`EN_ATTENTE_PHARMACIE`).
       // Caisse medication lines are generated ONLY after Pharmacie validates stock & packaging (`VALIDE_PHARMACIE`).
       
-      if (dispatchToLab && compilationData.examensDemandes) {
-        compilationData.examensDemandes.forEach((e: any) => {
+      if (dispatchToLab && untransmittedExams.length > 0) {
+        untransmittedExams.forEach((e: any) => {
           if (e.isTransmitted || e.status === 'PAID' || e.status === 'payé' || e.isPaid) return; // Strict filter on transmitted / paid exams
           const cleanName = (e.name || '').trim();
           if (!cleanName) return;
@@ -1907,20 +1964,45 @@ const Consultation: React.FC<ConsultationProps> = ({
         });
 
       if (invoiceItems.length > 0) {
-        totalAmount = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
-        if (totalAmount > 0) {
+        const grossLabTotal = invoiceItems.reduce((sum, item) => sum + item.totalPrice, 0);
+        if (grossLabTotal > 0) {
+          const labPartnerEval = await resolvePatientPartnerAndPricing({
+            tenantId: activeTenantId,
+            patientId: activePatient.id,
+            visiteId: activePatient.visite_id || '',
+            patientRecord: activePatient,
+            moduleCode: 'LABORATOIRE',
+            prixInitial: grossLabTotal,
+          });
+          const labPricing = labPartnerEval.pricing;
+          totalAmount = labPricing ? labPricing.net_a_payer_patient : grossLabTotal;
           invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
           const newPaymentRequest: any = {
             id: invoiceId,
+            visite_id: activePatient.visite_id || '',
             patientId: activePatient.id,
             patientName: `${activePatient.lastName} ${activePatient.firstName}`,
             requestingService: 'Consultation',
             sourceModule: 'Consultation',
-            type: 'CONSULTATION',
+            type: 'LABORATOIRE',
             items: invoiceItems,
             totalAmount: totalAmount,
             amountPaid: 0,
-            status: 'PENDING',
+            status: totalAmount <= 0 ? 'PAID' : 'PENDING',
+            ...(labPricing
+              ? {
+                  partenaire_id: labPricing.partenaire_id,
+                  partenaire_nom: labPricing.partenaire_nom,
+                  partenaire_code: labPricing.partenaire_code,
+                  partenaire_matricule: labPartnerEval.matricule || '',
+                  mode_avantage: labPricing.mode_avantage,
+                  partenaire_module_code: 'LABORATOIRE',
+                  prix_unitaire_initial: labPricing.prix_unitaire_initial,
+                  taux_avantage_applique: labPricing.taux_avantage_applique,
+                  montant_avantage: labPricing.montant_avantage,
+                  net_a_payer_patient: labPricing.net_a_payer_patient,
+                }
+              : {}),
             createdAt: today.toISOString(),
             createdBy: practitionerName,
             practitionerId: practitionerId,
@@ -1932,7 +2014,7 @@ const Consultation: React.FC<ConsultationProps> = ({
             cloturedAt: today.toISOString()
           };
 
-          batch.set(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData(newPaymentRequest, user)));
+          batch.set(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData(newPaymentRequest, user, establishment)));
         }
       }
 
@@ -2102,8 +2184,8 @@ const Consultation: React.FC<ConsultationProps> = ({
         date: dateStr,
         time: timeStr,
         timestamp: today.toISOString(),
-        action: `Transmission ordonnance au comptoir Pharmacie et à la Caisse - Patient: ${activePatient.lastName} ${activePatient.firstName}`,
-        details: { prescriptionId, invoiceId, totalAmount, medsCount: prescriptions.length },
+        action: `Transmission ordonnance au comptoir Pharmacie - Patient: ${activePatient.lastName} ${activePatient.firstName}`,
+        details: { prescriptionId, medsCount: prescriptions.length },
         module: 'Consultation'
       }));
 
@@ -3729,50 +3811,175 @@ const Consultation: React.FC<ConsultationProps> = ({
                       </div>
                     </div>
 
-                    {/* SECTION 3: Destination Dispatch Checkboxes */}
-                    <div className="p-4 bg-blue-50/60 dark:bg-blue-500/10 rounded-2xl border border-blue-200/80 dark:border-blue-500/30 space-y-2.5">
-                      <h4 className="text-[11px] font-black text-blue-950 dark:text-blue-200 uppercase tracking-wider flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">3</span>
-                        Transmission aux Services Destinataires
-                      </h4>
-                      <div className="space-y-2">
-                        <label className={`flex items-center justify-between gap-3 p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-blue-100 dark:border-slate-800 ${untransmittedPharmaCount === 0 ? 'opacity-60' : 'cursor-pointer hover:border-blue-300'}`}>
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={dispatchToPharmacy && untransmittedPharmaCount > 0}
-                              disabled={isClosing || untransmittedPharmaCount === 0}
-                              onChange={(e) => setDispatchToPharmacy(e.target.checked)}
-                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
-                            />
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                              Envoyer l'ordonnance à la Pharmacie
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-black text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 px-2 py-0.5 rounded-md">
-                            {untransmittedPharmaCount > 0 ? `${untransmittedPharmaCount} à transmettre` : 'Aucun / Déjà envoyé'}
-                          </span>
-                        </label>
+                    {/* SECTION 3: Selective Destination Dispatch Checkboxes (Per-Item Confirmation) */}
+                    {(() => {
+                      const getKey = (it: any, idx: number) =>
+                        String(it?.id || it?.acte_id || it?.actId || it?.produit_id || it?.medicationId || `${it?.name || 'item'}_${idx}`);
+                      const selectablePharma = (compilationData.prescriptions || [])
+                        .map((p: any, idx: number) => ({ item: p, key: getKey(p, idx) }))
+                        .filter(({ item }) => !item.isTransmitted && !item.est_externe && !item.isExternal);
+                      const selectableLabs = (compilationData.examensDemandes || [])
+                        .map((e: any, idx: number) => ({ item: e, key: getKey(e, idx) }))
+                        .filter(({ item }) => !item.isTransmitted);
 
-                        <label className={`flex items-center justify-between gap-3 p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-blue-100 dark:border-slate-800 ${untransmittedLabsCount === 0 ? 'opacity-60' : 'cursor-pointer hover:border-blue-300'}`}>
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={dispatchToLab && untransmittedLabsCount > 0}
-                              disabled={isClosing || untransmittedLabsCount === 0}
-                              onChange={(e) => setDispatchToLab(e.target.checked)}
-                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
-                            />
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                              Envoyer les examens au Laboratoire
-                            </span>
+                      const selectedPharmaCount = dispatchToPharmacy
+                        ? selectablePharma.filter((x) => selectedClosurePharmaKeys.includes(x.key)).length
+                        : 0;
+                      const selectedLabCount = dispatchToLab
+                        ? selectableLabs.filter((x) => selectedClosureLabKeys.includes(x.key)).length
+                        : 0;
+
+                      const toggleSinglePharma = (key: string) => {
+                        setSelectedClosurePharmaKeys((prev) => {
+                          const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+                          setDispatchToPharmacy(next.length > 0);
+                          return next;
+                        });
+                      };
+
+                      const toggleSingleLab = (key: string) => {
+                        setSelectedClosureLabKeys((prev) => {
+                          const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+                          setDispatchToLab(next.length > 0);
+                          return next;
+                        });
+                      };
+
+                      return (
+                        <div className="p-4 bg-blue-50/60 dark:bg-blue-500/10 rounded-2xl border border-blue-200/80 dark:border-blue-500/30 space-y-3">
+                          <h4 className="text-[11px] font-black text-blue-950 dark:text-blue-200 uppercase tracking-wider flex items-center gap-2">
+                            <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">3</span>
+                            Transmission Sélective aux Services Destinataires
+                          </h4>
+
+                          {/* Pharmacie Master + Per-Medication Checkboxes */}
+                          <div className="bg-white dark:bg-slate-900 rounded-xl border border-blue-100 dark:border-slate-800 overflow-hidden">
+                            <label className={`flex items-center justify-between gap-3 p-2.5 ${selectablePharma.length === 0 ? 'opacity-60' : 'cursor-pointer hover:bg-blue-50/40'}`}>
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={dispatchToPharmacy && selectedPharmaCount > 0}
+                                  disabled={isClosing || selectablePharma.length === 0}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setDispatchToPharmacy(checked);
+                                    setSelectedClosurePharmaKeys(checked ? selectablePharma.map((x) => x.key) : []);
+                                  }}
+                                  className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                                />
+                                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                  💊 Envoyer les médicaments sélectionnés à la Pharmacie
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-black text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 px-2 py-0.5 rounded-md">
+                                {selectablePharma.length > 0
+                                  ? `${selectedPharmaCount} / ${selectablePharma.length} sélectionné${selectedPharmaCount > 1 ? 's' : ''}`
+                                  : 'Aucun / Déjà envoyé'}
+                              </span>
+                            </label>
+                            {selectablePharma.length > 0 && (
+                              <div className="px-3 pb-2.5 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-1.5 bg-slate-50/60 dark:bg-slate-900/50">
+                                {selectablePharma.map(({ item, key }) => {
+                                  const isChecked = dispatchToPharmacy && selectedClosurePharmaKeys.includes(key);
+                                  return (
+                                    <label
+                                      key={key}
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                        isChecked
+                                          ? 'bg-white dark:bg-slate-800 border-blue-200 dark:border-blue-500/40 text-slate-800 dark:text-slate-100'
+                                          : 'bg-slate-100/70 dark:bg-slate-900 border-slate-200/70 text-slate-400 line-through'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={isChecked}
+                                          disabled={isClosing}
+                                          onChange={() => toggleSinglePharma(key)}
+                                          className="w-3.5 h-3.5 rounded accent-blue-600 shrink-0 cursor-pointer"
+                                        />
+                                        <span className="font-bold truncate">{item.name}</span>
+                                        {item.posologie && (
+                                          <span className="text-[10px] text-slate-400 truncate hidden sm:inline">
+                                            ({item.posologie})
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="text-[10px] font-black text-slate-500 shrink-0">
+                                        ×{item.quantity || 1}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
-                          <span className="text-[10px] font-black text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-500/10 px-2 py-0.5 rounded-md">
-                            {untransmittedLabsCount > 0 ? `${untransmittedLabsCount} à transmettre` : 'Aucun / Déjà envoyé'}
-                          </span>
-                        </label>
-                      </div>
-                    </div>
+
+                          {/* Laboratoire Master + Per-Exam Checkboxes */}
+                          <div className="bg-white dark:bg-slate-900 rounded-xl border border-purple-100 dark:border-slate-800 overflow-hidden">
+                            <label className={`flex items-center justify-between gap-3 p-2.5 ${selectableLabs.length === 0 ? 'opacity-60' : 'cursor-pointer hover:bg-purple-50/40'}`}>
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={dispatchToLab && selectedLabCount > 0}
+                                  disabled={isClosing || selectableLabs.length === 0}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setDispatchToLab(checked);
+                                    setSelectedClosureLabKeys(checked ? selectableLabs.map((x) => x.key) : []);
+                                  }}
+                                  className="w-4 h-4 rounded accent-purple-600 cursor-pointer"
+                                />
+                                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                  🧪 Envoyer les examens sélectionnés au Laboratoire
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-black text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-500/10 px-2 py-0.5 rounded-md">
+                                {selectableLabs.length > 0
+                                  ? `${selectedLabCount} / ${selectableLabs.length} sélectionné${selectedLabCount > 1 ? 's' : ''}`
+                                  : 'Aucun / Déjà envoyé'}
+                              </span>
+                            </label>
+                            {selectableLabs.length > 0 && (
+                              <div className="px-3 pb-2.5 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-1.5 bg-slate-50/60 dark:bg-slate-900/50">
+                                {selectableLabs.map(({ item, key }) => {
+                                  const isChecked = dispatchToLab && selectedClosureLabKeys.includes(key);
+                                  return (
+                                    <label
+                                      key={key}
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                        isChecked
+                                          ? 'bg-white dark:bg-slate-800 border-purple-200 dark:border-purple-500/40 text-slate-800 dark:text-slate-100'
+                                          : 'bg-slate-100/70 dark:bg-slate-900 border-slate-200/70 text-slate-400 line-through'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={isChecked}
+                                          disabled={isClosing}
+                                          onChange={() => toggleSingleLab(key)}
+                                          className="w-3.5 h-3.5 rounded accent-purple-600 shrink-0 cursor-pointer"
+                                        />
+                                        <span className="font-bold truncate">{item.name}</span>
+                                        {item.urgent && (
+                                          <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-black uppercase">
+                                            Urgent
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="text-[10px] font-mono font-bold text-slate-500 shrink-0">
+                                        {Number(item.price ?? item.unitPrice ?? 0).toLocaleString()} F
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </>
                 );
               })()}

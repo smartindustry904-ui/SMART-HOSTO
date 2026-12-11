@@ -5,7 +5,7 @@
  */
 
 export interface PrintOptions {
-  format?: 'THERMAL_80MM' | 'A4';
+  format?: 'THERMAL_80MM' | 'A4' | 'BOOKLET_A5';
   title?: string;
   onAfterPrint?: () => void;
 }
@@ -142,7 +142,109 @@ export const printElementDirectly = (
     }
   `;
 
-  const chosenPageStyles = format === 'THERMAL_80MM' ? thermalStyles : a4Styles;
+  const bookletA5Styles = `
+    @page {
+      size: A5 portrait !important;
+      margin: 5mm 6mm !important;
+    }
+    html, body {
+      width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
+      font-size: 9pt !important;
+      line-height: 1.3 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    #consultation-episode-print-area,
+    #active-consultation-report-print-area,
+    .booklet-print-root {
+      width: 100% !important;
+      max-width: 136mm !important;
+      margin: 0 auto !important;
+      padding: 2mm !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      font-size: 8.5pt !important;
+      line-height: 1.28 !important;
+    }
+    #consultation-episode-print-area > * + *,
+    #active-consultation-report-print-area > * + *,
+    .booklet-print-root > * + * {
+      margin-top: 2.5mm !important;
+    }
+    #consultation-episode-print-area section,
+    #active-consultation-report-print-area section,
+    .booklet-print-root section {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    #consultation-episode-print-area h1,
+    #active-consultation-report-print-area h1 {
+      font-size: 11pt !important;
+      line-height: 1.15 !important;
+    }
+    #consultation-episode-print-area h2,
+    #consultation-episode-print-area h3,
+    #active-consultation-report-print-area h2,
+    #active-consultation-report-print-area h3 {
+      font-size: 8.5pt !important;
+      margin-bottom: 1.5mm !important;
+    }
+    #consultation-episode-print-area p,
+    #consultation-episode-print-area td,
+    #consultation-episode-print-area th,
+    #consultation-episode-print-area li,
+    #active-consultation-report-print-area p,
+    #active-consultation-report-print-area td,
+    #active-consultation-report-print-area th,
+    #active-consultation-report-print-area li {
+      font-size: 8pt !important;
+      line-height: 1.25 !important;
+    }
+    #consultation-episode-print-area img,
+    #active-consultation-report-print-area img {
+      max-height: 34px !important;
+      max-width: 34px !important;
+    }
+    #consultation-episode-print-area .p-4,
+    #consultation-episode-print-area .p-5,
+    #consultation-episode-print-area .p-6,
+    #active-consultation-report-print-area .p-4,
+    #active-consultation-report-print-area .p-5,
+    #active-consultation-report-print-area .p-6 {
+      padding: 2mm 2.5mm !important;
+    }
+    #consultation-episode-print-area .space-y-5 > * + *,
+    #consultation-episode-print-area .space-y-4 > * + *,
+    #consultation-episode-print-area .space-y-3 > * + *,
+    #active-consultation-report-print-area .space-y-5 > * + *,
+    #active-consultation-report-print-area .space-y-4 > * + *,
+    #active-consultation-report-print-area .space-y-3 > * + * {
+      margin-top: 2mm !important;
+    }
+    .no-print,
+    .print\\:hidden {
+      display: none !important;
+    }
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+  `;
+
+  const chosenPageStyles =
+    format === 'THERMAL_80MM'
+      ? thermalStyles
+      : format === 'BOOKLET_A5'
+      ? bookletA5Styles
+      : a4Styles;
 
   // Clone source HTML cleanly (strip any outer hidden/scroll-clipping utilities on root)
   const cloned = sourceElement.cloneNode(true) as HTMLElement;

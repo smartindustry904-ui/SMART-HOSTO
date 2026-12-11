@@ -151,7 +151,7 @@ const App: React.FC = () => {
     initGlobalOfflineSyncListeners();
     if (!user || !activeTenantId) return;
 
-    // Sync hospital branding (logo_base64, metadata, footer) into IndexedDB for offline printing
+    // Sync hospital branding (logo_base64, metadata, footer) into IndexedDB for offline printing & navigation chrome
     if (establishment?.name) {
       saveHospitalBrandingOffline(activeTenantId, establishment);
     }
@@ -176,6 +176,22 @@ const App: React.FC = () => {
 
     return () => window.clearInterval(intervalId);
   }, [user?.id, activeTenantId]);
+
+  // Keep IndexedDB hospital branding cache live whenever the hospital name or logo changes
+  useEffect(() => {
+    if (!activeTenantId || !establishment?.name) return;
+    saveHospitalBrandingOffline(activeTenantId, establishment).catch(() => {});
+  }, [
+    activeTenantId,
+    establishment?.name,
+    establishment?.logo,
+    establishment?.logo_base64,
+    establishment?.logo_url,
+    establishment?.slogan,
+    establishment?.address,
+    establishment?.phone,
+    establishment?.email,
+  ]);
 
   // Cross-Module Direct Route: Consultation > Hospi -> Hospitalisation Patient File
   useEffect(() => {
@@ -390,19 +406,27 @@ const App: React.FC = () => {
               queueDocId: docSnap.id,
               clinicId: data.clinicId,
               hospital_id: data.hospital_id,
+              visite_id: data.visite_id || data.visitId || '',
               dmeId: data.dmeId || data.patientId,
               firstName: data.firstName,
               lastName: data.lastName,
               age: data.age,
+              birthDate: data.birthDate || '',
               gender: data.gender,
               time: data.time || 'Aujourd\'hui',
               motif: data.motif || 'CONSULTATION',
               motifId: data.motifId || '',
               motifLabel: data.motifLabel || '',
+              motif_consultation: data.motif_consultation || data.motifLabel || '',
+              acte_id: data.acte_id || data.actId || data.motifId || '',
+              consultationType: data.consultationType || data.speciality || '',
               speciality: data.speciality || '',
               queueName: data.queueName || '',
               service: data.service || '',
               serviceId: data.serviceId || '',
+              partenaire_id: data.partenaire_id || '',
+              partenaire_nom: data.partenaire_nom || '',
+              partenaire_matricule: data.partenaire_matricule || '',
               paymentStatus: data.paymentStatus || 'PENDING',
               priority: data.priority || 'normal',
               priorityAlerts: data.priorityAlerts || [],

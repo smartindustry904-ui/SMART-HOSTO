@@ -3,6 +3,7 @@ import { Search, FlaskConical, CheckCircle, Clock, FileText, Save, Activity, Ale
 import { LabExamRequest, ResultatLaboratoire, LigneResultat, ParametreResultat, MedicalAct } from '../../types';
 import { LabFilterToolbar, LabFilters } from '../../components/lab/LabFilterToolbar';
 import { EmptyFilterState } from '../../components/common/EmptyFilterState';
+import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { isStatusPrelevementFait } from '../../src/utils/labStatus';
 
 import { db, sanitizeData } from '../../src/firebase';
@@ -462,12 +463,12 @@ const ResultatsTab: React.FC<ResultatsTabProps> = ({ requests, updateRequests, r
                       </table>
 
                       <div className="mt-2.5 pt-2.5 border-t border-slate-100">
-                        <input 
-                          type="text"
+                        <SmartAutocompleteInput
+                          domain="labo"
                           value={ligne.conclusion || ''}
-                          onChange={(e) => handleConclusionChange(ligne.examId, e.target.value)}
+                          onValueChange={(val) => handleConclusionChange(ligne.examId, val)}
                           className="w-full px-3 py-1.5 bg-slate-50/80 border border-slate-200 rounded-lg text-xs outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                          placeholder="Conclusion ou remarque pour cet examen (optionnel)..."
+                          placeholder="Conclusion ou remarque pour cet examen (Tab pour accepter la suggestion)..."
                         />
                       </div>
                     </div>
@@ -476,12 +477,13 @@ const ResultatsTab: React.FC<ResultatsTabProps> = ({ requests, updateRequests, r
 
                 <div className="bg-white p-3 rounded-xl border border-slate-200">
                   <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Commentaire général du biologiste / laborantin</label>
-                  <textarea 
+                  <SmartAutocompleteTextarea
+                    domain="labo"
                     value={currentResultat.commentaireGlobal || ''}
-                    onChange={(e) => setCurrentResultat({...currentResultat, commentaireGlobal: e.target.value})}
+                    onValueChange={(val) => setCurrentResultat({ ...currentResultat, commentaireGlobal: val })}
                     rows={2}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none resize-none"
-                    placeholder="Commentaire de synthèse ou remarques médicales éventuelles..."
+                    placeholder="Commentaire de synthèse ou interprétation biologique (Tab pour compléter)..."
                   />
                 </div>
               </div>

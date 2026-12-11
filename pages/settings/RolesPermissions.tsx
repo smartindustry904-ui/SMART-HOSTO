@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CustomRole } from '../../types';
-import { DEFAULT_ROLES, PERMISSION_MODULES, MODULE_ACTIONS, GLOBAL_PERMISSIONS } from '../../constants/rbac';
-import { Shield, Plus, Edit2, Trash2, Copy, Check, X, ChevronDown, ChevronUp, Lock } from 'lucide-react';
+import { DEFAULT_ROLES, PERMISSION_MODULES, MODULE_ACTIONS, GLOBAL_PERMISSIONS, getTenantRoleDocId, mergeRolesWithDefaults } from '../../constants/rbac';
+import { Shield, Plus, Edit2, Trash2, Copy, Check, X, ChevronDown, ChevronUp, Lock, Loader2 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { getActiveTenantId, stampTenantData } from '../../src/utils/tenant';
@@ -21,6 +21,9 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<CustomRole | null>(null);
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
+  const [isSavingRole, setIsSavingRole] = useState(false);
+
+  const displayRoles = useMemo(() => mergeRolesWithDefaults(roles as any), [roles]);
 
   const activeTenantId = getActiveTenantId(currentUser);
   const licenseInfo = useHospitalLicense(currentUser);
@@ -57,12 +60,12 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
     return filtered;
   }, [licenseInfo.licensedServiceIds, services]);
 
-  // Initialize default roles if empty
+  // Always keep merged baseline + tenant custom roles hydrated
   useEffect(() => {
-    if (roles.length === 0) {
-      setRoles(DEFAULT_ROLES);
+    if (roles.length < DEFAULT_ROLES.length) {
+      setRoles(mergeRolesWithDefaults(roles as any));
     }
-  }, []);
+  }, [roles.length]);
 
   const handleOpenModal = (role?: CustomRole) => {
     if (role) {
@@ -88,53 +91,84 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
 
   const handleSaveRole = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRole || !editingRole.name.trim()) return;
+    if (!editingRole || !editingRole.name.trim() || isSavingRole) return;
 
-    const isDuplicateName = roles.some(r => r.name.toLowerCase() === editingRole.name.toLowerCase() && r.id !== editingRole.id);
+    const isDuplicateName = displayRoles.some(r => r.name.toLowerCase() === editingRole.name.toLowerCase() && r.id !== editingRole.id);
     if (isDuplicateName) {
       showMessage('error', 'Un rôle avec ce nom existe déjà');
       return;
     }
 
+    setIsSavingRole(true);
+    const firestoreDocId = (editingRole as any)._docId || getTenantRoleDocId(activeTenantId, editingRole.id);
+    const isBaselineSystem = DEFAULT_ROLES.some(dr => dr.id === editingRole.id);
+
     const updatedRole: CustomRole = { 
       ...editingRole, 
+      id: editingRole.id,
+      baseRoleId: editingRole.id,
+      _docId: firestoreDocId,
+      isSystem: isBaselineSystem || Boolean(editingRole.isSystem),
+      isCustomized: true,
       tenantId: activeTenantId,
       clinicId: activeTenantId,
       hospital_id: activeTenantId,
       updatedAt: new Date().toISOString() 
     } as any;
     
-    // Save to Firestore so changes persist and apply live to all users!
+    // Save to tenant-scoped doc in Firestore so changes persist and never overwrite another hospital
     try {
-      await setDoc(doc(db, 'hospital_roles', updatedRole.id), sanitizeData(stampTenantData(updatedRole, currentUser)), { merge: true });
+      await setDoc(doc(db, 'hospital_roles', firestoreDocId), sanitizeData(stampTenantData(updatedRole, currentUser)), { merge: true });
     } catch (err) {
       console.warn("Notice: Error saving role to Firestore, will update locally:", err);
+    } finally {
+      setIsSavingRole(false);
     }
 
-    if (roles.some(r => r.id === updatedRole.id)) {
-      setRoles(roles.map(r => r.id === updatedRole.id ? updatedRole : r));
-      showMessage('success', 'Rôle et habilitations modifiés avec succès. Les accès des utilisateurs associés sont immédiatement actualisés.');
-    } else {
-      setRoles([...roles, updatedRole]);
-      showMessage('success', 'Nouveau rôle créé et enregistré avec succès');
-    }
+    const nextRoles = displayRoles.some(r => r.id === updatedRole.id)
+      ? displayRoles.map(r => r.id === updatedRole.id ? updatedRole : r)
+      : [...displayRoles, updatedRole];
+
+    setRoles(mergeRolesWithDefaults(nextRoles as any));
+    showMessage(
+      'success',
+      displayRoles.some(r => r.id === updatedRole.id)
+        ? 'Rôle et habilitations modifiés avec succès. Les accès des utilisateurs associés sont immédiatement actualisés.'
+        : 'Nouveau rôle créé et enregistré avec succès'
+    );
     
     handleCloseModal();
   };
 
   const handleDeleteRole = async (id: string) => {
+    const isBaselineSystem = DEFAULT_ROLES.some(dr => dr.id === id);
     if (id === 'role_admin') {
       showMessage('error', 'Impossible de supprimer le rôle Administrateur principal (protection système)');
       return;
     }
 
+    const targetRole: any = displayRoles.find(r => r.id === id);
+    const firestoreDocId = targetRole?._docId || getTenantRoleDocId(activeTenantId, id);
+
     try {
-      await deleteDoc(doc(db, 'hospital_roles', id));
+      await deleteDoc(doc(db, 'hospital_roles', firestoreDocId));
+      // Also clean up any legacy unscoped doc if it belonged to this tenant
+      if (firestoreDocId !== id && activeTenantId === 'default_hospital') {
+        await deleteDoc(doc(db, 'hospital_roles', id)).catch(() => {});
+      }
     } catch (err) {
       console.warn("Notice: Error deleting role from Firestore:", err);
     }
 
-    // Remove the role from any users that might have it assigned
+    if (isBaselineSystem) {
+      // Deleting a customized baseline system role resets it cleanly back to system defaults
+      const resetDefault = DEFAULT_ROLES.find(dr => dr.id === id)!;
+      setRoles(mergeRolesWithDefaults(displayRoles.map(r => r.id === id ? resetDefault : r) as any));
+      showMessage('success', 'Rôle système réinitialisé aux permissions par défaut');
+      return;
+    }
+
+    // Remove custom role from any users that might have it assigned
     const updatedUsers = users.map(u => {
       if (u.roles?.includes(id)) {
         return { ...u, roles: u.roles.filter((rId: string) => rId !== id) };
@@ -143,14 +177,18 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
     });
     
     setUsers(updatedUsers);
-    setRoles(roles.filter(r => r.id !== id));
+    setRoles(mergeRolesWithDefaults(displayRoles.filter(r => r.id !== id) as any));
     showMessage('success', 'Rôle supprimé avec succès');
   };
 
   const handleDuplicateRole = async (role: CustomRole) => {
+    const customId = `role_custom_${Math.random().toString(36).substr(2, 9)}`;
+    const firestoreDocId = getTenantRoleDocId(activeTenantId, customId);
     const newRole: CustomRole = {
       ...role,
-      id: Math.random().toString(36).substr(2, 9),
+      id: customId,
+      baseRoleId: customId,
+      _docId: firestoreDocId,
       name: `${role.name} (Copie)`,
       isSystem: false,
       tenantId: activeTenantId,
@@ -161,12 +199,12 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
     } as any;
 
     try {
-      await setDoc(doc(db, 'hospital_roles', newRole.id), sanitizeData(stampTenantData(newRole, currentUser)));
+      await setDoc(doc(db, 'hospital_roles', firestoreDocId), sanitizeData(stampTenantData(newRole, currentUser)));
     } catch (err) {
       console.warn("Notice: Error saving duplicated role:", err);
     }
 
-    setRoles([...roles, newRole]);
+    setRoles(mergeRolesWithDefaults([...displayRoles, newRole] as any));
     showMessage('success', 'Rôle dupliqué avec succès');
   };
 
@@ -233,7 +271,9 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
-            {roles.map(role => {
+            {displayRoles.map(role => {
+              const isBaselineSystem = DEFAULT_ROLES.some(dr => dr.id === role.id);
+              const isCustomizedSystem = isBaselineSystem && Boolean((role as any).isCustomized);
               const assignedCount = users.filter(u => u.roles?.includes(role.id) || (u.role && u.role === role.name.toUpperCase())).length;
               
               return (
@@ -243,6 +283,7 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
                       <Shield size={16} className={role.isSystem ? 'text-rose-500' : 'text-blue-500'} />
                       <span className="font-bold text-slate-900">{role.name}</span>
                       {role.isSystem && <span className="px-2 py-0.5 bg-rose-50 text-rose-600 text-[9px] font-black uppercase rounded-full">Système</span>}
+                      {isCustomizedSystem && <span className="px-2 py-0.5 bg-blue-50 text-blue-600 text-[9px] font-black uppercase rounded-full">Personnalisé</span>}
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-slate-500 font-medium max-w-xs truncate" title={role.description}>
@@ -266,11 +307,21 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
                       </button>
                       <button 
                         onClick={() => handleDeleteRole(role.id)} 
-                        className={`flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${role.id === 'role_admin' ? 'text-slate-300 cursor-not-allowed' : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'}`}
-                        disabled={role.id === 'role_admin'}
-                        title={role.id === 'role_admin' ? "Rôle Admin protégé" : "Supprimer"}
+                        className={`flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${
+                          role.id === 'role_admin' || (isBaselineSystem && !isCustomizedSystem)
+                            ? 'text-slate-300 cursor-not-allowed'
+                            : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+                        }`}
+                        disabled={role.id === 'role_admin' || (isBaselineSystem && !isCustomizedSystem)}
+                        title={
+                          role.id === 'role_admin'
+                            ? "Rôle Admin protégé"
+                            : isBaselineSystem
+                              ? (isCustomizedSystem ? "Réinitialiser aux permissions par défaut" : "Rôle système par défaut")
+                              : "Supprimer"
+                        }
                       >
-                        <Trash2 size={14} /> Supprimer
+                        <Trash2 size={14} /> {isCustomizedSystem ? 'Réinitialiser' : 'Supprimer'}
                       </button>
                     </div>
                   </td>
@@ -420,9 +471,17 @@ const RolesPermissions: React.FC<RolesPermissionsProps> = ({ roles, setRoles, us
               <button 
                 type="submit" 
                 form="role-form"
-                className="px-8 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20"
+                disabled={isSavingRole}
+                className="px-8 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20 disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
               >
-                Sauvegarder le rôle
+                {isSavingRole ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    Enregistrement...
+                  </>
+                ) : (
+                  'Sauvegarder le rôle'
+                )}
               </button>
             </div>
           </div>

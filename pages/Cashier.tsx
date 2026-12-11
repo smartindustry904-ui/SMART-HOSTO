@@ -17,7 +17,11 @@ import { LambdaConversionModal } from '../components/common/LambdaConversionModa
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
-import { logPartnerReceivableIfApplicable } from '../src/utils/partenairesEngine';
+import {
+  logPartnerReceivableIfApplicable,
+  normalizeToPartnerModuleCode,
+  resolvePatientPartnerAndPricing,
+} from '../src/utils/partenairesEngine';
 
 interface CashierProps {
   user: any;
@@ -202,30 +206,58 @@ const Cashier: React.FC<CashierProps> = ({
         const totalAmt = unitP * totalQty;
         const reqId = `REQ-SOIN-GRP-${first.id}`;
 
-        setDoc(doc(db, 'payment_requests', reqId), sanitizeData(stampTenantData({
-          id: reqId,
-          patientId: d.patientId || '',
-          patientDme: d.patientDme || d.patientId || '',
-          patientName: d.patientName || 'Patient Hospitalisé',
-          requestingService: 'Hospitalisation',
-          sourceModule: 'Inpatient',
-          type: 'SOIN',
-          visite_id: d.visite_id || '',
-          hospitalisation_id: d.hospitalisation_id || '',
-          items: [{
-            id: d.actId || first.id,
-            name: totalQty > 1 ? `${d.actName || d.actType || 'Soin Hospitalisation'} (${totalQty}x)` : (d.actName || d.actType || 'Soin Hospitalisation'),
-            quantity: totalQty,
-            unitPrice: unitP,
-            totalPrice: totalAmt
-          }],
-          totalAmount: totalAmt,
-          amountPaid: 0,
-          status: 'PENDING',
-          createdAt: d.createdAt || new Date().toISOString(),
-          createdBy: d.prescribedBy || 'Hospitalisation',
-          createdById: d.prescribedById || ''
-        }, user, establishment)), { merge: true }).catch(() => {});
+        (async () => {
+          const evalRes = await resolvePatientPartnerAndPricing({
+            tenantId: activeTenantId,
+            patientId: d.patientId || '',
+            visiteId: d.visite_id || '',
+            moduleCode: 'HOSPITALISATION',
+            prixInitial: totalAmt,
+            acteId: d.actId || undefined,
+            acteLabel: d.actName || d.actType || undefined,
+          });
+          const pPricing = evalRes.pricing;
+          const finalNet = pPricing ? pPricing.net_a_payer_patient : totalAmt;
+
+          await setDoc(doc(db, 'payment_requests', reqId), sanitizeData(stampTenantData({
+            id: reqId,
+            patientId: d.patientId || '',
+            patientDme: d.patientDme || d.patientId || '',
+            patientName: d.patientName || 'Patient Hospitalisé',
+            requestingService: 'Hospitalisation',
+            sourceModule: 'Inpatient',
+            type: 'SOIN',
+            visite_id: d.visite_id || '',
+            hospitalisation_id: d.hospitalisation_id || '',
+            items: [{
+              id: d.actId || first.id,
+              name: totalQty > 1 ? `${d.actName || d.actType || 'Soin Hospitalisation'} (${totalQty}x)` : (d.actName || d.actType || 'Soin Hospitalisation'),
+              quantity: totalQty,
+              unitPrice: unitP,
+              totalPrice: totalAmt
+            }],
+            totalAmount: finalNet,
+            amountPaid: 0,
+            status: finalNet <= 0 ? 'PAID' : 'PENDING',
+            ...(pPricing
+              ? {
+                  partenaire_id: pPricing.partenaire_id,
+                  partenaire_nom: pPricing.partenaire_nom,
+                  partenaire_code: pPricing.partenaire_code,
+                  partenaire_matricule: evalRes.matricule || '',
+                  mode_avantage: pPricing.mode_avantage,
+                  partenaire_module_code: 'HOSPITALISATION',
+                  prix_unitaire_initial: pPricing.prix_unitaire_initial,
+                  taux_avantage_applique: pPricing.taux_avantage_applique,
+                  montant_avantage: pPricing.montant_avantage,
+                  net_a_payer_patient: pPricing.net_a_payer_patient,
+                }
+              : {}),
+            createdAt: d.createdAt || new Date().toISOString(),
+            createdBy: d.prescribedBy || 'Hospitalisation',
+            createdById: d.prescribedById || ''
+          }, user, establishment)), { merge: true }).catch(() => {});
+        })();
 
         groupDocs.forEach((itemDoc) => {
           updateDoc(doc(db, 'nursing_acts', itemDoc.id), {
@@ -804,6 +836,61 @@ const Cashier: React.FC<CashierProps> = ({
     setUseAvoir(false);
     setIncludeExistingDebt(false);
     setSurplusAction(null);
+
+    // Auto-apply patient's active Partenaire advantage if this PENDING request doesn't yet have partner pricing attached
+    const alreadyHasPartner = Boolean((request as any).partenaire_id && Number((request as any).montant_avantage || 0) > 0);
+    const isAggregated = Array.isArray((request as any).aggregatedRequests) && (request as any).aggregatedRequests.length > 0;
+    if (!alreadyHasPartner && !isAggregated && request.status === 'PENDING' && Number(request.amountPaid || 0) === 0 && request.patientId) {
+      const patientRec = patientsMap.get(request.patientId);
+      const gross = Number((request as any).prix_unitaire_initial || request.totalAmount || 0);
+      if (gross > 0) {
+        const modCode = normalizeToPartnerModuleCode(
+          (request as any).partenaire_module_code || request.type || request.requestingService || (request as any).sourceModule
+        );
+        const singleItem = Array.isArray(request.items) && request.items.length === 1 ? request.items[0] : null;
+        resolvePatientPartnerAndPricing({
+          tenantId: activeTenantId,
+          patientId: request.patientId,
+          visiteId: (request as any).visite_id || '',
+          patientRecord: patientRec,
+          moduleCode: modCode,
+          prixInitial: gross,
+          acteId: (singleItem as any)?.acte_id || (singleItem as any)?.actId || singleItem?.id,
+          acteLabel: singleItem?.name,
+        }).then(({ pricing, matricule }) => {
+          if (!pricing || pricing.montant_avantage <= 0) return;
+          const enriched: any = {
+            ...request,
+            partenaire_id: pricing.partenaire_id,
+            partenaire_nom: pricing.partenaire_nom,
+            partenaire_code: pricing.partenaire_code,
+            partenaire_matricule: matricule || '',
+            mode_avantage: pricing.mode_avantage,
+            partenaire_module_code: modCode,
+            prix_unitaire_initial: pricing.prix_unitaire_initial,
+            taux_avantage_applique: pricing.taux_avantage_applique,
+            montant_avantage: pricing.montant_avantage,
+            net_a_payer_patient: pricing.net_a_payer_patient,
+            totalAmount: pricing.net_a_payer_patient,
+          };
+          setSelectedRequest((prev) => (prev && prev.id === request.id ? enriched : prev));
+          setPaymentAmount(String(pricing.net_a_payer_patient));
+          updateDoc(doc(db, 'payment_requests', request.id), sanitizeData({
+            partenaire_id: pricing.partenaire_id,
+            partenaire_nom: pricing.partenaire_nom,
+            partenaire_code: pricing.partenaire_code,
+            partenaire_matricule: matricule || '',
+            mode_avantage: pricing.mode_avantage,
+            partenaire_module_code: modCode,
+            prix_unitaire_initial: pricing.prix_unitaire_initial,
+            taux_avantage_applique: pricing.taux_avantage_applique,
+            montant_avantage: pricing.montant_avantage,
+            net_a_payer_patient: pricing.net_a_payer_patient,
+            totalAmount: pricing.net_a_payer_patient,
+          })).catch(() => {});
+        }).catch(() => {});
+      }
+    }
   };
 
   const processPayment = async () => {

@@ -2,6 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Avatar } from './common/Avatar';
+import { HospitalBrandLogo } from './common/HospitalBrandLogo';
+import { useHospitalBranding } from '../src/utils/hospitalBranding';
 import { getStoredSidebarIconSize, clampSidebarIconSize } from '../constants/themes';
 import { 
   Users, 
@@ -218,6 +220,13 @@ const Sidebar: React.FC<SidebarProps> = ({
       guideDesc: "Enregistrement des patients (DME complet ou Patient Lambda), recherche dossier, triage initial et orientation vers les services.",
     },
     {
+      id: 'registre',
+      label: 'Registre Patients',
+      icon: ClipboardList,
+      guideTitle: 'Sidebar Accueil — Registre des Patients',
+      guideDesc: "Répertoire complet de tous les patients de l'établissement avec recherche instantanée, édition de fiche et gestion des Partenaires / Conventions.",
+    },
+    {
       id: 'historique',
       label: 'Historique Patient',
       icon: History,
@@ -278,6 +287,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const { services } = useHospitalServices();
   const { establishment } = useSettings();
+  const hospitalBranding = useHospitalBranding(establishment, getActiveTenantId(user, establishment));
   const { isFestive } = useFestiveAmbiance();
   const [iconSize, setIconSize] = useState<number>(() =>
     establishment?.sidebarIconSize
@@ -430,25 +440,28 @@ const Sidebar: React.FC<SidebarProps> = ({
             ? 'bg-gradient-to-b from-transparent via-[#60cdff]/70 to-transparent'
             : 'bg-gradient-to-b from-transparent via-[#0078d4]/45 to-transparent'
         }`} />
-        {/* Top Brand Mark (Harmonized with Microsoft Store Fluent Launcher) */}
+        {/* Top Brand Mark (Active Hospital Branding — Logo & Nom de l'établissement) */}
         <div className={`pt-3 pb-2.5 flex flex-col ${isExpanded ? 'items-start px-3.5' : 'items-center px-1.5'} gap-2.5 relative z-10 transition-all`}>
           <div className={`flex items-center ${isExpanded ? 'justify-between w-full' : 'justify-center w-full'}`}>
             <button 
               onClick={() => setRole('DASHBOARD')}
               className="flex items-center gap-2.5 cursor-pointer group min-w-0"
-              title="Accueil SmartHosto"
+              title={`Accueil — ${hospitalBranding.name}`}
             >
-              <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white flex items-center justify-center shrink-0 shadow-[0_3px_12px_rgba(0,120,212,0.42),inset_0_1px_0_rgba(255,255,255,0.32)] group-hover:scale-[1.04] transition-transform">
-                <Activity size={18} />
-                <FestiveLogoAccent />
-              </div>
+              <HospitalBrandLogo
+                establishment={establishment}
+                size="md"
+                isDark={theme === 'dark' || isFestive}
+                className="group-hover:scale-[1.04]"
+                overlay={<FestiveLogoAccent />}
+              />
               {isExpanded && (
                 <div className="flex flex-col text-left min-w-0">
-                  <h1 className={`text-[13.5px] font-semibold tracking-tight leading-none truncate ${theme === 'dark' || isFestive ? 'text-zinc-100' : 'text-slate-900'}`}>
-                    SmartHosto
+                  <h1 className={`text-[13px] font-bold tracking-tight leading-tight truncate ${theme === 'dark' || isFestive ? 'text-zinc-100' : 'text-slate-900'}`}>
+                    {hospitalBranding.name}
                   </h1>
-                  <span className={`text-[10.5px] font-medium mt-1 truncate ${theme === 'dark' || isFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>
-                    Portail Clinique
+                  <span className={`text-[10.5px] font-medium mt-0.5 truncate ${theme === 'dark' || isFestive ? 'text-[#60cdff]' : 'text-[#0067c0]'}`}>
+                    {hospitalBranding.slogan || establishment?.city || 'Portail Clinique'}
                   </span>
                 </div>
               )}

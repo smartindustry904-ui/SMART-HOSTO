@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
+import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { 
   Stethoscope, 
   Calendar, 
@@ -45,6 +46,7 @@ import {
 } from 'firebase/firestore';
 import { db, sanitizeData } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
+import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
 import { 
   User, 
   PregnancyDossier, 
@@ -691,8 +693,19 @@ export const CpnTab: React.FC<CpnTabProps> = ({
         const labTotal = selectedExams.reduce((sum, e) => sum + (e.price || 0), 0);
         if (labTotal > 0) {
           const invoiceId = `PR-LAB-${Date.now()}`;
-          const labInvoice: PaymentRequest = {
+          const labPartnerEval = await resolvePatientPartnerAndPricing({
+            tenantId: activeTenantId,
+            patientId,
+            visiteId: selectedPatient?.visite_id || '',
+            patientRecord: selectedPatient,
+            moduleCode: 'LABORATOIRE',
+            prixInitial: labTotal,
+          });
+          const labPricing = labPartnerEval.pricing;
+          const finalLabTotal = labPricing ? labPricing.net_a_payer_patient : labTotal;
+          const labInvoice: any = {
             id: invoiceId,
+            visite_id: selectedPatient?.visite_id || '',
             patientId: patientId,
             patientName: patientFullName,
             requestingService: 'Maternité',
@@ -708,9 +721,23 @@ export const CpnTab: React.FC<CpnTabProps> = ({
               practitionerName: user.name || 'Sage-femme',
               practitionerRole: user.role || 'SAGE_FEMME'
             })),
-            totalAmount: labTotal,
+            totalAmount: finalLabTotal,
             amountPaid: 0,
-            status: 'PENDING',
+            status: finalLabTotal <= 0 ? 'PAID' : 'PENDING',
+            ...(labPricing
+              ? {
+                  partenaire_id: labPricing.partenaire_id,
+                  partenaire_nom: labPricing.partenaire_nom,
+                  partenaire_code: labPricing.partenaire_code,
+                  partenaire_matricule: labPartnerEval.matricule || '',
+                  mode_avantage: labPricing.mode_avantage,
+                  partenaire_module_code: 'LABORATOIRE',
+                  prix_unitaire_initial: labPricing.prix_unitaire_initial,
+                  taux_avantage_applique: labPricing.taux_avantage_applique,
+                  montant_avantage: labPricing.montant_avantage,
+                  net_a_payer_patient: labPricing.net_a_payer_patient,
+                }
+              : {}),
             createdAt: nowIso,
             createdBy: user.name || 'Sage-femme',
             createdById: user.id || '',
@@ -720,15 +747,16 @@ export const CpnTab: React.FC<CpnTabProps> = ({
             requestedBy: user.name || 'Sage-femme',
             requestedById: user.id || ''
           };
-          await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(labInvoice));
+          await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData(labInvoice, user, establishment)));
         }
       }
 
       // 4. Integration with Pharmacy (`pending_prescriptions`) + Caisse (`payment_requests`)
       if (prescriptionsList.length > 0) {
         const prescId = `RX-CPN-${Date.now()}`;
-        await setDoc(doc(db, 'pending_prescriptions', prescId), sanitizeData({
+        await setDoc(doc(db, 'pending_prescriptions', prescId), sanitizeData(stampTenantData({
           id: prescId,
+          visite_id: selectedPatient?.visite_id || '',
           patientId: patientId,
           patientName: patientFullName,
           consultationId: visitId,
@@ -752,13 +780,24 @@ export const CpnTab: React.FC<CpnTabProps> = ({
           })),
           status: 'pending',
           createdAt: nowIso
-        }));
+        }, user, establishment)));
 
         const medsTotal = prescriptionsList.reduce((sum, p) => sum + ((p.price || 1200) * (p.quantity || 1)), 0);
         if (medsTotal > 0) {
           const pharmInvoiceId = `PR-PHARM-${Date.now()}`;
-          const pharmInvoice: PaymentRequest = {
+          const medsPartnerEval = await resolvePatientPartnerAndPricing({
+            tenantId: activeTenantId,
+            patientId,
+            visiteId: selectedPatient?.visite_id || '',
+            patientRecord: selectedPatient,
+            moduleCode: 'PHARMACIE',
+            prixInitial: medsTotal,
+          });
+          const medsPricing = medsPartnerEval.pricing;
+          const finalMedsTotal = medsPricing ? medsPricing.net_a_payer_patient : medsTotal;
+          const pharmInvoice: any = {
             id: pharmInvoiceId,
+            visite_id: selectedPatient?.visite_id || '',
             patientId: patientId,
             patientName: patientFullName,
             requestingService: 'Maternité',
@@ -774,9 +813,23 @@ export const CpnTab: React.FC<CpnTabProps> = ({
               practitionerName: user.name || 'Sage-femme',
               practitionerRole: user.role || 'SAGE_FEMME'
             })),
-            totalAmount: medsTotal,
+            totalAmount: finalMedsTotal,
             amountPaid: 0,
-            status: 'PENDING',
+            status: finalMedsTotal <= 0 ? 'PAID' : 'PENDING',
+            ...(medsPricing
+              ? {
+                  partenaire_id: medsPricing.partenaire_id,
+                  partenaire_nom: medsPricing.partenaire_nom,
+                  partenaire_code: medsPricing.partenaire_code,
+                  partenaire_matricule: medsPartnerEval.matricule || '',
+                  mode_avantage: medsPricing.mode_avantage,
+                  partenaire_module_code: 'PHARMACIE',
+                  prix_unitaire_initial: medsPricing.prix_unitaire_initial,
+                  taux_avantage_applique: medsPricing.taux_avantage_applique,
+                  montant_avantage: medsPricing.montant_avantage,
+                  net_a_payer_patient: medsPricing.net_a_payer_patient,
+                }
+              : {}),
             createdAt: nowIso,
             createdBy: user.name || 'Sage-femme',
             createdById: user.id || '',
@@ -786,7 +839,7 @@ export const CpnTab: React.FC<CpnTabProps> = ({
             requestedBy: user.name || 'Sage-femme',
             requestedById: user.id || ''
           };
-          await setDoc(doc(db, 'payment_requests', pharmInvoiceId), sanitizeData(pharmInvoice));
+          await setDoc(doc(db, 'payment_requests', pharmInvoiceId), sanitizeData(stampTenantData(pharmInvoice, user, establishment)));
         }
       }
 
@@ -1854,10 +1907,11 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Alimentation & Hygiène de vie
                     </label>
-                    <textarea
+                    <SmartAutocompleteTextarea
+                      domain="maternite"
                       rows={2}
                       value={visitForm.dietaryAdvice}
-                      onChange={e => setVisitForm({ ...visitForm, dietaryAdvice: e.target.value })}
+                      onValueChange={(val) => setVisitForm({ ...visitForm, dietaryAdvice: val })}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -1865,10 +1919,11 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Signes de danger à surveiller (Consignes d'urgence)
                     </label>
-                    <textarea
+                    <SmartAutocompleteTextarea
+                      domain="maternite"
                       rows={2}
                       value={visitForm.surveillanceAdvice}
-                      onChange={e => setVisitForm({ ...visitForm, surveillanceAdvice: e.target.value })}
+                      onValueChange={(val) => setVisitForm({ ...visitForm, surveillanceAdvice: val })}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -1887,10 +1942,10 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Diagnostic / Situation Obstétricale
                     </label>
-                    <input
-                      type="text"
+                    <SmartAutocompleteInput
+                      domain="maternite"
                       value={visitForm.diagnosis}
-                      onChange={e => setVisitForm({ ...visitForm, diagnosis: e.target.value })}
+                      onValueChange={(val) => setVisitForm({ ...visitForm, diagnosis: val })}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                       placeholder="Ex: Grossesse mono-fœtale évolutive de 24 SA sans anomalie"
                     />
@@ -1919,10 +1974,11 @@ export const CpnTab: React.FC<CpnTabProps> = ({
                         fieldLabel="Conclusion CPN"
                       />
                     </div>
-                    <textarea
+                    <SmartAutocompleteTextarea
+                      domain="maternite"
                       rows={2}
                       value={visitForm.actionPlan}
-                      onChange={e => setVisitForm({ ...visitForm, actionPlan: e.target.value })}
+                      onValueChange={(val) => setVisitForm({ ...visitForm, actionPlan: val })}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-pink-500"
                       placeholder="Conduite à tenir, résultats attendus, suivi..."
                     />

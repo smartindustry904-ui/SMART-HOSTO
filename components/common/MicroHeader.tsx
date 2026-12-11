@@ -2,6 +2,10 @@ import React from 'react';
 import { Home, ArrowLeft, LucideIcon, Wifi, WifiOff, RefreshCw } from 'lucide-react';
 import { Breadcrumbs, BreadcrumbItem } from './Breadcrumbs';
 import { Avatar } from './Avatar';
+import { HospitalBrandLogo } from './HospitalBrandLogo';
+import { useSettings } from '../../hooks/useSettings';
+import { useHospitalBranding } from '../../src/utils/hospitalBranding';
+import { getActiveTenantId } from '../../src/utils/tenant';
 import { useFestiveAmbiance } from '../../contexts/FestiveAmbianceContext';
 import { FestiveToggleButton } from '../festive/FestiveToggleButton';
 import { DesktopNotificationToggle } from './DesktopNotificationToggle';
@@ -47,6 +51,8 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
   const { isFestive } = useFestiveAmbiance();
   const isDark = theme === 'dark' || isFestive;
   const { isOnline, pendingCount, isSyncing, triggerSyncNow } = useOfflineSyncStatus();
+  const { establishment } = useSettings();
+  const hospitalBranding = useHospitalBranding(establishment, getActiveTenantId(null, establishment));
 
   return (
     <header 
@@ -68,7 +74,7 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
                 ? 'bg-white/[0.06] text-zinc-200 hover:bg-[#3b9eff] hover:text-white border-white/[0.08] hover:border-[#3b9eff]' 
                 : 'bg-slate-100 text-slate-700 hover:bg-[#0078d4] hover:text-white border-slate-200/80'
             }`}
-            title="Accueil SmartHosto"
+            title={`Accueil — ${hospitalBranding.name}`}
           >
             <Home size={15} />
           </button>
@@ -88,9 +94,20 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
           </button>
         )}
 
+        <HospitalBrandLogo
+          establishment={establishment}
+          size="sm"
+          isDark={isDark}
+          className="hidden sm:flex"
+        />
+
         {Icon && (
-          <span className="w-8 h-8 rounded-lg shrink-0 hidden sm:flex items-center justify-center bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white shadow-[0_3px_10px_rgba(0,120,212,0.35),inset_0_1px_0_rgba(255,255,255,0.28)]">
-            <Icon size={16} />
+          <span className={`w-7 h-7 rounded-lg shrink-0 hidden md:flex items-center justify-center border ${
+            isDark
+              ? 'bg-white/[0.07] text-[#60cdff] border-white/[0.1]'
+              : 'bg-blue-50 text-[#0067c0] border-blue-100'
+          }`}>
+            <Icon size={14} />
           </span>
         )}
 
@@ -103,6 +120,16 @@ export const MicroHeader: React.FC<MicroHeaderProps> = ({
               {title || (breadcrumbs && breadcrumbs[0]?.label) || ''}
             </h1>
           )}
+          <span
+            className={`hidden xl:inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-semibold border truncate max-w-[180px] ${
+              isDark
+                ? 'bg-white/[0.06] text-zinc-300 border-white/[0.1]'
+                : 'bg-slate-100/90 text-slate-600 border-slate-200/80'
+            }`}
+            title={hospitalBranding.name}
+          >
+            {hospitalBranding.name}
+          </span>
         </div>
       </div>
 

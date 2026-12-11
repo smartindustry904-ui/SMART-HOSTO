@@ -52,6 +52,7 @@ import autoTable from 'jspdf-autotable';
 import ReceptionDashboard from '../components/ReceptionDashboard';
 import PatientDeduplicationModal from '../components/PatientDeduplicationModal';
 import HistoriquePatient from './reception/HistoriquePatient';
+import { PatientRegistryView } from '../components/reception/PatientRegistryView';
 import { Breadcrumbs } from '../components/common/Breadcrumbs';
 import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
 import { MicroHeader } from '../components/common/MicroHeader';
@@ -63,7 +64,9 @@ import { Partenaire, PartenaireAvantageRule } from '../src/types/partenaires';
 import {
   computePartnerPricing,
   fetchActivePartnersAndRules,
+  isPartnerConventionValid,
   normalizeToPartnerModuleCode,
+  propagatePatientPartnerToActiveCycle,
 } from '../src/utils/partenairesEngine';
 
 interface ReceptionProps {
@@ -72,8 +75,8 @@ interface ReceptionProps {
   setGlobalWaitingQueue?: React.Dispatch<React.SetStateAction<any[]>>;
   paymentRequests?: PaymentRequest[];
   setPaymentRequests?: React.Dispatch<React.SetStateAction<PaymentRequest[]>>;
-  activeTab: 'dashboard' | 'triage' | 'historique' | 'sorties' | 'demandes' | 'profil';
-  setActiveTab: (tab: 'dashboard' | 'triage' | 'historique' | 'sorties' | 'demandes' | 'profil') => void;
+  activeTab: 'dashboard' | 'triage' | 'admissions' | 'registre' | 'historique' | 'sorties' | 'demandes' | 'profil';
+  setActiveTab: (tab: 'dashboard' | 'triage' | 'admissions' | 'registre' | 'historique' | 'sorties' | 'demandes' | 'profil') => void;
   onBackToDashboard: () => void;
   theme?: 'light' | 'dark';
 }
@@ -968,15 +971,32 @@ const Reception: React.FC<ReceptionProps> = ({
   const [partnerRules, setPartnerRules] = useState<PartenaireAvantageRule[]>([]);
 
   useEffect(() => {
-    let mounted = true;
-    fetchActivePartnersAndRules(activeTenantId).then(({ partners, rules }) => {
-      if (mounted) {
-        setActivePartners(partners);
-        setPartnerRules(rules);
+    const unsubP = onSnapshot(
+      collection(db, 'partenaires'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) } as Partenaire))
+          .filter((p) => belongsToTenant(p, activeTenantId) && isPartnerConventionValid(p))
+          .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+        setActivePartners(list);
+      },
+      () => {
+        fetchActivePartnersAndRules(activeTenantId).then(({ partners }) => setActivePartners(partners));
       }
-    });
+    );
+    const unsubR = onSnapshot(
+      collection(db, 'partenaire_avantages'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) } as PartenaireAvantageRule))
+          .filter((r) => belongsToTenant(r, activeTenantId));
+        setPartnerRules(list);
+      },
+      () => {}
+    );
     return () => {
-      mounted = false;
+      unsubP();
+      unsubR();
     };
   }, [activeTenantId]);
 
@@ -2865,17 +2885,31 @@ const Reception: React.FC<ReceptionProps> = ({
       let p4 = Promise.resolve();
       if (!effectiveSendToNurseTriage && finalPatient.vitals) {
         const triageDocRef = doc(collection(db, 'triage_records'));
+        const resolvedTriagePatientName =
+          `${finalPatient.lastName || ''} ${finalPatient.firstName || ''}`.trim() ||
+          (finalPatient as any).name ||
+          'Patient';
+        const resolvedRecorderName = user?.name || user?.username || 'Agent Accueil';
+        const resolvedRecorderId = user?.id || '';
         p4 = setDoc(triageDocRef, sanitizeData(stampTenantData({
           id: triageDocRef.id,
           visite_id: activeVisiteId,
           patientId: patientId,
+          patientName: resolvedTriagePatientName,
           visitId: visitDocRef.id,
           vitals: finalPatient.vitals,
           priority: computedPriorityAndAlerts.priority,
           priorityAlerts: computedPriorityAndAlerts.alerts,
+          nurseName: resolvedRecorderName,
+          nurseId: resolvedRecorderId,
+          executedBy: resolvedRecorderName,
+          executedById: resolvedRecorderId,
+          executed_by_user_id: resolvedRecorderId,
+          practitionerName: resolvedRecorderName,
+          practitionerId: resolvedRecorderId,
           createdAt: new Date().toISOString(),
-          createdBy: user?.name || user?.username || 'Agent Accueil',
-          createdById: user?.id || '',
+          createdBy: resolvedRecorderName,
+          createdById: resolvedRecorderId,
           practitionerRole: user?.role || 'RECEPTIONIST'
         }, user, establishment)));
       }
@@ -3226,8 +3260,18 @@ const Reception: React.FC<ReceptionProps> = ({
         updatedBy: user?.name || user?.username || 'Agent Accueil'
       }, user, establishment);
 
+      const assignedPartnerObj = (updatedPatient as any)?.partenaire_id
+        ? activePartners.find((p) => p.id === (updatedPatient as any).partenaire_id) || null
+        : null;
+      const assignedMatricule = assignedPartnerObj ? String((updatedPatient as any)?.partenaire_matricule || '').trim() : '';
+
       await Promise.all([
-        setDoc(doc(db, 'patients', targetId), sanitizeData(updatedPatient), { merge: true }),
+        setDoc(doc(db, 'patients', targetId), sanitizeData({
+          ...updatedPatient,
+          partenaire_id: assignedPartnerObj ? assignedPartnerObj.id : '',
+          partenaire_nom: assignedPartnerObj ? assignedPartnerObj.nom : '',
+          partenaire_matricule: assignedMatricule,
+        }), { merge: true }),
         setDoc(doc(db, 'patient_records', targetId), sanitizeData({
           id: targetId,
           patientId: targetId,
@@ -3238,8 +3282,18 @@ const Reception: React.FC<ReceptionProps> = ({
           gender: updatedPatient.gender || 'M',
           address: updatedPatient.address || '',
           cni: updatedPatient.cni || '',
+          partenaire_id: assignedPartnerObj ? assignedPartnerObj.id : '',
+          partenaire_nom: assignedPartnerObj ? assignedPartnerObj.nom : '',
+          partenaire_matricule: assignedMatricule,
           updatedAt: new Date().toISOString()
         }), { merge: true }),
+        propagatePatientPartnerToActiveCycle({
+          tenantId: activeTenantId,
+          patientId: targetId,
+          partner: assignedPartnerObj,
+          matricule: assignedMatricule,
+          rules: partnerRules,
+        }),
         logAudit('Modification profil patient (Accueil)', { patientId: targetId, patientName: `${updatedPatient.lastName} ${updatedPatient.firstName}` })
       ]);
 
@@ -3578,7 +3632,8 @@ const Reception: React.FC<ReceptionProps> = ({
           { label: 'Accueil', onClick: () => setActiveTab('dashboard') },
           { 
             label: activeTab === 'dashboard' ? 'Tableau de Bord' :
-                   activeTab === 'triage' ? 'Admissions & Triage' : 
+                   activeTab === 'triage' || activeTab === 'admissions' ? 'Admissions & Triage' : 
+                   activeTab === 'registre' ? 'Registre des Patients' :
                    activeTab === 'sorties' ? 'Sorties' : 
                    activeTab === 'historique' || activeTab === 'demandes' ? 'Historique' : 'Profil',
             active: true
@@ -3593,6 +3648,7 @@ const Reception: React.FC<ReceptionProps> = ({
             {[
               { id: 'dashboard', label: 'Dashboard', guideTitle: 'Onglet Dashboard Accueil', guideDesc: 'Vue temps réel des flux d’accueil, du radar des patients actifs et des orientations du jour.' },
               { id: 'triage', label: `Admissions (${globalWaitingQueue.filter(q => q.status === 'waiting' || q.status === 'waiting_triage').length})`, guideTitle: 'Onglet Admissions & Triage', guideDesc: 'Enregistrement des patients (DME ou Lambda), triage initial et orientation vers les services.' },
+              { id: 'registre', label: `Registre Patients (${patients.length})`, guideTitle: 'Onglet Registre des Patients', guideDesc: 'Annuaire complet de tous les patients enregistrés avec recherche, modification de fiche et attribution de Partenaire / Convention.' },
               { id: 'rdv', label: `Rendez-vous (${upcomingAppointments.filter(a => isRdvPending(a) || isRdvAwaitingValidation(a)).length})`, guideTitle: 'Onglet Rendez-vous & WhatsApp', guideDesc: 'Gestion des rendez-vous planifiés, validation des réservations WhatsApp et check-in d’arrivée.' },
               { id: 'sorties', label: `Sorties (${patientsToDischarge.length})`, guideTitle: 'Onglet Sorties Administratives', guideDesc: 'Contrôle triple validation (médical, séjour, caisse) et délivrance des quittances de sortie.' },
               { id: 'historique', label: 'Archives & Historique', guideTitle: 'Onglet Archives & Historique', guideDesc: 'Recherche globale dans les dossiers patients et consultation de l’historique complet des visites.' }
@@ -6114,6 +6170,26 @@ const Reception: React.FC<ReceptionProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {!showRdvQueue && activeTab === 'registre' && (
+        <PatientRegistryView
+          patients={patients}
+          activePartners={activePartners}
+          partnerRules={partnerRules}
+          activeTenantId={activeTenantId}
+          user={user}
+          establishment={establishment}
+          canWrite={permissions.canWrite}
+          theme={theme}
+          onStartAdmissionForPatient={permissions.canWrite ? (p) => {
+            handleSelectPatient(p);
+            setActiveTab('triage');
+          } : undefined}
+          onPatientUpdated={(updated) => {
+            setPatients((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+          }}
+        />
       )}
 
       {!showRdvQueue && (activeTab === 'historique' || activeTab === 'demandes') && (

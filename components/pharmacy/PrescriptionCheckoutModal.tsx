@@ -220,14 +220,19 @@ export const PrescriptionCheckoutModal: React.FC<PrescriptionCheckoutModalProps>
     let totalAvantage = 0;
     resolvedLines.forEach(({ invItem, calc }) => {
       const pricing = computePartnerPricing({
-        basePrice: calc.lineTotal,
+        prixInitial: calc.lineTotal,
         moduleCode: 'PHARMACIE',
-        itemId: invItem.id,
+        acteId: invItem?.id,
+        acteLabel: invItem?.name,
         partner,
         rules: partnerRules,
       });
-      totalInitial += pricing.prix_unitaire_initial;
-      totalAvantage += pricing.montant_avantage;
+      if (pricing) {
+        totalInitial += pricing.prix_unitaire_initial;
+        totalAvantage += pricing.montant_avantage;
+      } else {
+        totalInitial += calc.lineTotal;
+      }
     });
     const taux = totalInitial > 0 ? Math.round((totalAvantage / totalInitial) * 100) : 0;
     return {

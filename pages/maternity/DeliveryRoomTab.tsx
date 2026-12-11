@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
+import { SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { 
   Baby, 
   BedDouble, 
@@ -1376,11 +1377,12 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
                   fieldLabel="Note d'évolution"
                 />
               </div>
-              <textarea
+              <SmartAutocompleteTextarea
+                domain="maternite"
                 rows={2}
                 placeholder="Toucher vaginal, rupture des membranes, intensité contractions..."
                 value={monitoringForm.notes}
-                onChange={e => setMonitoringForm({ ...monitoringForm, notes: e.target.value })}
+                onValueChange={(val) => setMonitoringForm({ ...monitoringForm, notes: val })}
                 className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl"
               />
             </div>
@@ -1458,10 +1460,11 @@ export const DeliveryRoomTab: React.FC<DeliveryRoomTabProps> = ({
                   fieldLabel="Observations & Conseils"
                 />
               </div>
-              <textarea
+              <SmartAutocompleteTextarea
+                domain="maternite"
                 rows={2}
                 value={dischargeForm.notes}
-                onChange={e => setDischargeForm({ ...dischargeForm, notes: e.target.value })}
+                onValueChange={(val) => setDischargeForm({ ...dischargeForm, notes: val })}
                 className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl"
               />
             </div>

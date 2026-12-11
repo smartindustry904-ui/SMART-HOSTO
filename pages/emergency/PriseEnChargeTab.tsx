@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { VoiceNoteRecorder } from './VoiceNoteRecorder';
 import { VoiceDictationButton } from '../../components/VoiceDictationButton';
+import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { PrescriptionSoinsTab } from '../consultation/PrescriptionSoinsTab';
 import { EmergencyPrescriptionsPanel } from './EmergencyPrescriptionsPanel';
 import { LiveLabResultsPanel, ExecutedSoinsSummaryPanel } from '../../components/common/ClinicalFeedbackPanels';
@@ -879,22 +880,22 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">Motif / Intitulé de la note</label>
-                <input
-                  type="text"
+                <SmartAutocompleteInput
+                  domain="urgences"
                   placeholder="Ex: Évaluation clinique à H+2, réévaluation douleur..."
                   value={followUpForm.motif}
-                  onChange={(e) => setFollowUpForm({ ...followUpForm, motif: e.target.value })}
+                  onValueChange={(val) => setFollowUpForm({ ...followUpForm, motif: val })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
                 />
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">Évolution Clinique</label>
-                <input
-                  type="text"
+                <SmartAutocompleteInput
+                  domain="urgences"
                   placeholder="Ex: Amélioration progressive, apyrexie constatée..."
                   value={followUpForm.evolution}
-                  onChange={(e) => setFollowUpForm({ ...followUpForm, evolution: e.target.value })}
+                  onValueChange={(val) => setFollowUpForm({ ...followUpForm, evolution: val })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
                 />
               </div>
@@ -909,11 +910,12 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                   fieldLabel="Examen Clinique Urgences"
                 />
               </div>
-              <textarea
+              <SmartAutocompleteTextarea
+                domain="urgences"
                 rows={3}
                 placeholder="Examen physique, auscultation, état de conscience, réactivité..."
                 value={followUpForm.clinicalExam}
-                onChange={(e) => setFollowUpForm({ ...followUpForm, clinicalExam: e.target.value })}
+                onValueChange={(val) => setFollowUpForm({ ...followUpForm, clinicalExam: val })}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
               />
             </div>
@@ -951,11 +953,12 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                   fieldLabel="Conduite à Tenir / Conclusion"
                 />
               </div>
-              <textarea
+              <SmartAutocompleteTextarea
+                domain="urgences"
                 rows={2}
                 placeholder="Plan d'action thérapeutique et diagnostic retenu..."
                 value={followUpForm.conclusion}
-                onChange={(e) => setFollowUpForm({ ...followUpForm, conclusion: e.target.value })}
+                onValueChange={(val) => setFollowUpForm({ ...followUpForm, conclusion: val })}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-indigo-500"
               />
             </div>
@@ -1152,11 +1155,12 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                   fieldLabel="Conclusion médicale de sortie"
                 />
               </div>
-              <textarea
+              <SmartAutocompleteTextarea
+                domain="urgences"
                 rows={3}
                 placeholder="Diagnostic final de sortie, bilan de l'épisode d'urgence, motif de clôture..."
                 value={dischargeForm.conclusion}
-                onChange={(e) => setDischargeForm({ ...dischargeForm, conclusion: e.target.value })}
+                onValueChange={(val) => setDischargeForm({ ...dischargeForm, conclusion: val })}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-emerald-500"
                 required
               />
@@ -1172,11 +1176,12 @@ export const PriseEnChargeTab: React.FC<PriseEnChargeTabProps> = ({
                     fieldLabel="Consignes patient"
                   />
                 </div>
-                <textarea
+                <SmartAutocompleteTextarea
+                  domain="observation"
                   rows={2}
                   placeholder="Signes d'alerte, repos, surveillance particulière..."
                   value={dischargeForm.instructions}
-                  onChange={(e) => setDischargeForm({ ...dischargeForm, instructions: e.target.value })}
+                  onValueChange={(val) => setDischargeForm({ ...dischargeForm, instructions: val })}
                   className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-emerald-500"
                 />
               </div>

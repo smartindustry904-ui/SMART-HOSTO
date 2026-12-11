@@ -24,6 +24,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AdminStudioWorkspace } from '../components/dashboard/AdminStudioWorkspace';
+import { HospitalBrandLogo } from '../components/common/HospitalBrandLogo';
 import {
   BarChart,
   Bar,
@@ -284,11 +285,9 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             : 'bg-gradient-to-b from-white to-[#fafbfe] border-slate-300/85 shadow-[0_6px_18px_-5px_rgba(15,23,42,0.08),inset_0_1px_0_#ffffff]'
         }`}
       >
-        {/* Left: Title + Active Hospital Badge */}
+        {/* Left: Hospital Logo + Title + Active Hospital Badge */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2899f5] to-[#005fb8] text-white flex items-center justify-center shrink-0 shadow-[0_3px_10px_rgba(0,120,212,0.35)]">
-            <LayoutDashboard size={16} />
-          </div>
+          <HospitalBrandLogo establishment={establishment} size="sm" isDark={isDark} />
           <h1 className="text-sm sm:text-[15px] font-bold tracking-tight truncate">
             Tableau de Bord Administration
           </h1>

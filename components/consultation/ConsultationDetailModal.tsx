@@ -46,11 +46,12 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
 }) => {
   const branding = useHospitalBranding(establishment);
   const [expandedLabIds, setExpandedLabIds] = useState<Record<string, boolean>>({});
+  const [printFormat, setPrintFormat] = useState<'A4' | 'BOOKLET_A5'>('A4');
 
-  const handlePrintReport = () => {
+  const handlePrintReport = (chosenFormat: 'A4' | 'BOOKLET_A5' = printFormat) => {
     printElementDirectly('consultation-episode-print-area', {
-      format: 'A4',
-      title: `Compte-Rendu Consultation - ${episode.patientName} (${episode.dateFormatted})`,
+      format: chosenFormat,
+      title: `Compte-Rendu Consultation (${chosenFormat === 'BOOKLET_A5' ? 'Petit Carnet A5' : 'A4'}) - ${episode.patientName} (${episode.dateFormatted})`,
     });
   };
 
@@ -103,7 +104,35 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Dual Print Format Selector: A4 Dossier Patient vs Petit Carnet / Livret (A5 Compact) */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setPrintFormat('A4')}
+                className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  printFormat === 'A4'
+                    ? 'bg-white text-slate-900 shadow-xs font-black'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+                title="Format A4 standard — Dossier Patient"
+              >
+                Format A4
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintFormat('BOOKLET_A5')}
+                className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  printFormat === 'BOOKLET_A5'
+                    ? 'bg-white text-slate-900 shadow-xs font-black'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+                title="Format Petit Carnet / Livret (A5 Compact)"
+              >
+                Petit Carnet (A5)
+              </button>
+            </div>
+
             {onOpenPatientFile && episode.patientObj && (
               <button
                 type="button"
@@ -120,11 +149,11 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
             )}
             <button
               type="button"
-              onClick={handlePrintReport}
+              onClick={() => handlePrintReport(printFormat)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition-colors shadow-xs"
             >
               <Printer size={13} />
-              <span>Imprimer le compte-rendu</span>
+              <span>Imprimer ({printFormat === 'BOOKLET_A5' ? 'Carnet A5' : 'A4'})</span>
             </button>
           </div>
         </div>
@@ -133,7 +162,11 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/70">
           <div
             id="consultation-episode-print-area"
-            className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5 text-slate-900"
+            className={`bg-white rounded-2xl border border-slate-200 text-slate-900 mx-auto transition-all ${
+              printFormat === 'BOOKLET_A5'
+                ? 'booklet-print-root max-w-[148mm] p-3.5 space-y-3 text-xs'
+                : 'a4-print-root p-4 sm:p-6 space-y-5'
+            }`}
             style={{ fontFamily: getPrintFontCss(branding.printFontFamily) }}
           >
             {/* Official Hospital Header (visible in print & cleanly compact on screen) */}

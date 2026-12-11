@@ -173,6 +173,7 @@ const buildReceiptPdfDoc = (
 export interface ReceiptItem {
   id?: string;
   name: string;
+  subLabel?: string;
   quantity: number;
   unitPrice?: number;
   totalPrice: number;
@@ -201,6 +202,7 @@ export interface PrintableReceiptData {
   subtotal?: number;
   insuranceCoverage?: number;
   insuranceName?: string;
+  discountLabel?: string;
   previousDebt?: number;
   totalAmount: number;
   amountPaid: number;
@@ -580,6 +582,12 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                     <span className="font-black text-slate-900">{receipt.operatorName}</span>
                   </div>
                 )}
+                {receipt.doctorName && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Prescripteur :</span>
+                    <span className="font-bold text-slate-800">{receipt.doctorName}</span>
+                  </div>
+                )}
               </div>
 
               {/* Prestations Table */}
@@ -595,7 +603,14 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                   <tbody className="divide-y divide-dotted divide-slate-200">
                     {receipt.items.map((item, idx) => (
                       <tr key={idx}>
-                        <td className="py-1 pr-1 font-semibold leading-tight">{item.name}</td>
+                        <td className="py-1 pr-1 font-semibold leading-tight">
+                          <div>{item.name}</div>
+                          {item.subLabel && (
+                            <div className="text-[8.5px] font-normal text-slate-500 leading-tight">
+                              {item.subLabel}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-1 text-center font-bold">{item.quantity}</td>
                         <td className="py-1 text-right font-black">{formatMoney(item.totalPrice)}</td>
                       </tr>
@@ -608,7 +623,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               <div className="text-[10px] space-y-1 pb-2 border-b border-dashed border-slate-300">
                 {receipt.subtotal !== undefined && receipt.subtotal > 0 && receipt.subtotal !== receipt.totalAmount && (
                   <div className="flex justify-between text-slate-500">
-                    <span>Sous-total prestations :</span>
+                    <span>Sous-total brut :</span>
                     <span>{formatMoney(receipt.subtotal)} {currency}</span>
                   </div>
                 )}
@@ -622,7 +637,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
 
                 {receipt.insuranceCoverage !== undefined && receipt.insuranceCoverage > 0 && (
                   <div className="flex justify-between text-emerald-600 font-bold">
-                    <span>Prise en charge {receipt.insuranceName || 'Assurance'} :</span>
+                    <span>{receipt.discountLabel || `Prise en charge ${receipt.insuranceName || 'Assurance'}`} :</span>
                     <span>-{formatMoney(receipt.insuranceCoverage)} {currency}</span>
                   </div>
                 )}
@@ -765,7 +780,12 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
                     {receipt.items.map((item, idx) => (
                       <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
                         <td className="py-2.5 px-4 font-mono text-slate-400">{idx + 1}</td>
-                        <td className="py-2.5 px-4 font-bold text-slate-900">{item.name}</td>
+                        <td className="py-2.5 px-4 font-bold text-slate-900">
+                          <div>{item.name}</div>
+                          {item.subLabel && (
+                            <div className="text-[10px] font-medium text-slate-500">{item.subLabel}</div>
+                          )}
+                        </td>
                         <td className="py-2.5 px-4 text-center font-bold text-slate-700">{item.quantity}</td>
                         <td className="py-2.5 px-4 text-right font-mono text-slate-600">
                           {formatMoney(item.unitPrice || (item.totalPrice / Math.max(1, item.quantity)))} {currency}
@@ -796,7 +816,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
 
                   {receipt.insuranceCoverage !== undefined && receipt.insuranceCoverage > 0 && (
                     <div className="flex justify-between text-emerald-600 font-bold">
-                      <span>Prise en charge {receipt.insuranceName || 'Assurance'} :</span>
+                      <span>{receipt.discountLabel || `Prise en charge ${receipt.insuranceName || 'Assurance'}`} :</span>
                       <span>-{formatMoney(receipt.insuranceCoverage)} {currency}</span>
                     </div>
                   )}

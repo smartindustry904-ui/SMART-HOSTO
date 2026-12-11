@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { db, sanitizeData } from '../src/firebase';
 import { collection, doc, setDoc, updateDoc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { stampTenantData } from '../src/utils/tenant';
 
 interface NurseTriageWorkspaceProps {
   theme?: 'light' | 'dark';
@@ -275,17 +276,29 @@ export const NurseTriageWorkspace: React.FC<NurseTriageWorkspaceProps> = ({
 
       // 2. Write record in triage_records
       const triageDocRef = doc(collection(db, 'triage_records'));
-      await setDoc(triageDocRef, sanitizeData({
+      const safePatientName =
+        `${activePatient.lastName || ''} ${activePatient.firstName || ''}`.trim() ||
+        activePatient.patientName ||
+        activePatient.name ||
+        'Patient';
+      const nurseId = user?.id || '';
+      await setDoc(triageDocRef, sanitizeData(stampTenantData({
         id: triageDocRef.id,
         patientId: activePatient.patientId || activePatient.dmeId || activePatient.id,
-        patientName: `${activePatient.lastName} ${activePatient.firstName}`,
+        patientName: safePatientName,
         queueId: targetDocId || '',
         vitals: finalVitalsData,
         priority: assessPriority.priority,
         priorityAlerts: assessPriority.alerts,
         nurseName: nurseName,
+        nurseId: nurseId,
+        executedBy: nurseName,
+        executedById: nurseId,
+        executed_by_user_id: nurseId,
+        practitionerName: nurseName,
+        practitionerId: nurseId,
         createdAt: today.toISOString()
-      }));
+      }, user)));
 
       // 3. Write trace to audit_logs
       await setDoc(doc(collection(db, 'audit_logs')), {

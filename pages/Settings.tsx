@@ -55,7 +55,7 @@ import {
 } from 'lucide-react';
 import { Role, User, EstablishmentConfig, MedicalAct, Medication, CustomRole, UserStatus, Supplier, SupplierInvoice, Licence } from '../types';
 import { HospitalisationSettingsTab } from './settings/HospitalisationSettingsTab';
-import { DEFAULT_ROLES } from '../constants/rbac';
+import { DEFAULT_ROLES, mergeRolesWithDefaults } from '../constants/rbac';
 import { THEMES, ThemeColor, applyTheme } from '../constants/themes';
 import RolesPermissions from './settings/RolesPermissions';
 import ServicesDepartments from './settings/ServicesDepartments';
@@ -76,8 +76,9 @@ import { StaffPerformanceModal } from '../components/profile/StaffPerformanceMod
 import { AppearanceSettings } from './settings/AppearanceSettings';
 import { LicenseSettings } from './settings/LicenseSettings';
 import Partenaires from './Partenaires';
-import { isModuleActiveAndAvailable } from '../src/config/modules';
+import { CANONICAL_MODULES, isModuleActiveAndAvailable } from '../src/config/modules';
 import { useHospitalServices } from '../hooks/useSettings';
+import { useHospitalLicense } from '../hooks/useHospitalLicense';
 import { db, sanitizeData, handleFirestoreError, OperationType } from '../src/firebase';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, query, orderBy, where, addDoc, updateDoc, getDocs, limit, getDoc } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
@@ -94,21 +95,23 @@ interface SettingsProps {
 }
 
 const PRIMARY_ROLES = [
-  { value: Role.RECEPTION, label: 'Accueil / Réception', tag: 'role_receptionniste', desc: 'Orientation, admission patients et création dossiers' },
-  { value: Role.CASHIER, label: 'Caissier / Caisse & Facturation', tag: 'role_caissier', desc: 'Encaissement des actes, facturation et clôture de caisse' },
-  { value: Role.DOCTOR, label: 'Médecin / Consultation', tag: 'role_medecin', desc: 'Consultations médicales, diagnostics et prescriptions' },
-  { value: Role.NURSE, label: 'Infirmier / Soins Infirmiers', tag: 'role_infirmier', desc: 'Constantes vitales, soins ambulatoires et administration' },
-  { value: Role.PHARMACY, label: 'Pharmacien / Pharmacie', tag: 'role_pharmacien', desc: 'Gestion des stocks, dispensation et délivrance médicaments' },
-  { value: Role.LAB, label: 'Laborantin / Laboratoire', tag: 'role_laborantin', desc: 'Prélèvements, bilans sanguins et analyses biologiques' },
-  { value: Role.MATERNITY, label: 'Sage-Femme / Maternité', tag: 'role_sage_femme', desc: 'CPN, accouchements, suite de couches et santé de la mère' },
-  { value: Role.INPATIENT, label: 'Hospitalisation', tag: 'role_hospitalisation', desc: 'Gestion des lits, surveillance et séjours hospitaliers' },
-  { value: Role.URGENCE, label: 'Urgences', tag: 'role_urgence', desc: 'Triage immédiat, salle de déchoquage et soins d\'urgence' },
-  { value: Role.ACCOUNTANT, label: 'Gestionnaire / Comptable', tag: 'role_gestionnaire', desc: 'Comptabilité, états financiers et gestion administrative' },
-  { value: Role.ADMIN, label: 'Administrateur Établissement', tag: 'role_admin', desc: 'Gestion complète du personnel et configuration du centre' },
+  { value: Role.RECEPTION, label: 'Accueil / Réception', tag: 'role_secretaire', serviceId: 'SRV-ACCUEIL', moduleId: 'module_accueil', desc: 'Orientation, admission patients et création dossiers' },
+  { value: Role.CASHIER, label: 'Caissier / Caisse & Facturation', tag: 'role_caissier', serviceId: 'SRV-CAISSE', moduleId: 'module_caisse', desc: 'Encaissement des actes, facturation et clôture de caisse' },
+  { value: Role.DOCTOR, label: 'Médecin / Consultation', tag: 'role_medecin', serviceId: 'SRV-CONSULTATION', moduleId: 'module_consultation', desc: 'Consultations médicales, diagnostics et prescriptions' },
+  { value: Role.NURSE, label: 'Infirmier / Soins Infirmiers', tag: 'role_infirmier', serviceId: 'SRV-INFIRMIER', moduleId: 'module_soins_infirmiers', desc: 'Constantes vitales, soins ambulatoires et administration' },
+  { value: Role.PHARMACY, label: 'Pharmacien / Pharmacie', tag: 'role_pharmacien', serviceId: 'SRV-PHARMACIE', moduleId: 'module_pharmacie', desc: 'Gestion des stocks, dispensation et délivrance médicaments' },
+  { value: Role.LAB, label: 'Laborantin / Laboratoire', tag: 'role_laborantin', serviceId: 'SRV-LABO', moduleId: 'module_laboratoire', desc: 'Prélèvements, bilans sanguins et analyses biologiques' },
+  { value: Role.MATERNITY, label: 'Sage-Femme / Maternité', tag: 'role_infirmier', serviceId: 'SRV-MATERNITE', moduleId: 'module_maternite', desc: 'CPN, accouchements, suite de couches et santé de la mère' },
+  { value: Role.INPATIENT, label: 'Hospitalisation', tag: 'role_infirmier', serviceId: 'SRV-HOSPITALISATION', moduleId: 'module_hospitalisation', desc: 'Gestion des lits, surveillance et séjours hospitaliers' },
+  { value: Role.URGENCE, label: 'Urgences', tag: 'role_medecin', serviceId: 'SRV-URGENCES', moduleId: 'module_urgence', desc: 'Triage immédiat, salle de déchoquage et soins d\'urgence' },
+  { value: Role.ACCOUNTANT, label: 'Gestionnaire / Comptable', tag: 'role_comptable', serviceId: 'SRV-COMPTABILITE', moduleId: 'module_comptabilite', desc: 'Comptabilité, états financiers et gestion administrative' },
+  { value: Role.PARTENAIRES, label: 'Gestionnaire Partenaires & Conventions', tag: 'role_comptable', serviceId: 'SRV-PARTENAIRES', moduleId: 'module_partenaires', desc: 'Gestion des conventions, assurances et créances partenaires' },
+  { value: Role.ADMIN, label: 'Administrateur Établissement', tag: 'role_admin', serviceId: '', moduleId: 'module_admin', desc: 'Gestion complète du personnel et configuration du centre' },
 ];
 
 const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBackToDashboard, theme = 'light', toggleTheme }) => {
   const { services: hospitalServicesList } = useHospitalServices();
+  const hospitalLicense = useHospitalLicense(user);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   const [showAddMedication, setShowAddMedication] = useState(false);
   const [editingMedication, setEditingMedication] = useState<Medication | null>(null);
@@ -117,13 +120,14 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const [showAddConsumable, setShowAddConsumable] = useState(false);
 
   // --- State for Roles ---
-  const [roles, setRoles] = useState<CustomRole[]>([]);
+  const [roles, setRoles] = useState<CustomRole[]>(() => mergeRolesWithDefaults([]));
 
   // --- State for Users ---
   const [users, setUsers] = useState<User[]>([]);
-  const [newUser, setNewUser] = useState<Partial<User>>({ role: Role.RECEPTION, roles: [], status: 'ACTIVE' });
+  const [newUser, setNewUser] = useState<Partial<User>>({ role: Role.RECEPTION, roles: [], allowedModules: [], status: 'ACTIVE' });
   const [isEditingUser, setIsEditingUser] = useState(false);
   const [showUserForm, setShowUserForm] = useState(false);
+  const [isSubmittingUser, setIsSubmittingUser] = useState(false);
   const [isRolesDropdownOpen, setIsRolesDropdownOpen] = useState(false);
   const [viewingUser, setViewingUser] = useState<User | null>(null);
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -131,26 +135,8 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const [userStatusFilter, setUserStatusFilter] = useState<string>('ALL');
 
   const availableRoles = useMemo(() => {
-    return roles.length > 0 ? roles : DEFAULT_ROLES;
+    return mergeRolesWithDefaults(roles as any);
   }, [roles]);
-
-  const handlePrimaryRoleChange = (selectedRole: Role) => {
-    const opt = PRIMARY_ROLES.find(o => o.value === selectedRole);
-    const currentRoles = newUser.roles || [];
-    let updatedRoles = [...currentRoles];
-    if (opt?.tag) {
-      const matchingRole = availableRoles.find(r => r.id === opt.tag || r.id === opt.tag.replace('role_', ''));
-      const targetId = matchingRole ? matchingRole.id : opt.tag;
-      if (!updatedRoles.includes(targetId)) {
-        updatedRoles.push(targetId);
-      }
-    }
-    setNewUser({
-      ...newUser,
-      role: selectedRole,
-      roles: updatedRoles
-    });
-  };
 
   // --- State for SaaS Multi-Tenant Licence & Quota Tracking ---
   const [licencesCatalog, setLicencesCatalog] = useState<Licence[]>([]);
@@ -174,6 +160,67 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     bankInfo: 'RIB: 10001 00001 12345678901 23 - Afriland First Bank',
     invoiceFooter: 'Merci de votre confiance. En cas de réclamation, veuillez contacter le service facturation.'
   });
+
+  // Dynamically populate active & registered Services and Modules for this hospital_id
+  const activeSystemServices = useMemo(() => {
+    const licensedSet = new Set((hospitalLicense.licensedServiceIds || []).map((s) => s.toUpperCase()));
+    const list = (hospitalServicesList || []).filter((svc) => {
+      if (svc.status === 'inactive' || svc.is_active === false) return false;
+      if (licensedSet.size > 0 && svc.id && !licensedSet.has(svc.id.toUpperCase())) {
+        // Keep explicitly active custom hospital services
+        return svc.status === 'active';
+      }
+      return true;
+    });
+    return list;
+  }, [hospitalServicesList, hospitalLicense.licensedServiceIds]);
+
+  const dynamicActiveModules = useMemo(() => {
+    const licensedSet = new Set((hospitalLicense.licensedServiceIds || []).map((s) => s.toUpperCase()));
+    return CANONICAL_MODULES.filter((mod) => {
+      if (mod.isSpecialAdmin) return true;
+      if (isModuleActiveAndAvailable(mod.id, hospitalServicesList, establishment)) return true;
+      if (mod.serviceId && licensedSet.has(mod.serviceId.toUpperCase())) return true;
+      return false;
+    });
+  }, [hospitalServicesList, establishment, hospitalLicense.licensedServiceIds]);
+
+  const dynamicPrimaryRoles = useMemo(() => {
+    const activeRoleSet = new Set<Role>(dynamicActiveModules.map((m) => m.role));
+    activeRoleSet.add(Role.ADMIN);
+    if (newUser.role) activeRoleSet.add(newUser.role as Role);
+    return PRIMARY_ROLES.filter((pr) => activeRoleSet.has(pr.value));
+  }, [dynamicActiveModules, newUser.role]);
+
+  const handlePrimaryRoleChange = (selectedRole: Role) => {
+    const opt = PRIMARY_ROLES.find(o => o.value === selectedRole);
+    const currentRoles = newUser.roles || [];
+    let updatedRoles = [...currentRoles];
+    if (opt?.tag) {
+      const matchingRole = availableRoles.find(r => r.id === opt.tag || r.id === opt.tag.replace('role_', ''));
+      const targetId = matchingRole ? matchingRole.id : opt.tag;
+      if (!updatedRoles.includes(targetId)) {
+        updatedRoles.push(targetId);
+      }
+    }
+    const matchedService = opt?.serviceId
+      ? activeSystemServices.find((s) => s.id.toUpperCase() === opt.serviceId.toUpperCase())
+      : undefined;
+    const currentAllowedModules = Array.isArray(newUser.allowedModules) ? [...newUser.allowedModules] : [];
+    const matchedCanonical = dynamicActiveModules.find((m) => m.role === selectedRole);
+    if (matchedCanonical && !currentAllowedModules.includes(matchedCanonical.id)) {
+      currentAllowedModules.push(matchedCanonical.id);
+    }
+
+    setNewUser({
+      ...newUser,
+      role: selectedRole,
+      roles: updatedRoles,
+      serviceId: matchedService?.id || newUser.serviceId || '',
+      serviceName: matchedService?.name || newUser.serviceName || '',
+      allowedModules: currentAllowedModules,
+    });
+  };
 
   // --- State for Referentials ---
   const [activeReferentialTab, setActiveReferentialTab] = useState<'acts' | 'medications' | 'consumables' | 'packaging'>('acts');
@@ -215,8 +262,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     });
 
     const unsubRoles = onSnapshot(collection(db, 'hospital_roles'), (snap) => {
-      const allRoles = snap.docs.map(d => ({ id: d.id, ...d.data() } as CustomRole));
-      setRoles(allRoles.filter(r => belongsToTenant(r, activeTenantId)));
+      const allRoles = snap.docs.map(d => ({ ...(d.data() as any), _docId: d.id, id: (d.data() as any)?.id || d.id } as CustomRole));
+      const tenantRoles = allRoles.filter(r => belongsToTenant(r, activeTenantId));
+      // Always merge custom overrides on top of the complete baseline default system roles
+      setRoles(mergeRolesWithDefaults(tenantRoles as any));
     });
 
     const unsubConfig = onSnapshot(collection(db, 'hospital_config'), (snap) => {
@@ -729,6 +778,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   // --- Handlers ---
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingUser) return;
     if (!isPrincipalAdmin) {
       showMessage('error', "Seul l'administrateur principal de cet établissement est autorisé à créer de nouveaux utilisateurs.");
       return;
@@ -752,6 +802,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     const sanitizedBaseSalary = Math.max(0, Math.floor(Number(newUser.salaire_de_base) || 0));
 
     const derivePrimaryRole = (selectedRoleIds: string[], fallbackRole?: Role): Role => {
+      if (fallbackRole && fallbackRole !== Role.RECEPTION) return fallbackRole;
       if (selectedRoleIds.includes('role_admin')) return Role.ADMIN;
       if (selectedRoleIds.includes('role_medecin') || selectedRoleIds.includes('role_chef_service')) return Role.DOCTOR;
       if (selectedRoleIds.includes('role_infirmier')) return Role.NURSE;
@@ -765,7 +816,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
     const resolvedRoleIds = Array.isArray(newUser.roles) ? newUser.roles : [];
     const resolvedPrimaryRole = derivePrimaryRole(resolvedRoleIds, newUser.role as Role);
+    const resolvedServiceObj = activeSystemServices.find((s) => s.id === newUser.serviceId);
+    const resolvedAllowedModules = Array.isArray(newUser.allowedModules) ? newUser.allowedModules : [];
 
+    setIsSubmittingUser(true);
     try {
       if (isEditingUser && newUser.id) {
         const photoUrl = newUser.profile_image_url || newUser.profileImage;
@@ -778,6 +832,9 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               email: finalEmail,
               role: resolvedPrimaryRole,
               roles: resolvedRoleIds,
+              serviceId: resolvedServiceObj?.id || newUser.serviceId || '',
+              serviceName: resolvedServiceObj?.name || newUser.serviceName || '',
+              allowedModules: resolvedAllowedModules,
               salaire_de_base: sanitizedBaseSalary,
               profile_image_url: photoUrl || null,
               profileImage: photoUrl || null,
@@ -814,6 +871,9 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               name: finalName,
               role: resolvedPrimaryRole,
               roles: resolvedRoleIds,
+              serviceId: resolvedServiceObj?.id || newUser.serviceId || '',
+              serviceName: resolvedServiceObj?.name || newUser.serviceName || '',
+              allowedModules: resolvedAllowedModules,
               status: newUser.status || 'ACTIVE',
               token: 'local',
               profession: newUser.profession || '',
@@ -845,13 +905,15 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
         showMessage('success', `Utilisateur "${cleanUsername}" créé avec succès ! Mot de passe : ${autoPass}`);
       }
       
-      setNewUser({ role: Role.RECEPTION, roles: [], status: 'ACTIVE' });
+      setNewUser({ role: Role.RECEPTION, roles: [], allowedModules: [], status: 'ACTIVE' });
       setIsRolesDropdownOpen(false);
       setIsEditingUser(false);
       setShowUserForm(false);
     } catch (error) {
       console.error("Error saving user:", error);
       showMessage('error', 'Erreur lors de l\'enregistrement de l\'utilisateur');
+    } finally {
+      setIsSubmittingUser(false);
     }
   };
 
@@ -1343,7 +1405,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                         if (isQuotaReached) return;
                         setNewUser({
                           role: Role.RECEPTION,
-                          roles: ['role_receptionniste'],
+                          roles: ['role_secretaire'],
+                          serviceId: activeSystemServices.find((s) => s.id === 'SRV-ACCUEIL')?.id || activeSystemServices[0]?.id || '',
+                          serviceName: activeSystemServices.find((s) => s.id === 'SRV-ACCUEIL')?.name || activeSystemServices[0]?.name || '',
+                          allowedModules: dynamicActiveModules.some((m) => m.id === 'reception') ? ['reception'] : [],
                           status: 'ACTIVE',
                           password: generateAutoPassword()
                         });
@@ -1474,11 +1539,11 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                         />
                       </div>
 
-                      {/* Rôle Métier Principal */}
+                      {/* Rôle Métier Principal (Dynamique selon les modules actifs de l'établissement) */}
                       <div className="space-y-1">
                         <label className="text-[10px] font-bold text-slate-500 uppercase flex items-center justify-between">
                           <span>Rôle Métier Principal (Module) *</span>
-                          <span className="text-blue-600 font-semibold lowercase">accès strict par rôle</span>
+                          <span className="text-blue-600 font-semibold lowercase">{dynamicPrimaryRoles.length} modules actifs</span>
                         </label>
                         <select
                           className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 ring-blue-600/20 outline-none font-bold text-slate-800 bg-white shadow-sm"
@@ -1486,7 +1551,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           onChange={e => handlePrimaryRoleChange(e.target.value as Role)}
                           required
                         >
-                          {PRIMARY_ROLES.map(pr => (
+                          {dynamicPrimaryRoles.map(pr => (
                             <option key={pr.value} value={pr.value} className="py-1">
                               {pr.label}
                             </option>
@@ -1495,6 +1560,69 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                         <p className="text-[11px] text-slate-400 font-medium px-1">
                           {PRIMARY_ROLES.find(pr => pr.value === (newUser.role || Role.RECEPTION))?.desc}
                         </p>
+                      </div>
+
+                      {/* Service d'affectation (Dynamique depuis les services enregistrés de l'hôpital) */}
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase flex items-center justify-between">
+                          <span>Service d&apos;affectation</span>
+                          <span className="text-slate-400 font-semibold lowercase">{activeSystemServices.length} actifs</span>
+                        </label>
+                        <select
+                          className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 ring-blue-600/20 outline-none font-medium text-slate-800 bg-white shadow-sm"
+                          value={newUser.serviceId || ''}
+                          onChange={e => {
+                            const svc = activeSystemServices.find(s => s.id === e.target.value);
+                            setNewUser({
+                              ...newUser,
+                              serviceId: svc?.id || '',
+                              serviceName: svc?.name || '',
+                            });
+                          }}
+                        >
+                          <option value="">— Sélectionner un service actif —</option>
+                          {activeSystemServices.map(svc => (
+                            <option key={svc.id} value={svc.id}>
+                              {svc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Modules Système Autorisés (Dynamique pour cet établissement) */}
+                      <div className="col-span-1 md:col-span-2 space-y-2 p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-black text-slate-600 uppercase tracking-wider">
+                            Modules Système Activés pour cet Établissement ({dynamicActiveModules.length})
+                          </label>
+                          <span className="text-[10px] font-bold text-blue-600">
+                            {(newUser.allowedModules || []).length} sélectionné{(newUser.allowedModules || []).length > 1 ? 's' : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {dynamicActiveModules.map((mod) => {
+                            const selected = (newUser.allowedModules || []).includes(mod.id);
+                            return (
+                              <button
+                                key={mod.id}
+                                type="button"
+                                onClick={() => {
+                                  const curr = Array.isArray(newUser.allowedModules) ? newUser.allowedModules : [];
+                                  const next = selected ? curr.filter(id => id !== mod.id) : [...curr, mod.id];
+                                  setNewUser({ ...newUser, allowedModules: next });
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                                  selected
+                                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:text-blue-700'
+                                }`}
+                              >
+                                {selected && <Check size={12} />}
+                                {mod.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {/* Statut du compte */}
@@ -1701,10 +1829,20 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                     <button 
                       type="submit" 
                       form="user-form"
-                      className="bg-blue-600 text-white font-bold px-8 py-3 rounded-xl flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20"
+                      disabled={isSubmittingUser}
+                      className="bg-blue-600 text-white font-bold px-8 py-3 rounded-xl flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                      {isEditingUser ? <Save size={18} /> : <UserPlus size={18} />}
-                      {isEditingUser ? 'Enregistrer' : 'Ajouter'}
+                      {isSubmittingUser ? (
+                        <>
+                          <Loader2 size={18} className="animate-spin" />
+                          {isEditingUser ? 'Enregistrement...' : 'Création en cours...'}
+                        </>
+                      ) : (
+                        <>
+                          {isEditingUser ? <Save size={18} /> : <UserPlus size={18} />}
+                          {isEditingUser ? 'Enregistrer' : "Créer l'utilisateur"}
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1734,7 +1872,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                         className="pl-10 pr-8 py-3 rounded-2xl border border-slate-200 focus:ring-2 ring-blue-600/20 outline-none bg-slate-50 focus:bg-white transition-colors appearance-none font-medium text-slate-700 text-sm"
                       >
                         <option value="ALL">Tous les rôles</option>
-                        {roles.map(role => (
+                        {availableRoles.map(role => (
                           <option key={role.id} value={role.id}>{role.name}</option>
                         ))}
                       </select>

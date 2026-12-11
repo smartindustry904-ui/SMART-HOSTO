@@ -44,6 +44,13 @@ export interface VisitCycle {
   closedAt?: string;
   closedBy?: string;
   dischargeId?: string;
+  acte_id?: string;
+  motif_consultation?: string;
+  partenaire_id?: string;
+  partenaire_nom?: string;
+  partenaire_code?: string;
+  partenaire_mode_avantage?: string;
+  partenaire_matricule?: string;
   destinations: VisitDestination[];
 }
 

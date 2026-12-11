@@ -43,6 +43,8 @@ import { PharmacyHistoryTable } from '../components/pharmacy/PharmacyHistoryTabl
 import { PharmacyCatalog } from '../components/pharmacy/PharmacyCatalog';
 import { PharmacyCheckoutPanel } from '../components/pharmacy/PharmacyCheckoutPanel';
 import { PrescriptionCheckoutModal } from '../components/pharmacy/PrescriptionCheckoutModal';
+import { ProductPackagingSelectModal, ConfiguredCartLine } from '../components/pharmacy/ProductPackagingSelectModal';
+import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import {
   calculateDispensationLine,
@@ -52,7 +54,11 @@ import {
   pluralizeUnitFr,
 } from '../src/utils/pharmacyPackagingEngine';
 import { Partenaire, PartenaireAvantageRule } from '../src/types/partenaires';
-import { fetchActivePartnersAndRules } from '../src/utils/partenairesEngine';
+import {
+  fetchActivePartnersAndRules,
+  isPartnerConventionValid,
+  logPartnerReceivableIfApplicable,
+} from '../src/utils/partenairesEngine';
 
 interface PharmacyProps {
   paymentRequests?: PaymentRequest[];
@@ -106,18 +112,36 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   const [partnerRules, setPartnerRules] = useState<PartenaireAvantageRule[]>([]);
 
   useEffect(() => {
-    let mounted = true;
-    fetchActivePartnersAndRules(activeTenantId).then(({ partners, rules }) => {
-      if (mounted) {
-        setActivePartners(partners);
-        setPartnerRules(rules);
+    const unsubP = onSnapshot(
+      collection(db, 'partenaires'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) } as Partenaire))
+          .filter((p) => belongsToTenant(p, activeTenantId) && isPartnerConventionValid(p))
+          .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+        setActivePartners(list);
+      },
+      () => {
+        fetchActivePartnersAndRules(activeTenantId).then(({ partners }) => setActivePartners(partners));
       }
-    });
+    );
+    const unsubR = onSnapshot(
+      collection(db, 'partenaire_avantages'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) } as PartenaireAvantageRule))
+          .filter((r) => belongsToTenant(r, activeTenantId));
+        setPartnerRules(list);
+      },
+      () => {}
+    );
     return () => {
-      mounted = false;
+      unsubP();
+      unsubR();
     };
   }, [activeTenantId]);
   const [linkedPatient, setLinkedPatient] = useState<Patient | null>(null);
+  const [productForPackagingModal, setProductForPackagingModal] = useState<any | null>(null);
 
   // Cart for direct sales & stock reservations
   const [cart, setCart] = useState<any[]>([]);
@@ -459,19 +483,23 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       sourceModule: 'Pharmacie',
       type: saleType === 'ORDONNANCE' ? 'PHARMACIE' : 'VENTE_DIRECTE',
       items: items.map((it, idx) => ({
-        id: `item-${idx}`,
-        name: it.formattedLineLabel || it.name,
+        id: it.id || `item-${idx}`,
+        name: it.name,
+        formattedLineLabel: it.formattedLineLabel || it.name,
         quantity: it.quantity || 1,
-        unitPrice: it.price || it.unitPrice || 1500,
-        totalPrice: it.totalPrice ?? ((it.price || it.unitPrice || 1500) * (it.quantity || 1)),
+        unitPrice: it.price || it.unitPrice || 0,
+        totalPrice: it.totalPrice ?? ((it.price || it.unitPrice || 0) * (it.quantity || 1)),
         ...(it.selectedUnitLabel ? { selectedUnitLabel: it.selectedUnitLabel } : {}),
+        ...(it.quantiteUniteBase ? { quantiteUniteBase: it.quantiteUniteBase } : {}),
         ...(it.totalBaseUnits ? { totalBaseUnits: it.totalBaseUnits } : {}),
+        baseUnitLabel: getProductBaseUnitLabel(it),
       })),
       totalAmount,
       ...(partnerSum && partnerSum.montant_avantage > 0
         ? {
             partenaire_id: partnerSum.partenaire_id,
             partenaire_nom: partnerSum.partenaire_nom,
+            mode_avantage: partnerSum.mode_avantage,
             mode_avantage_partenaire: partnerSum.mode_avantage,
             prix_unitaire_initial: partnerSum.montant_initial,
             taux_avantage_applique: partnerSum.taux_avantage,
@@ -480,6 +508,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
           }
         : {}),
       amountPaid: (financialOptions?.cashRemis !== undefined) ? financialOptions.cashRemis : (receivedAmt || totalAmount),
+      changeGiven: physicalChange,
       paymentMethod: effectiveMethod,
       avoirUtilise: avoirDeducted > 0 ? avoirDeducted : undefined,
       detteCreee: debtGenerated > 0 ? debtGenerated : undefined,
@@ -497,17 +526,17 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       prescriberLicense: financialOptions?.prescriberLicense || undefined,
       createdAt: new Date().toISOString(),
       createdBy: user?.name || 'Pharmacien'
-    };
+    } as any;
 
     try {
       const batch = writeBatch(db);
 
-      // 1. Record Payment Request / Sale
-      batch.set(doc(db, 'payment_requests', reqId), sanitizeData(paymentRecord));
+      // 1. Record Payment Request / Sale (multi-tenant stamped)
+      batch.set(doc(db, 'payment_requests', reqId), sanitizeData(stampTenantData(paymentRecord, user, establishment)));
 
-      // 2. Record Cashier Transaction Tagged to Pharmacy Session
+      // 2. Record Cashier Transaction Tagged to Pharmacy Session (multi-tenant stamped)
       const txId = `TX-PHARM-${Math.floor(Math.random() * 1000000)}`;
-      batch.set(doc(db, 'cashier_transactions', txId), sanitizeData({
+      batch.set(doc(db, 'cashier_transactions', txId), sanitizeData(stampTenantData({
         id: txId,
         paymentRequestId: reqId,
         patientId: paymentRecord.patientId,
@@ -526,7 +555,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         cashierName: user?.name || 'Pharmacien',
         status: 'VALIDATED',
         createdAt: new Date().toISOString()
-      }));
+      }, user, establishment)));
 
       // 3. Deduct from Patient's Avoirs if applicable
       if (avoirDeducted > 0 && patientId && patientId !== 'PATIENT-COMPTANT') {
@@ -646,34 +675,26 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         });
       }
 
-      // 5b. Record Partner Receivable Ledger (Créances Partenaires) if PRISE_EN_CHARGE
+      // 5b. Record Partner Receivable Ledger (Créances Partenaires) via canonical helper if PRISE_EN_CHARGE
       if (partnerSum && partnerSum.mode_avantage === 'PRISE_EN_CHARGE' && partnerSum.montant_avantage > 0) {
-        const creanceId = `CR-PHARM-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-        batch.set(
-          doc(db, 'partenaire_creances', creanceId),
-          sanitizeData(
-            stampTenantData(
-              {
-                id: creanceId,
-                partenaire_id: partnerSum.partenaire_id,
-                partenaire_nom: partnerSum.partenaire_nom,
-                patient_id: paymentRecord.patientId,
-                patient_nom: paymentRecord.patientName,
-                visite_id: (presc as any)?.visite_id || '',
-                payment_request_id: reqId,
-                module_code: 'PHARMACIE',
-                montant_initial: partnerSum.montant_initial,
-                taux_avantage: partnerSum.taux_avantage,
-                montant_prise_en_charge: partnerSum.montant_avantage,
-                net_patient: partnerSum.net_a_payer,
-                statut: 'EN_ATTENTE',
-                createdAt: nowStockIso,
-              },
-              user,
-              establishment
-            )
-          )
-        );
+        logPartnerReceivableIfApplicable({
+          tenantId: activeTenantId,
+          partenaireId: partnerSum.partenaire_id,
+          partenaireNom: partnerSum.partenaire_nom,
+          modeAvantage: partnerSum.mode_avantage,
+          patientId: paymentRecord.patientId,
+          patientName: paymentRecord.patientName,
+          partenaireMatricule: (linkedPatient as any)?.partenaire_matricule || (presc as any)?.partenaire_matricule || '',
+          visiteId: (presc as any)?.visite_id || '',
+          paymentRequestId: reqId,
+          transactionId: txId,
+          moduleCode: 'PHARMACIE',
+          serviceLabel: saleType === 'ORDONNANCE' ? 'Dispensation Ordonnance Pharmacie' : 'Vente Directe Pharmacie',
+          montantBrut: partnerSum.montant_initial,
+          tauxAvantage: partnerSum.taux_avantage,
+          montantPartenaire: partnerSum.montant_avantage,
+          netPatient: partnerSum.net_a_payer,
+        }).catch(() => {});
       }
 
       // 6. Mark as VALIDE_PHARMACIE / DELIVERED in pending_prescriptions with idempotency flag `stock_deduit: true`
@@ -752,64 +773,140 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   };
 
   // ----------------------------------------------------
-  // STOCK RESERVATION (SOFT LOCK) IN CART & PRESCRIPTION
+  // VENTE DIRECTE: OPEN PACKAGING & QUANTITY MODAL ON PRODUCT CLICK
   // ----------------------------------------------------
   const handleAddToCart = (med: any) => {
-    const baseStock = getProductBaseStock(med);
-    const availableStock = Math.max(0, baseStock - (med.reservedStock || 0));
-    const existingInCart = cart.find(c => c.id === med.id);
-    const baseLbl = getProductBaseUnitLabel(med);
+    setProductForPackagingModal(med);
+  };
+
+  const handleConfirmAddConfiguredLine = (line: ConfiguredCartLine) => {
+    const med = line.product;
+    const existingInCart = cart.find(
+      (c) => c.id === med.id && (c.selectedUnitKey || 'BASE') === line.selectedUnitKey
+    );
 
     if (existingInCart) {
-      const nextQty = (existingInCart.quantity || 1) + 1;
-      const calc = calculateDispensationLine(med, existingInCart.selectedUnitKey || 'BASE', nextQty);
-      if (calc.totalBaseUnits > availableStock) {
-        alert(`⚠️ STOCK INSUFFISANT !\n\n"${med.name}" dispose de ${availableStock} ${pluralizeUnitFr(baseLbl, availableStock)} disponible(s).`);
-        return;
-      }
-      setCart(
-        cart.map(c =>
-          c.id === med.id
+      const nextQty = (existingInCart.quantity || 0) + line.quantity;
+      const recalc = calculateDispensationLine(med, line.selectedUnitKey, nextQty);
+      setCart((prev) =>
+        prev.map((c) =>
+          c.id === med.id && (c.selectedUnitKey || 'BASE') === line.selectedUnitKey
             ? {
                 ...c,
                 quantity: nextQty,
-                totalBaseUnits: calc.totalBaseUnits,
-                price: calc.unitPrice,
-                unitPrice: calc.unitPrice,
-                formattedLineLabel: calc.formattedLineLabel,
+                selectedUnitKey: line.selectedUnitKey,
+                selectedUnitLabel: line.selectedUnitLabel,
+                quantiteUniteBase: line.quantiteUniteBase,
+                totalBaseUnits: recalc.totalBaseUnits,
+                price: recalc.unitPrice,
+                unitPrice: recalc.unitPrice,
+                totalPrice: recalc.lineTotal,
+                formattedLineLabel: recalc.formattedLineLabel,
               }
             : c
         )
       );
     } else {
-      const calc = calculateDispensationLine(med, 'BASE', 1);
-      if (calc.totalBaseUnits > availableStock) {
-        alert(`⚠️ STOCK INSUFFISANT !\n\n"${med.name}" dispose de ${availableStock} ${pluralizeUnitFr(baseLbl, availableStock)} disponible(s).`);
-        return;
-      }
-      setCart([
-        ...cart,
+      setCart((prev) => [
+        ...prev,
         {
           ...med,
-          quantity: 1,
-          selectedUnitKey: 'BASE',
-          selectedUnitLabel: calc.unitOption.shortLabel,
-          quantiteUniteBase: 1,
-          totalBaseUnits: 1,
-          price: getProductDetailPrice(med),
-          unitPrice: getProductDetailPrice(med),
-          formattedLineLabel: calc.formattedLineLabel,
+          cartLineKey: `${med.id}__${line.selectedUnitKey}`,
+          quantity: line.quantity,
+          selectedUnitKey: line.selectedUnitKey,
+          selectedUnitLabel: line.selectedUnitLabel,
+          quantiteUniteBase: line.quantiteUniteBase,
+          totalBaseUnits: line.totalBaseUnits,
+          price: line.unitPrice,
+          unitPrice: line.unitPrice,
+          totalPrice: line.lineTotal,
+          formattedLineLabel: line.formattedLineLabel,
         },
       ]);
     }
+    setProductForPackagingModal(null);
   };
 
-  const handleUpdateCartItem = (id: string, patch: any) => {
-    setCart(prev => prev.map(c => (c.id === id ? { ...c, ...patch } : c)));
+  const formatPharmacyReceipt = (tx: PaymentRequest): PrintableReceiptData => {
+    const raw: any = tx;
+    const createdDate = raw.createdAt ? new Date(raw.createdAt) : new Date();
+    const validDate = isNaN(createdDate.getTime()) ? new Date() : createdDate;
+    const grossSubtotal =
+      Number(raw.prix_unitaire_initial || 0) > 0
+        ? Number(raw.prix_unitaire_initial)
+        : (tx.items || []).reduce(
+            (sum: number, it: any) =>
+              sum + Number(it.totalPrice ?? (Number(it.unitPrice || it.price || 0) * Number(it.quantity || 1))),
+            0
+          );
+    const partnerAvantage = Number(raw.montant_avantage || 0);
+    const partnerMode = raw.mode_avantage || raw.mode_avantage_partenaire || '';
+    const partnerName = raw.partenaire_nom || '';
+    const partnerRate = Number(raw.taux_avantage_applique || 0);
+    const discountLabel =
+      partnerAvantage > 0
+        ? `${partnerMode === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Avantage Partenaire'} ${partnerName}${partnerRate > 0 ? ` (-${partnerRate}%)` : ''}`.trim()
+        : undefined;
+
+    const amountPaidNum =
+      raw.amountPaid !== undefined ? Number(raw.amountPaid) : Number(tx.totalAmount || 0);
+    const changeGivenNum =
+      raw.changeGiven !== undefined
+        ? Number(raw.changeGiven)
+        : Math.max(0, amountPaidNum - Number(tx.totalAmount || 0) - Number(raw.avoirGenere || 0));
+
+    return {
+      id: tx.id,
+      date: validDate.toLocaleDateString('fr-FR'),
+      time: validDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      type: 'VENTE_PHARMACIE',
+      title: tx.type === 'VENTE_DIRECTE' ? 'TICKET VENTE DIRECTE PHARMACIE' : 'REÇU DISPENSATION PHARMACIE',
+      patientName: tx.patientName || 'Client Comptant (Pharmacie)',
+      patientId: tx.patientId !== 'PATIENT-COMPTANT' ? tx.patientId : undefined,
+      dmeId: tx.patientId !== 'PATIENT-COMPTANT' ? tx.patientId : undefined,
+      operatorName: raw.pharmacist_name || raw.deliveredBy || raw.createdBy || user?.name || 'Pharmacien(ne)',
+      operatorRole: 'Pharmacien(e)',
+      staffRoleLabel: 'Pharmacien(e)',
+      department: 'Pharmacie / Officine',
+      doctorName: raw.prescriberName || undefined,
+      paymentMethod: raw.paymentMethod || 'Espèces',
+      items: (tx.items || []).map((it: any) => {
+        const unitLbl = it.selectedUnitLabel || '';
+        const baseUnits = Number(it.totalBaseUnits || 0);
+        const baseLbl = it.baseUnitLabel || 'unité';
+        const subParts: string[] = [];
+        if (unitLbl) subParts.push(`Cond.: ${unitLbl}`);
+        if (baseUnits > 0) subParts.push(`${baseUnits} ${pluralizeUnitFr(baseLbl, baseUnits)}`);
+        return {
+          id: it.id,
+          name: it.formattedLineLabel || it.name,
+          subLabel: subParts.length > 0 ? subParts.join(' • ') : undefined,
+          quantity: Number(it.quantity || 1),
+          unitPrice: Number(it.unitPrice ?? it.price ?? 0),
+          totalPrice: Number(it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+        };
+      }),
+      subtotal: grossSubtotal > 0 ? grossSubtotal : tx.totalAmount,
+      insuranceCoverage: partnerAvantage > 0 ? partnerAvantage : undefined,
+      insuranceName: partnerName || undefined,
+      discountLabel,
+      creditApplied: Number(raw.avoirUtilise || 0) > 0 ? Number(raw.avoirUtilise) : undefined,
+      totalAmount: Number(tx.totalAmount || 0),
+      amountPaid: amountPaidNum,
+      changeGiven: changeGivenNum > 0 ? changeGivenNum : undefined,
+      newAdvance: Number(raw.avoirGenere || 0) > 0 ? Number(raw.avoirGenere) : undefined,
+      newDebt: Number(raw.detteCreee || 0) > 0 ? Number(raw.detteCreee) : undefined,
+      isPaid: true,
+      footer: 'Les médicaments ne sont ni repris ni échangés. Prompt rétablissement !',
+    };
   };
 
-  const handleRemoveFromCart = (id: string) => {
-    setCart(cart.filter(c => c.id !== id));
+  const handleUpdateCartItem = (lineKey: string, patch: any) => {
+    setCart(prev => prev.map(c => ((c.cartLineKey || c.id) === lineKey ? { ...c, ...patch } : c)));
+  };
+
+  const handleRemoveFromCart = (lineKey: string) => {
+    setCart(cart.filter(c => (c.cartLineKey || c.id) !== lineKey));
   };
 
   // Filters
@@ -1248,6 +1345,8 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                   avoirs={avoirsPatient}
                   dettes={dettesPatient}
                   linkedPatient={linkedPatient}
+                  activePartners={activePartners}
+                  partnerRules={partnerRules}
                   paymentMethod={paymentMethod}
                   directAmountReceived={directAmountReceived}
                   isProcessing={isProcessing === 'direct-sale'}
@@ -1263,7 +1362,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
                     handleProcessPayment(
                       null,
                       cart,
-                      directTotal,
+                      options.resolvedTotal !== undefined ? options.resolvedTotal : directTotal,
                       linkedPatient ? `${linkedPatient.firstName} ${linkedPatient.lastName}` : 'Client Comptant (Pharmacie)',
                       linkedPatient ? linkedPatient.id : 'PATIENT-COMPTANT',
                       'VENTE_DIRECTE',
@@ -1597,162 +1696,33 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         </div>
       )}
 
-      {/* RECEIPT MODAL (FOR VIEW & PRINT) */}
+      {/* VENTE DIRECTE — PACKAGING & QUANTITY SELECTION MODAL */}
+      {productForPackagingModal && (
+        <ProductPackagingSelectModal
+          product={productForPackagingModal}
+          alreadyInCartBaseUnits={cart
+            .filter((c) => c.id === productForPackagingModal.id)
+            .reduce((sum, c) => sum + Number(c.totalBaseUnits || c.quantity || 0), 0)}
+          linkedPatient={linkedPatient}
+          activePartners={activePartners}
+          partnerRules={partnerRules}
+          currency={establishment?.currency || 'FCFA'}
+          onClose={() => setProductForPackagingModal(null)}
+          onConfirmAdd={handleConfirmAddConfiguredLine}
+        />
+      )}
+
+      {/* UNIFIED 80MM SUPERMARKET THERMAL & A4 RECEIPT MODAL (IDENTICAL TO CAISSE) */}
       {showReceiptModal && selectedReceipt && (
-        <div className="fixed inset-0 bg-slate-900/90 backdrop-blur-md z-[100] flex items-center justify-center p-4 print:p-0 print:bg-white print:block">
-          <div className="bg-white rounded-[40px] w-full max-w-xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-250 print:max-h-full print:shadow-none print:rounded-none">
-            
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50 print:hidden">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center">
-                  <Printer size={18} />
-                </div>
-                <h2 className="font-black text-slate-800 text-sm uppercase tracking-tight">Reçu Officine Caisse Pharmacie</h2>
-              </div>
-              <button 
-                onClick={() => {
-                  setShowReceiptModal(false);
-                  setSelectedReceipt(null);
-                }}
-                className="p-2 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer text-slate-500"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div id="pharmacy-receipt" className="p-8 lg:p-10 flex-1 overflow-y-auto bg-white print:p-0 print:overflow-visible">
-              <div className="text-center mb-6 border-b-2 border-dashed border-slate-200 pb-6 print:border-slate-300">
-                <h1 className="text-lg lg:text-xl font-black text-slate-900 uppercase tracking-widest">{establishment?.name || 'SmartHosto SIH'}</h1>
-                <p className="text-[9px] font-bold text-slate-500 mt-1 uppercase">{establishment?.address || ''} {establishment?.phone ? `• Tel: ${establishment.phone}` : ''}</p>
-                <div className="mt-4 flex flex-col items-center">
-                  <div className="px-3 py-1 bg-slate-900 text-white rounded-full text-[8px] font-black uppercase tracking-widest print:bg-white print:text-black print:border print:border-black">
-                    Reçu Caisse Officine : {selectedReceipt.id}
-                  </div>
-                  <p className="text-[9px] font-mono font-bold text-slate-400 mt-2">
-                    Date : {selectedReceipt?.createdAt ? new Date(selectedReceipt.createdAt).toLocaleString() : 'N/A'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mb-6 space-y-1">
-                <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Client / Patient</p>
-                <p className="text-sm font-black text-slate-900">{selectedReceipt.patientName || 'VENTE COMPTANT DIRECT'}</p>
-                {selectedReceipt.patientId && <p className="text-[10px] font-bold text-slate-500">DME: {selectedReceipt.patientId}</p>}
-                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px] font-bold text-slate-600 flex items-center justify-between">
-                  <span>Pharmacien(e) :</span>
-                  <span className="font-black text-slate-900">
-                    {(selectedReceipt as any).pharmacist_name || (selectedReceipt as any).deliveredBy || (selectedReceipt as any).createdBy || user?.name || 'Pharmacien'}
-                  </span>
-                </div>
-                {((selectedReceipt as any).prescriberName || (selectedReceipt as any).prescriberLicense) && (
-                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px] font-bold text-rose-700">
-                    {(selectedReceipt as any).prescriberName && (
-                      <p>Prescripteur : <span className="font-black text-slate-900">{(selectedReceipt as any).prescriberName}</span></p>
-                    )}
-                    {(selectedReceipt as any).prescriberLicense && (
-                      <p>N° d'Ordre : <span className="font-mono font-black text-slate-900">{(selectedReceipt as any).prescriberLicense}</span></p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="mb-6">
-                <table className="w-full text-[10px] lg:text-[11px]">
-                  <thead>
-                    <tr className="border-b-2 border-slate-900 text-slate-900 font-black uppercase tracking-widest print:border-slate-300">
-                      <th className="py-2 text-left">Produit</th>
-                      <th className="py-2 text-center">Qté</th>
-                      <th className="py-2 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-bold text-slate-700 divide-y divide-slate-100">
-                    {selectedReceipt.items.map((item: any, i: number) => (
-                      <tr key={i}>
-                        <td className="py-2.5">{item.name}</td>
-                        <td className="py-2.5 text-center">{item.quantity || 1}</td>
-                        <td className="py-2.5 text-right font-mono">{((item.price || item.unitPrice || 0) * (item.quantity || 1)).toLocaleString()} F</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="space-y-2 bg-slate-50 p-5 rounded-3xl border border-slate-100 print:bg-white print:border-slate-200">
-                <div className="flex justify-between items-center text-slate-500 font-bold uppercase tracking-wider text-[9px]">
-                  <span>Total Brut</span>
-                  <span className="font-mono text-[11px]">{(selectedReceipt.totalAmount || 0).toLocaleString()} F</span>
-                </div>
-                {selectedReceipt.avoirUtilise ? (
-                  <div className="flex justify-between items-center text-emerald-600 font-bold uppercase tracking-wider text-[9px]">
-                    <span>Avance Déduite (Avoir)</span>
-                    <span className="font-mono text-[11px] font-bold">-{selectedReceipt.avoirUtilise.toLocaleString()} F</span>
-                  </div>
-                ) : null}
-                {selectedReceipt.detteCreee ? (
-                  <div className="flex justify-between items-center text-rose-600 font-bold uppercase tracking-wider text-[9px]">
-                    <span>Porté en Dette Patient</span>
-                    <span className="font-mono text-[11px] font-bold">+{selectedReceipt.detteCreee.toLocaleString()} F</span>
-                  </div>
-                ) : null}
-                {selectedReceipt.avoirGenere ? (
-                  <div className="flex justify-between items-center text-emerald-600 font-bold uppercase tracking-wider text-[9px]">
-                    <span>Monnaie Créditée en Avance</span>
-                    <span className="font-mono text-[11px] font-bold">+{selectedReceipt.avoirGenere.toLocaleString()} F</span>
-                  </div>
-                ) : null}
-                <div className="flex justify-between items-center text-slate-500 font-bold uppercase tracking-wider text-[9px]">
-                  <span>Mode de Règlement</span>
-                  <span className="font-mono text-[11px] font-bold text-slate-900">{selectedReceipt.paymentMethod || 'CASH'}</span>
-                </div>
-                {lastDirectReceived > 0 && selectedReceipt.paymentMethod === 'CASH' ? (
-                  <div className="flex justify-between items-center text-slate-500 font-bold uppercase tracking-wider text-[9px]">
-                    <span>Montant Versé (Espèces)</span>
-                    <span className="font-mono text-[11px] font-bold text-slate-900">{lastDirectReceived.toLocaleString()} F</span>
-                  </div>
-                ) : null}
-                {lastDirectChange > 0 ? (
-                  <div className="flex justify-between items-center text-blue-600 font-bold uppercase tracking-wider text-[9px]">
-                    <span>Monnaie Rendue</span>
-                    <span className="font-mono text-[11px] font-bold text-blue-600">{lastDirectChange.toLocaleString()} F</span>
-                  </div>
-                ) : null}
-                <div className="flex justify-between items-center border-t border-slate-900 pt-2 print:border-slate-300">
-                  <span className="text-[9px] font-black uppercase tracking-widest text-slate-900">Total Encaissé Réel</span>
-                  <span className="text-lg lg:text-xl font-black text-slate-900 font-mono italic">
-                    {((selectedReceipt.amountPaid !== undefined ? selectedReceipt.amountPaid : selectedReceipt.totalAmount) || 0).toLocaleString()} FCFA
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-8 text-center space-y-3">
-                <div className="inline-block border-2 border-slate-900 px-4 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest print:border-slate-300">
-                  ENCAISSÉ À LA CAISSE PHARMACIE
-                </div>
-                <p className="text-[8px] lg:text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-relaxed">
-                  Les médicaments ne sont ni repris ni échangés.<br />Merci de votre confiance.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 print:hidden">
-              <button 
-                onClick={() => window.print()}
-                className="flex-1 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Printer size={16} /> Imprimer Reçu
-              </button>
-              <button 
-                onClick={() => {
-                  setShowReceiptModal(false);
-                  setSelectedReceipt(null);
-                }}
-                className="px-6 py-3.5 bg-white hover:bg-slate-100 text-slate-500 border border-slate-200 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all cursor-pointer"
-              >
-                Fermer
-              </button>
-            </div>
-          </div>
-        </div>
+        <PrintReceiptModal
+          receipt={formatPharmacyReceipt(selectedReceipt)}
+          establishment={establishment}
+          initialFormat={establishment?.ticketFormat || establishment?.receiptFormat || 'THERMAL_80MM'}
+          onClose={() => {
+            setShowReceiptModal(false);
+            setSelectedReceipt(null);
+          }}
+        />
       )}
     </div>
   );

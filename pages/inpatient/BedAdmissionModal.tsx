@@ -11,6 +11,7 @@ import {
 import { Bed, Room, Patient, User as UserType } from '../../types';
 import { stampTenantData } from '../../src/utils/tenant';
 import { isBedOccupe, isBedEnNettoyage } from '../../src/utils/hospitalisation';
+import { SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 
 interface BedAdmissionModalProps {
   isOpen: boolean;
@@ -559,10 +560,11 @@ export const BedAdmissionModal: React.FC<BedAdmissionModalProps> = ({
             <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest block">
               Motif d'admission / Diagnostic initial
             </label>
-            <textarea
+            <SmartAutocompleteTextarea
+              domain="hospitalisation"
               rows={3}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onValueChange={(val) => setReason(val)}
               placeholder="Ex: Pneumonie communautaire sous antibiothérapie IV, surveillance continue..."
               className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-bold text-slate-900 text-sm resize-none"
             />

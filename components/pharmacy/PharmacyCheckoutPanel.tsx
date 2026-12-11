@@ -15,7 +15,8 @@ import {
   Sparkles,
   TrendingDown,
   Lock,
-  RotateCcw
+  RotateCcw,
+  Handshake
 } from 'lucide-react';
 import { Patient, AvoirPatient, DettePatient } from '../../types';
 import { LambdaConversionModal } from '../common/LambdaConversionModal';
@@ -25,6 +26,8 @@ import {
   getProductBaseUnitLabel,
   pluralizeUnitFr,
 } from '../../src/utils/pharmacyPackagingEngine';
+import { Partenaire, PartenaireAvantageRule } from '../../src/types/partenaires';
+import { computePartnerPricing } from '../../src/utils/partenairesEngine';
 
 interface PharmacyCheckoutPanelProps {
   cart: any[];
@@ -33,6 +36,8 @@ interface PharmacyCheckoutPanelProps {
   avoirs: AvoirPatient[];
   dettes: DettePatient[];
   linkedPatient: Patient | null;
+  activePartners?: Partenaire[];
+  partnerRules?: PartenaireAvantageRule[];
   paymentMethod: 'CASH' | 'MOBILE_MONEY' | 'CARD' | 'TRANSFER' | 'CHECK' | 'AVOIR';
   directAmountReceived: string;
   isProcessing: boolean;
@@ -54,6 +59,16 @@ interface PharmacyCheckoutPanelProps {
     changeToAvanceAmount?: number;
     prescriberName?: string;
     prescriberLicense?: string;
+    resolvedTotal?: number;
+    partnerSummary?: {
+      partenaire_id: string;
+      partenaire_nom: string;
+      mode_avantage: string;
+      montant_initial: number;
+      taux_avantage: number;
+      montant_avantage: number;
+      net_a_payer: number;
+    } | null;
   }) => void;
 }
 
@@ -64,6 +79,8 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   avoirs,
   dettes,
   linkedPatient,
+  activePartners = [],
+  partnerRules = [],
   paymentMethod,
   directAmountReceived,
   isProcessing,
@@ -134,7 +151,47 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
     [enrichedCart]
   );
 
-  const grossTotal = enrichedCart.reduce((sum, entry) => sum + entry.calc.lineTotal, 0);
+  // Automatic Partenaire advantage calculation when a linked patient has an active Partenaire
+  const partnerSummary = useMemo(() => {
+    const pId = String((linkedPatient as any)?.partenaire_id || '').trim();
+    if (!pId || activePartners.length === 0 || enrichedCart.length === 0) return null;
+    const partner = activePartners.find((p) => p.id === pId);
+    if (!partner) return null;
+
+    let totalInitial = 0;
+    let totalAvantage = 0;
+    enrichedCart.forEach(({ invItem, calc }) => {
+      const pricing = computePartnerPricing({
+        partner,
+        rules: partnerRules,
+        moduleCode: 'PHARMACIE',
+        prixInitial: calc.lineTotal,
+        acteId: invItem?.id,
+        acteLabel: invItem?.name,
+      });
+      if (pricing) {
+        totalInitial += pricing.prix_unitaire_initial;
+        totalAvantage += pricing.montant_avantage;
+      } else {
+        totalInitial += calc.lineTotal;
+      }
+    });
+
+    if (totalAvantage <= 0) return null;
+    const taux = totalInitial > 0 ? Math.round((totalAvantage / totalInitial) * 100) : 0;
+    return {
+      partenaire_id: partner.id,
+      partenaire_nom: partner.nom,
+      mode_avantage: partner.mode_avantage,
+      montant_initial: totalInitial,
+      taux_avantage: taux,
+      montant_avantage: totalAvantage,
+      net_a_payer: Math.max(0, totalInitial - totalAvantage),
+    };
+  }, [linkedPatient, activePartners, partnerRules, enrichedCart]);
+
+  const rawGrossTotal = enrichedCart.reduce((sum, entry) => sum + entry.calc.lineTotal, 0);
+  const grossTotal = partnerSummary ? partnerSummary.net_a_payer : rawGrossTotal;
   const appliedAvoir = (linkedPatient && useAvoir) ? Math.min(totalAvoirDispo, grossTotal) : 0;
   const netToPay = Math.max(0, grossTotal - appliedAvoir);
 
@@ -222,7 +279,9 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
       cashRemis: receivedNum || (netToPay - createdDebt),
       changeToAvanceAmount: changeConvertedToAvance,
       prescriberName: prescriberName.trim() || undefined,
-      prescriberLicense: prescriberLicense.trim() || undefined
+      prescriberLicense: prescriberLicense.trim() || undefined,
+      resolvedTotal: grossTotal,
+      partnerSummary,
     });
     if (hasPrescriptionItem) {
       setPrescriberName('');
@@ -355,6 +414,22 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                   </span>
                 </div>
               </div>
+
+              {(linkedPatient as any)?.partenaire_id && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-bold text-emerald-200">
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Handshake size={12} className="text-emerald-300 shrink-0" />
+                    <span className="truncate">
+                      Partenaire : {activePartners.find((p) => p.id === (linkedPatient as any).partenaire_id)?.nom || (linkedPatient as any).partenaire_nom || 'Conventionné'}
+                    </span>
+                  </span>
+                  {partnerSummary && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black shrink-0">
+                      -{partnerSummary.taux_avantage}%
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -363,9 +438,11 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
         <div className="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
           {enrichedCart.map(({ item, invItem, calc, options }, idx) => {
             const baseLabel = getProductBaseUnitLabel(invItem);
+            const rowKey = item.cartLineKey || `${item.id}_${item.selectedUnitKey || 'BASE'}_${idx}`;
+            const targetKey = item.cartLineKey || item.id;
             return (
               <div
-                key={item.id || idx}
+                key={rowKey}
                 className={`p-2.5 rounded-xl space-y-1.5 transition-colors border ${
                   calc.isInsufficient
                     ? 'bg-rose-950/50 border-rose-500/60'
@@ -384,7 +461,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                     </p>
                   </div>
                   <button
-                    onClick={() => onRemoveFromCart(item.id)}
+                    onClick={() => onRemoveFromCart(targetKey)}
                     className="text-slate-400 hover:text-rose-400 p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
                     title="Retirer du panier"
                   >
@@ -400,7 +477,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                       onChange={(e) => {
                         const nextKey = e.target.value;
                         const nextCalc = calculateDispensationLine(invItem, nextKey, item.quantity || 1);
-                        onUpdateCartItem(item.id, {
+                        onUpdateCartItem(targetKey, {
                           selectedUnitKey: nextKey,
                           selectedUnitLabel: nextCalc.unitOption.shortLabel,
                           quantiteUniteBase: nextCalc.unitOption.quantiteUniteBase,
@@ -425,7 +502,7 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                       onChange={(e) => {
                         const q = Math.max(1, parseInt(e.target.value, 10) || 1);
                         const nextCalc = calculateDispensationLine(invItem, item.selectedUnitKey || 'BASE', q);
-                        onUpdateCartItem(item.id, {
+                        onUpdateCartItem(targetKey, {
                           quantity: q,
                           totalBaseUnits: nextCalc.totalBaseUnits,
                           price: nextCalc.unitPrice,
@@ -517,9 +594,22 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
         {/* TOTAL BREAKDOWN */}
         <div className="space-y-1 bg-white/5 p-3 rounded-2xl border border-white/10">
           <div className="flex justify-between items-center text-xs text-slate-400 font-bold">
-            <span>Total Panier</span>
-            <span className="font-mono text-slate-300">{grossTotal.toLocaleString()} F</span>
+            <span>Total Panier Brut</span>
+            <span className={`font-mono ${partnerSummary ? 'line-through text-slate-500' : 'text-slate-300'}`}>
+              {rawGrossTotal.toLocaleString()} F
+            </span>
           </div>
+          {partnerSummary && partnerSummary.montant_avantage > 0 && (
+            <div className="flex justify-between items-center text-xs text-emerald-300 font-bold bg-emerald-500/15 border border-emerald-400/25 px-2.5 py-1.5 rounded-xl">
+              <span className="flex items-center gap-1 truncate">
+                <Handshake size={12} className="shrink-0" />
+                <span className="truncate">
+                  {partnerSummary.partenaire_nom} (-{partnerSummary.taux_avantage}%)
+                </span>
+              </span>
+              <span className="font-mono shrink-0">-{partnerSummary.montant_avantage.toLocaleString()} F</span>
+            </div>
+          )}
           {appliedAvoir > 0 && (
             <div className="flex justify-between items-center text-xs text-emerald-400 font-bold">
               <span>Avance Déduite</span>

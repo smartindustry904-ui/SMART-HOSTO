@@ -2,6 +2,10 @@
 import React from 'react';
 import { Users, ClipboardList, Activity, History, Calendar, LogOut, Settings, ChevronRight, FolderOpen } from 'lucide-react';
 import { Avatar } from '../../components/common/Avatar';
+import { HospitalBrandLogo } from '../../components/common/HospitalBrandLogo';
+import { useSettings } from '../../hooks/useSettings';
+import { useHospitalBranding } from '../../src/utils/hospitalBranding';
+import { getActiveTenantId } from '../../src/utils/tenant';
 
 interface DoctorSidebarProps {
   activeMenu: 'WAITING_ROOM' | 'CONSULTATION' | 'HISTORY' | 'APPOINTMENTS' | 'PATIENT_DIRECTORY' | 'dashboard';
@@ -11,6 +15,8 @@ interface DoctorSidebarProps {
 }
 
 const DoctorSidebar: React.FC<DoctorSidebarProps> = ({ activeMenu, setActiveMenu, waitingCount, doctorName }) => {
+  const { establishment } = useSettings();
+  const hospitalBranding = useHospitalBranding(establishment, getActiveTenantId(null, establishment));
   const menuItems = [
     { id: 'WAITING_ROOM', label: 'Salle d\'attente', icon: Users, color: 'emerald', badge: waitingCount },
     { id: 'CONSULTATION', label: 'Consultation', icon: ClipboardList, color: 'blue' },
@@ -37,10 +43,10 @@ const DoctorSidebar: React.FC<DoctorSidebarProps> = ({ activeMenu, setActiveMenu
     <div className="w-80 h-screen bg-white border-r border-slate-200 flex flex-col p-8 sticky top-0">
       <div className="mb-12">
         <div className="flex items-center gap-3 mb-2">
-          <div className="w-10 h-10 bg-blue-600 rounded-2xl flex items-center justify-center text-white font-black text-xl shadow-xl shadow-blue-600/20">S</div>
-          <h2 className="text-2xl font-black tracking-tighter text-slate-900">SmartHosto</h2>
+          <HospitalBrandLogo establishment={establishment} size="lg" />
+          <h2 className="text-xl font-black tracking-tighter text-slate-900 truncate">{hospitalBranding.name}</h2>
         </div>
-        <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] pl-1">Doctor Workstation</p>
+        <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] pl-1">Poste Médecin</p>
       </div>
 
       <div className="flex-1 space-y-3">
