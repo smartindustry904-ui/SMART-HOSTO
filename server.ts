@@ -2343,6 +2343,25 @@ function pruneOldDynamicReports() {
   }
 }
 
+async function saveDynamicReport(item: DynamicReportCacheItem) {
+  dynamicReportsMap.set(item.id, item);
+  pruneOldDynamicReports();
+  try {
+    if (item.buffer.length > 0 && item.buffer.length <= 850_000) {
+      await setDoc(doc(db, 'whatsapp_generated_docs', item.id), {
+        id: item.id,
+        filename: item.filename,
+        contentType: item.contentType || 'application/pdf',
+        base64: item.buffer.toString('base64'),
+        createdAt: item.createdAt,
+        createdAtIso: new Date(item.createdAt).toISOString(),
+      });
+    }
+  } catch (err: any) {
+    console.warn('[WhatsApp Document] Firestore persistence skipped:', err?.message);
+  }
+}
+
 function buildFallbackReportSpec(queryOrType: string, ctx: any): DynamicReportSpec {
   const lower = String(queryOrType || '').toLowerCase();
   const s = ctx.staff || {};
@@ -5703,16 +5722,42 @@ app.get(['/api/whatsapp/audio/download', '/whatsapp/audio/download'], (req, res)
 // 0. Public Download Endpoint for Generated PDF & Excel Reports
 app.get(['/api/whatsapp/reports/download', '/reports/download'], async (req, res) => {
   try {
-    const reportId = String(req.query.id || '');
-    if (reportId && dynamicReportsMap.has(reportId)) {
-      const item = dynamicReportsMap.get(reportId)!;
-      console.log(`[WhatsApp Document] Serving downloaded PDF ${item.filename} (${item.buffer.length} bytes) to Meta crawler`);
-      res.setHeader('Content-Type', item.contentType || 'application/pdf');
-      res.setHeader('Content-Length', String(item.buffer.length));
-      res.setHeader('Content-Disposition', `inline; filename="${item.filename}"`);
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'public, max-age=7200');
-      return res.status(200).send(item.buffer);
+    const reportId = String(req.query.id || '').trim();
+    if (reportId) {
+      let item = dynamicReportsMap.get(reportId);
+      if (!item) {
+        try {
+          const snap = await getDoc(doc(db, 'whatsapp_generated_docs', reportId));
+          if (snap.exists()) {
+            const data = snap.data() as any;
+            if (data?.base64) {
+              item = {
+                id: reportId,
+                buffer: Buffer.from(String(data.base64), 'base64'),
+                contentType: data.contentType || 'application/pdf',
+                filename: data.filename || `SMART-HOSTO_${reportId}.pdf`,
+                createdAt: Number(data.createdAt) || Date.now(),
+              };
+              dynamicReportsMap.set(reportId, item);
+            }
+          }
+        } catch (fsErr: any) {
+          console.warn('[WhatsApp Document] Firestore lookup error:', fsErr?.message);
+        }
+      }
+
+      if (item) {
+        console.log(`[WhatsApp Document] Serving downloaded PDF ${item.filename} (${item.buffer.length} bytes)`);
+        res.setHeader('Content-Type', item.contentType || 'application/pdf');
+        res.setHeader('Content-Length', String(item.buffer.length));
+        res.setHeader('Content-Disposition', `inline; filename="${item.filename}"`);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=7200');
+        return res.status(200).send(item.buffer);
+      }
+
+      // Never silently serve an unrelated Commissions PDF when a specific reportId was requested!
+      return res.status(404).send('Document expiré ou introuvable. Veuillez redemander le fichier.');
     }
 
     // Fallback if accessed via direct URL or legacy params (?type=...&format=...)
@@ -8148,14 +8193,13 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
 
         if (pdfBuf.length > 0) {
           const repId = 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-          dynamicReportsMap.set(repId, {
+          await saveDynamicReport({
             id: repId,
             buffer: pdfBuf,
             contentType: 'application/pdf',
             filename: cleanFilename,
             createdAt: Date.now()
           });
-          pruneOldDynamicReports();
           actualPdfUrl = `${getPublicBaseUrl(req)}/api/whatsapp/reports/download?id=${encodeURIComponent(repId)}`;
         }
       } catch (errB64: any) {
