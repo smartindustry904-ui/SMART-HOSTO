@@ -262,7 +262,11 @@ function buildExecutivePdfInstance(docAtt: StudioDocumentAttachment): { pdf: jsP
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(148, 163, 184);
-  pdf.text('SMARTHOSTO SIH  |  RAPPORT EXECUTIF DE DIRECTION', m + 12, 15.8);
+  const bannerTag =
+    docAtt.kpis && docAtt.kpis.length > 0
+      ? 'SMARTHOSTO SIH  |  RAPPORT ANALYTIQUE'
+      : 'SMARTHOSTO SIH  |  DOCUMENT OFFICIEL';
+  pdf.text(bannerTag, m + 12, 15.8);
 
   // Right metadata block
   pdf.setFont('helvetica', 'bold');

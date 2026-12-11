@@ -660,6 +660,14 @@ const GEMINI_TOOLS = [
               enum: ['factures', 'visites', 'hospitalisations', 'soins', 'labo_examens', 'pharmacie_stock', 'urgences', 'maternite', 'comptabilite', 'personnel', 'patients', 'consultations', 'ordonnances', 'dettes', 'services', 'rendez_vous', 'partenaires'],
             },
             dateRange: { type: 'STRING', enum: ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL'] },
+            includeSummary: {
+              type: 'BOOLEAN',
+              description: 'Inclure une courte analyse/synthèse (mettre false si l’utilisateur demande uniquement la liste ou sans résumé exécutif)',
+            },
+            includeKpis: {
+              type: 'BOOLEAN',
+              description: 'Inclure les cartes KPI et graphiques pertinents pour cette entité (mettre false pour une liste simple)',
+            },
           },
           required: ['format', 'title', 'entity'],
         },
@@ -1035,16 +1043,14 @@ export async function runStudioAiTurn(params: {
         const prefix = m.targetWidgetTitle ? `[@Widget: ${m.targetWidgetTitle}] ` : '';
         return { role: 'user' as const, content: `${prefix}${m.content.trim()}` };
       }
-      const docNote = m.document
-        ? `\n[Document généré disponible: "${m.document.title}" (${m.document.filename}, format=${m.document.format})]`
-        : '';
+      // Do NOT inject bracketed "[Document généré...]" text into assistant history — it causes the LLM to mimic fake bracketed strings instead of calling generate_document.
       const waNote =
         m.whatsappDeliveries && m.whatsappDeliveries.length > 0
-          ? `\n[WhatsApp traités: ${m.whatsappDeliveries
+          ? `\n(Statut envoi WhatsApp: ${m.whatsappDeliveries
               .map((d) => `${d.recipientName} (${d.phone}): ${d.success ? 'ENVOYÉ' : `ÉCHEC: ${d.error}`}`)
-              .join(' ; ')}]`
+              .join(' ; ')})`
           : '';
-      return { role: 'assistant' as const, content: `${m.content.trim()}${docNote}${waNote}` };
+      return { role: 'assistant' as const, content: `${m.content.trim()}${waNote}` };
     });
 
   const buildFriendlyCreatedBadge = (wType: StudioWidgetType, title: string) => {
@@ -1376,6 +1382,8 @@ export async function runStudioAiTurn(params: {
         userPrompt: trimmed,
         aiNarrative,
         snapshot: latestSnapshotRef || undefined,
+        includeSummary: typeof args.includeSummary === 'boolean' ? args.includeSummary : undefined,
+        includeKpis: typeof args.includeKpis === 'boolean' ? args.includeKpis : undefined,
       });
       toolBadges.push(`Document généré (.${format})`);
       return {
@@ -1635,10 +1643,14 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
      * *"add some labels to the donut hospital chart to show room standards"* / *"ajoute les labels de standing des chambres sur le donut hospitalisation"* -> identifie le widget graphique hospitalisation/lits dans \`Widgets actuels\` et appelle \`update_widget\` avec \`"groupBy": "standing"\` (ou \`"standing_statut"\` pour standard + occupé/libre), \`"showDataLabels": true\`, et un titre/sous-titre clair !
    - Si l'utilisateur demande plusieurs actions dans un même message (ex: supprimer un KPI ET modifier un graphique), retourne un **tableau JSON** \`[ { "tool": "...", "args": {...} }, { "tool": "...", "args": {...} } ]\` dans le bloc \`\`\`studio_tool\`\`\`.
    - AGIS IMMÉDIATEMENT sans hésiter ni demander "Souhaitez-vous que je procède ?".
-5. FORMAT DE RÉPONSE & DOCUMENTS EXÉCUTIFS :
-   - PRÉSENTATION DANS LA DISCUSSION : L'interface convertit automatiquement tes titres (\`##\`, \`###\`), tes tableaux Markdown bien formés (\`| Colonne 1 | Colonne 2 |\`), tes blocs d'indicateurs (\`- **Libellé :** Valeur\`) en cartes KPI visuelles, tes encadrés (\`> ...\`) en alertes/conseils stylisés et tes listes numérotées en étapes. Structure donc toujours tes analyses proprement avec des titres clairs, des cartes clés et des tableaux propres (jamais de texte compact illisible).
-   - DOCUMENTS TÉLÉCHARGEABLES (\`generate_document\`) : Lorsque l'utilisateur demande un rapport ou document (PDF, Word, Excel, CSV), rédige AVANT le bloc \`\`\`studio_tool\`\`\` une **analyse exécutive riche, détaillée et parfaitement adaptée à sa demande précise** (avec \`## Synthèse Exécutive\`, \`## Analyse Détaillée\` incluant un tableau récapitulatif propre basé sur les vraies données du snapshot, \`> Point de vigilance\`, et \`## Recommandations & Plan d'Action\` numéroté). Ce texte complet sera mis en page automatiquement dans le PDF/Word avec les cartes KPI, graphiques et tableaux détaillés !
-   - Pour une simple salutation ou question analytique sans modification du canevas, réponds naturellement avec les vrais chiffres SANS bloc JSON.
+5. FORMAT DE RÉPONSE & DOCUMENTS TÉLÉCHARGEABLES (PERTINENCE & CONCISION) :
+   - RESTE STRICTEMENT CIBLÉ SUR LA DEMANDE : Sois clair et légèrement explicatif, mais JAMAIS verbeux et n'ajoute JAMAIS d'informations non demandées d'autres modules (ex: ne mets JAMAIS de KPIs Caisse, Recettes ou Lits dans un document sur le Personnel, les Patients ou les Stocks !).
+   - PRÉSENTATION DANS LA DISCUSSION : L'interface convertit automatiquement tes titres (\`##\`, \`###\`) et tableaux Markdown (\`| Colonne 1 | Colonne 2 |\`) en blocs visuels propres. Adapte la longueur à la question.
+   - DOCUMENTS TÉLÉCHARGEABLES (\`generate_document\`) :
+     * Si l'utilisateur demande une liste simple ou précise *"uniquement la liste"*, *"sans résumé exécutif"*, *"just the list"*, *"no executive summary"* : rédige uniquement une phrase courte de confirmation (PAS de Synthèse Exécutive, PAS de Recommandations) et passe OBLIGATOIREMENT \`"includeSummary": false, "includeKpis": false\` dans \`generate_document\`.
+     * Si l'utilisateur demande un rapport analytique complet sur un domaine précis, rédige une synthèse courte et ciblée UNIQUEMENT sur ce domaine (sans données d'autres modules) et passe \`"includeSummary": true\`.
+     * **INTERDICTION ABSOLUE** : N'écris JAMAIS \`[Document généré : ...]\` ou \`[Document régénéré : ...]\` en texte brut ! Pour créer, modifier, simplifier ou **régénérer** un fichier téléchargeable (PDF, Excel, Word, CSV), tu DOIS OBLIGATOIREMENT inclure le bloc \`\`\`studio_tool\`\`\` avec \`"tool": "generate_document"\` — sinon aucun bouton Télécharger n'apparaîtra pour l'utilisateur !
+   - Pour une simple salutation ou question analytique sans modification du canevas ni export, réponds naturellement avec les vrais chiffres SANS bloc JSON.
    - Pour toute action sur le canevas ou export, inclus À LA FIN de ta réponse un bloc JSON strict entouré de \`\`\`studio_tool et \`\`\` :
 \`\`\`studio_tool
 {
@@ -1717,6 +1729,7 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
         const visibleText = rawReply
           .replace(/```(?:studio_tool|json)[\s\S]*?```/gi, '')
           .replace(/\[Actions\s+déjà\s+appliquées\s*:[^\]]*\]/gi, '')
+          .replace(/\[Document\s+(?:ré)?g[eé]n[eé]r[eé][^\]]*\]/gi, '')
           .trim();
 
         if (toolMatch?.[1]) {
@@ -1759,6 +1772,56 @@ RÈGLES FONDAMENTALES (À RESPECTER STRICTEMENT) :
             }
           } catch (parseErr) {
             console.warn('Studio tool JSON parse warning:', parseErr);
+          }
+        }
+
+        // Fail-safe Document Auto-Recovery: if the LLM hallucinated "[Document généré...]" OR the user asked to
+        // generate/revise/regenerate a downloadable file without a studio_tool block, execute generate_document for real!
+        const llmHallucinatedDoc = /\[Document\s+(?:ré)?g[eé]n[eé]r[eé]/i.test(rawReply);
+        const userAskedForDocRegenOrCreate =
+          (/(pdf|docx|word|xlsx|excel|csv)/i.test(trimmed) &&
+            /(cr[eé]e|create|g[eé]n[eè]re|generate|export|rapport|report|doc|fichier|file|liste|list|t[eé]l[eé]charg|download)/i.test(trimmed)) ||
+          (/(r[eé]g[eé]n[eè]r|regen|recreate|recr[eé]e|can'?t download|peux pas t[eé]l[eé]charg|impossible de t[eé]l[eé]charg|the doc should|le doc doit|document doit|sans r[eé]sum[eé]|no executive|only the|juste la liste|uniquement la liste)/i.test(trimmed) &&
+            Boolean(lastGeneratedDoc));
+
+        if (!toolMatch && (llmHallucinatedDoc || userAskedForDocRegenOrCreate)) {
+          const inferredFormat: StudioExportFormat =
+            /xlsx|excel/i.test(trimmed)
+              ? 'xlsx'
+              : /docx|word/i.test(trimmed)
+              ? 'docx'
+              : /csv/i.test(trimmed)
+              ? 'csv'
+              : /pdf/i.test(trimmed)
+              ? 'pdf'
+              : lastGeneratedDoc?.format || 'pdf';
+          const inferredEntity: LiveQueryEntity =
+            /(personnel|staff|employ|m[eé]decin|infirmier|utilisateur|user)/i.test(
+              `${trimmed} ${lastGeneratedDoc?.title || ''}`
+            )
+              ? 'personnel'
+              : detectEntity(`${trimmed} ${lastGeneratedDoc?.title || ''}`);
+          const wantsMinimal =
+            /(juste|uniquement|only|no\s+executive|no\s+summary|sans\s+synth[eè]se|sans\s+r[eé]sum[eé]|pas\s+de\s+r[eé]sum[eé]|simple\s+liste|list\s+only|sans\s+kpi|without\s+summary|just\s+the\s+|noexcutive)/i.test(
+              `${trimmed} ${history.slice(-3).map((h) => h.content).join(' ')}`
+            );
+          const recovered = await executeToolCall(
+            'generate_document',
+            {
+              format: inferredFormat,
+              title: lastGeneratedDoc?.title || `Document ${inferredEntity}`,
+              entity: inferredEntity,
+              includeSummary: wantsMinimal ? false : undefined,
+              includeKpis: wantsMinimal ? false : undefined,
+            },
+            wantsMinimal ? '' : visibleText
+          );
+          if (recovered.doc) {
+            return {
+              reply: visibleText || recovered.confirmation || `Votre fichier **${recovered.doc.filename}** est prêt au téléchargement.`,
+              toolBadges,
+              document: recovered.doc,
+            };
           }
         }
 
@@ -2458,6 +2521,8 @@ async function buildLiveDocumentAttachment(params: {
   userPrompt?: string;
   aiNarrative?: string;
   snapshot?: LiveHospitalBiSnapshot;
+  includeSummary?: boolean;
+  includeKpis?: boolean;
 }): Promise<StudioDocumentAttachment> {
   const {
     format,
@@ -2470,7 +2535,28 @@ async function buildLiveDocumentAttachment(params: {
     userPrompt,
     aiNarrative,
     snapshot,
+    includeSummary,
+    includeKpis,
   } = params;
+
+  const minimalRequestedByPrompt = Boolean(
+    userPrompt &&
+      /(juste|uniquement|only|no\s+executive|no\s+summary|noexcutive|sans\s+synth[eè]se|sans\s+r[eé]sum[eé]|pas\s+de\s+r[eé]sum[eé]|simple\s+liste|list\s+only|sans\s+kpi|without\s+summary|just\s+the\s+)/i.test(
+        userPrompt
+      )
+  );
+  const isMinimalListMode = includeSummary === false || minimalRequestedByPrompt;
+  const isDirectoryEntity = [
+    'personnel',
+    'patients',
+    'services',
+    'partenaires',
+    'rendez_vous',
+    'ordonnances',
+    'consultations',
+  ].includes(entity);
+  const shouldIncludeKpis =
+    !isMinimalListMode && (includeKpis === true || (includeKpis !== false && !isDirectoryEntity));
 
   const snap = snapshot || (await fetchLiveHospitalBiSnapshot(tenantId, hospitalName));
   const cleanTitle = dedupeReportTitle(title, hospitalName);
@@ -2527,11 +2613,14 @@ async function buildLiveDocumentAttachment(params: {
     }
   }
 
-  // Entity-specific 4-up Executive KPI Cards
-  let kpis: StudioDocumentKpi[];
+  // Entity-specific KPI Cards (strictly scoped to the requested entity — NEVER inject Caisse/Lits into Personnel/Patients/Directory docs!)
+  let kpis: StudioDocumentKpi[] = [];
   let breakdown: StudioDocumentBreakdown | undefined;
 
-  if (entity === 'factures' || entity === 'comptabilite') {
+  if (!shouldIncludeKpis) {
+    kpis = [];
+    breakdown = undefined;
+  } else if (entity === 'factures' || entity === 'comptabilite') {
     const revValue =
       effectiveRange === 'TODAY'
         ? snap.finance.revenueToday
@@ -2691,7 +2780,24 @@ async function buildLiveDocumentAttachment(params: {
         })),
       };
     }
-  } else {
+  } else if (entity === 'personnel') {
+    const activeCount = live.tableRows.filter((r) => String(r.statut || '').toUpperCase().includes('ACT')).length;
+    const distinctRoles = new Set(live.tableRows.map((r) => String(r.service || r.role || '')).filter(Boolean)).size;
+    kpis = [
+      {
+        label: 'Effectif Total',
+        value: formatNumberAscii(live.tableRows.length),
+        sublabel: `${activeCount} membre(s) actif(s)`,
+        accent: 'blue',
+      },
+      {
+        label: 'Rôles / Tiers',
+        value: formatNumberAscii(distinctRoles),
+        sublabel: 'Profils enregistrés',
+        accent: 'indigo',
+      },
+    ];
+  } else if (entity === 'visites' || entity === 'urgences' || entity === 'maternite' || entity === 'soins') {
     kpis = [
       {
         label: 'Cycles Actifs',
@@ -2700,27 +2806,15 @@ async function buildLiveDocumentAttachment(params: {
         accent: 'blue',
       },
       {
-        label: 'Recettes (30j)',
-        value: formatFcfaAscii(snap.finance.revenue30d),
-        sublabel: `${snap.finance.txCount30d} encaissement(s)`,
-        accent: 'emerald',
-      },
-      {
         label: 'Occupation Lits',
         value: `${snap.clinical.bedsOccupied} / ${snap.clinical.bedsTotal}`,
         sublabel: `${snap.clinical.occupancyRatePct} % • SLA Soins ${snap.clinical.nursingSlaPct}%`,
         accent: 'indigo',
       },
-      {
-        label: 'En attente Caisse',
-        value: formatFcfaAscii(snap.finance.pendingCaisseAmount),
-        sublabel: `${snap.finance.pendingCaisseCount} dossier(s)`,
-        accent: 'amber',
-      },
     ];
     if (live.chartRows.length > 0) {
       breakdown = {
-        title: `Répartition Analytique (${periodLabel})`,
+        title: `Répartition (${periodLabel})`,
         items: live.chartRows.slice(0, 7).map((r) => ({
           name: r.name,
           value: r.value,
@@ -2728,11 +2822,14 @@ async function buildLiveDocumentAttachment(params: {
         })),
       };
     }
+  } else {
+    kpis = [];
+    breakdown = undefined;
   }
 
-  // Build rich executive narrative: prefer the AI's tailored analysis if substantive, enriched with cashier/service summary tables
+  // Build focused narrative: never inject unrelated Caisse/Lits filler into non-financial or minimal documents
   const cashierTableMd =
-    (entity === 'factures' || entity === 'comptabilite') && snap.finance.revenueByCashier30d.length > 0
+    !isMinimalListMode && (entity === 'factures' || entity === 'comptabilite') && snap.finance.revenueByCashier30d.length > 0
       ? `\n\n### Performance par Caissier (30 derniers jours)\n| Agent / Caissier | Factures encaissées | Montant total |\n| --- | --- | --- |\n${snap.finance.revenueByCashier30d
           .map((c) => `| ${c.agent} | ${c.count} | ${formatFcfaAscii(c.amount)} |`)
           .join('\n')}`
@@ -2740,36 +2837,19 @@ async function buildLiveDocumentAttachment(params: {
 
   const cleanedAiNarrative = (aiNarrative || '')
     .replace(/```studio_tool[\s\S]*?```/gi, '')
+    .replace(/\[Document\s+(?:ré)?g[eé]n[eé]r[eé][^\]]*\]/gi, '')
     .trim();
 
-  const defaultExecutiveMd = `## Synthèse Exécutive
-Ce rapport présente l'état opérationnel et financier temps réel de **${hospitalName}** pour la période **${periodLabel}**, consolidé directement à partir de la base de données hospitalière.
+  const defaultScopedMd =
+    entity === 'factures' || entity === 'comptabilite'
+      ? `## Synthèse Financière (${periodLabel})\n- **Recettes 30 jours :** ${formatFcfaAscii(snap.finance.revenue30d)} (${snap.finance.txCount30d} factures)\n- **En attente Caisse :** ${formatFcfaAscii(snap.finance.pendingCaisseAmount)} (${snap.finance.pendingCaisseCount} dossiers)\n- **Solde Net (30j) :** ${formatFcfaAscii(snap.finance.netBalance30d)}${cashierTableMd}`
+      : `Ce document présente les données temps réel pour **${cleanTitle}** (${live.tableRows.length} enregistrement(s)) — **${hospitalName}**.`;
 
-## Analyse Financière & Activité Clé
-| Indicateur | Valeur Temps Réel | Observation |
-| --- | --- | --- |
-| Recettes Aujourd'hui | ${formatFcfaAscii(snap.finance.revenueToday)} | Encaissements du jour |
-| Recettes 7 jours | ${formatFcfaAscii(snap.finance.revenue7d)} | Tendance hebdomadaire |
-| Recettes 30 jours | ${formatFcfaAscii(snap.finance.revenue30d)} | ${snap.finance.txCount30d} factures validées |
-| Factures en attente Caisse | ${formatFcfaAscii(snap.finance.pendingCaisseAmount)} | ${snap.finance.pendingCaisseCount} dossiers ouverts |
-| Solde Net (30 jours) | ${formatFcfaAscii(snap.finance.netBalance30d)} | Dépenses : ${formatFcfaAscii(snap.finance.expenses30d)} |
-| Occupation des Lits | ${snap.clinical.bedsOccupied} / ${snap.clinical.bedsTotal} (${snap.clinical.occupancyRatePct}%) | ${snap.clinical.activeVisitCycles} cycles patients actifs |${cashierTableMd}
-
-> Point de vigilance : ${
-    snap.finance.pendingCaisseAmount > 0
-      ? `${snap.finance.pendingCaisseCount} dossier(s) restent en attente d'encaissement à la Caisse pour un cumul de ${formatFcfaAscii(snap.finance.pendingCaisseAmount)}.`
-      : 'Aucun retard de recouvrement critique détecté à la Caisse.'
-  }${snap.diagnosticsAndStock.outOfStockItems.length > 0 ? ` ${snap.diagnosticsAndStock.outOfStockItems.length} article(s) pharmaceutique(s) sont en rupture de stock.` : ''}
-
-## Recommandations Prioritaires
-1. Sécuriser le recouvrement des **${snap.finance.pendingCaisseCount} factures en attente (${formatFcfaAscii(snap.finance.pendingCaisseAmount)})** avant la sortie administrative des patients.
-2. Maintenir le suivi quotidien de la ventilation des recettes par service et par caissier afin d'optimiser la trésorerie.
-3. Contrôler le délai de traitement des **${snap.diagnosticsAndStock.labPending} examens laboratoire** et **${snap.clinical.nursingPending} soins infirmiers** en attente.`;
-
-  const finalMarkdown =
-    cleanedAiNarrative.length >= 160
-      ? `${cleanedAiNarrative}${cashierTableMd && !cleanedAiNarrative.toLowerCase().includes('caissier') ? cashierTableMd : ''}`
-      : defaultExecutiveMd;
+  const finalMarkdown = isMinimalListMode
+    ? ''
+    : cleanedAiNarrative.length > 0
+    ? `${cleanedAiNarrative}${cashierTableMd && !cleanedAiNarrative.toLowerCase().includes('caissier') ? cashierTableMd : ''}`
+    : defaultScopedMd;
 
   const safeSlug =
     cleanTitle.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || 'Rapport_SmartHosto';
@@ -2780,14 +2860,16 @@ Ce rapport présente l'état opérationnel et financier temps réel de **${hospi
     filename: `${safeSlug}_${dateTag}.${format}`,
     format,
     title: cleanTitle,
-    subtitle: `Établissement ${hospitalName} • Rapport exécutif consolidé en temps réel`,
+    subtitle: isMinimalListMode
+      ? `${hospitalName} • ${periodLabel} • ${live.tableRows.length} entrée(s)`
+      : `Établissement ${hospitalName} • Données consolidées en temps réel`,
     periodLabel,
     markdownContent: finalMarkdown,
     rows: live.tableRows,
     columns: live.columns,
     kpis,
     breakdown,
-    secondaryTable,
+    secondaryTable: isMinimalListMode ? undefined : secondaryTable,
     hospitalName,
   };
 }
