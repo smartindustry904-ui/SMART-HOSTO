@@ -2725,7 +2725,20 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           .filter(a => {
                             if (actCategoryFilter !== 'tous') {
                               const cat = (a.category || a.categorie || '').toLowerCase();
-                              if (!cat.includes(actCategoryFilter.toLowerCase())) return false;
+                              const srv = (a.servicePrincipal || '').toLowerCase();
+                              const typ = (a.type || '').toLowerCase();
+                              if (actCategoryFilter === 'analyse') {
+                                const isLab =
+                                  typ === 'examen' ||
+                                  srv === 'laboratoire' ||
+                                  srv === 'srv-labo' ||
+                                  cat.includes('analyse') ||
+                                  cat.includes('labo') ||
+                                  ['hématologie', 'biochimie', 'sérologie', 'parasitologie', 'bactériologie', 'immunologie', 'urines'].includes(cat);
+                                if (!isLab) return false;
+                              } else if (!cat.includes(actCategoryFilter.toLowerCase())) {
+                                return false;
+                              }
                             }
                             if (actSearchQuery.trim()) {
                               const q = actSearchQuery.toLowerCase();
@@ -2921,6 +2934,12 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                                   </div>
                                   <p className="text-xs text-slate-500 font-medium mt-0.5">
                                     Conditionnement: <span className="font-bold text-slate-700">{m.unit || m.typeConditionnement || 'Boîte'}</span>
+                                    {(m as any).dci && (
+                                      <span className="ml-2 text-[11px] text-blue-600 font-semibold">• DCI: {(m as any).dci}</span>
+                                    )}
+                                    {(m as any).expiryDate && (
+                                      <span className="ml-2 font-mono text-[10px] text-amber-600 font-bold">• Exp: {(m as any).expiryDate}</span>
+                                    )}
                                     {m.batchNumber && (
                                       <span className="ml-2 font-mono text-[10px] text-slate-400">• Lot: {m.batchNumber}</span>
                                     )}
@@ -3060,6 +3079,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Nom & Code</th>
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Catégorie</th>
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Service</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider text-right">Tarif Unitaire</th>
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Stock Réel</th>
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Seuil Alerte</th>
                             <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-wider text-right">Actions</th>
@@ -3095,6 +3115,9 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                                   </td>
                                   <td className="px-6 py-4">
                                     <span className="text-sm text-slate-600 capitalize">{c.servicePrincipal?.replace('_', ' ') || 'Consultation'}</span>
+                                  </td>
+                                  <td className="px-6 py-4 text-right font-black text-sm text-blue-600 whitespace-nowrap">
+                                    {(Number(c.price ?? c.prixVente) || 0).toLocaleString('fr-FR')} {establishment.currency}
                                   </td>
                                   <td className="px-6 py-4">
                                     <div className="flex items-center gap-2">

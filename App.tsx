@@ -811,35 +811,65 @@ const App: React.FC = () => {
     setCurrentModule(null);
   };
 
+  // Scoped user object so Super Admin tenant inspection strictly isolates all child modules & hooks
+  const effectiveUser = React.useMemo<User | null>(() => {
+    if (!user) return null;
+    if (inspectingTenant && isUserSuperAdmin(user)) {
+      return {
+        ...user,
+        activeTenantId: inspectingTenant.id,
+        selectedTenantId: inspectingTenant.id,
+      } as User;
+    }
+    return user;
+  }, [user, inspectingTenant]);
+
+  const syncSuperAdminSessionTenant = (tenantId: string | null) => {
+    try {
+      const raw = localStorage.getItem('hospital_session');
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (tenantId) {
+        parsed.activeTenantId = tenantId;
+        parsed.selectedTenantId = tenantId;
+      } else {
+        delete parsed.activeTenantId;
+        delete parsed.selectedTenantId;
+      }
+      localStorage.setItem('hospital_session', JSON.stringify(parsed));
+    } catch {}
+  };
+
   const renderModule = () => {
-    if (!user || !currentModule) return null;
+    const scopedUser = effectiveUser;
+    if (!scopedUser || !currentModule) return null;
 
     if (currentModule === 'DASHBOARD') {
-      return <ModuleSelector user={user} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+      return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
     }
 
     if (currentModule === 'SETTING') {
-      const isAdmin = user.role === Role.ADMIN || user.roles?.includes('role_admin');
-      if (!isAdmin) return <ModuleSelector user={user} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
-      return <Settings activeTab={activeSettingsTab} setActiveTab={setActiveSettingsTab} user={user} theme={theme} toggleTheme={toggleTheme} />;
+      const isAdmin = scopedUser.role === Role.ADMIN || scopedUser.roles?.includes('role_admin') || isUserSuperAdmin(scopedUser);
+      if (!isAdmin) return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+      return <Settings activeTab={activeSettingsTab} setActiveTab={setActiveSettingsTab} user={scopedUser} theme={theme} toggleTheme={toggleTheme} />;
     }
 
     // Protection d'affichage : si le module est désactivé dans les paramètres, bloquer l'affichage
     if (!isModuleActiveAndAvailable(currentModule, hospitalServicesList)) {
-      return <ModuleSelector user={user} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+      return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
     }
 
     // Protection RBAC stricte : vérifier si l'utilisateur est autorisé pour ce module
-    if (!isUserAuthorizedForModule(user, currentModule, customRoles)) {
-      return <ModuleSelector user={user} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+    if (!isUserAuthorizedForModule(scopedUser, currentModule, customRoles)) {
+      return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
     }
 
     switch(currentModule) {
-      case Role.ADMIN: return <Dashboard theme={theme} user={user} />;
+      case Role.ADMIN: return <Dashboard theme={theme} user={scopedUser} />;
       case Role.RECEPTION: 
         return (
           <Reception 
-            user={user} 
+            user={scopedUser} 
             globalWaitingQueue={globalWaitingQueue}
             setGlobalWaitingQueue={setGlobalWaitingQueue} 
             paymentRequests={paymentRequests} 
@@ -852,7 +882,7 @@ const App: React.FC = () => {
         );
       case Role.DOCTOR: 
         return <Consultation 
-          user={user} 
+          user={scopedUser} 
           waitingQueue={globalWaitingQueue} 
           setWaitingQueue={setGlobalWaitingQueue} 
           paymentRequests={paymentRequests} 
@@ -865,7 +895,7 @@ const App: React.FC = () => {
       case Role.NURSE: 
         return (
           <SoinsInfirmiers 
-            user={user} 
+            user={scopedUser} 
             globalWaitingQueue={globalWaitingQueue}
             setGlobalWaitingQueue={setGlobalWaitingQueue}
             paymentRequests={paymentRequests} 
@@ -880,7 +910,7 @@ const App: React.FC = () => {
       case 'HOSPITALISATION' as any:
         return (
           <Inpatient 
-            user={user} 
+            user={scopedUser} 
             paymentRequests={paymentRequests} 
             setPaymentRequests={setPaymentRequests} 
             activeTab={activeInpatientTab}
@@ -894,7 +924,7 @@ const App: React.FC = () => {
           <Lab 
             paymentRequests={paymentRequests} 
             setPaymentRequests={setPaymentRequests} 
-            user={user} 
+            user={scopedUser} 
             activeTab={activeLabTab}
             setActiveTab={setActiveLabTab}
             onBackToDashboard={() => setCurrentModule('DASHBOARD')}
@@ -906,7 +936,7 @@ const App: React.FC = () => {
           <Pharmacy 
             paymentRequests={paymentRequests} 
             setPaymentRequests={setPaymentRequests} 
-            user={user} 
+            user={scopedUser} 
             activeTab={activePharmacyTab}
             setActiveTab={setActivePharmacyTab}
             onBackToDashboard={() => setCurrentModule('DASHBOARD')}
@@ -916,7 +946,7 @@ const App: React.FC = () => {
       case Role.CASHIER: 
         return (
           <Cashier 
-            user={user} 
+            user={scopedUser} 
             paymentRequests={paymentRequests} 
             setPaymentRequests={setPaymentRequests} 
             cashierTransactions={cashierTransactions} 
@@ -937,7 +967,7 @@ const App: React.FC = () => {
       case Role.MATERNITY: 
         return (
           <Maternity 
-            user={user} 
+            user={scopedUser} 
             activeTab={activeMaternityTab} 
             setActiveTab={setActiveMaternityTab} 
             onBackToDashboard={() => setCurrentModule('DASHBOARD')}
@@ -951,7 +981,7 @@ const App: React.FC = () => {
       case Role.ACCOUNTANT: 
         return (
           <Accounting 
-            user={user} 
+            user={scopedUser} 
             paymentRequests={paymentRequests} 
             cashierTransactions={cashierTransactions} 
             onBackToDashboard={() => setCurrentModule('DASHBOARD')}
@@ -963,7 +993,7 @@ const App: React.FC = () => {
       case Role.PARTENAIRES:
         return (
           <Partenaires
-            user={user}
+            user={scopedUser}
             onBackToDashboard={() => setCurrentModule('DASHBOARD')}
             theme={theme}
           />
@@ -971,7 +1001,7 @@ const App: React.FC = () => {
       case Role.URGENCE:
         return (
           <Emergency 
-            user={user} 
+            user={scopedUser} 
             globalWaitingQueue={globalWaitingQueue} 
             setGlobalWaitingQueue={setGlobalWaitingQueue} 
             paymentRequests={paymentRequests} 
@@ -987,7 +1017,7 @@ const App: React.FC = () => {
       default: 
         return (
           <ModuleSelector 
-            user={user} 
+            user={scopedUser} 
             onSelectModule={setCurrentModule} 
             onLogout={handleLogout}
             onOpenProfile={() => setShowUserProfileModal(true)}
@@ -1042,6 +1072,7 @@ const App: React.FC = () => {
           toggleTheme={toggleTheme}
           onBackToDashboard={handleLogout}
           onInspectTenant={(clinic) => {
+            syncSuperAdminSessionTenant(clinic.id);
             setInspectingTenant({ id: clinic.id, name: clinic.name });
             setCurrentModule('DASHBOARD');
           }}
@@ -1124,6 +1155,7 @@ const App: React.FC = () => {
           </div>
           <button
             onClick={() => {
+              syncSuperAdminSessionTenant(null);
               setInspectingTenant(null);
               setCurrentModule(Role.SUPER_ADMIN);
             }}
@@ -1181,7 +1213,7 @@ const App: React.FC = () => {
       )}
       {currentModule !== 'DASHBOARD' && (
         <Sidebar 
-          user={user} 
+          user={effectiveUser || user} 
           currentRole={currentModule || 'DASHBOARD'} 
           setRole={setCurrentModule} 
           onLogout={handleLogout} 
