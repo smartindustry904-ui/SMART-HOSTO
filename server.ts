@@ -6233,6 +6233,29 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               if (pData.status !== 'PENDING') continue;
               if (activeTenantId && pData.tenantId && pData.tenantId !== activeTenantId) continue;
               const pUrl = String(pData.pdfUrl || '').trim();
+              if (pData.type === 'CREDENTIALS' && pData.textMessage) {
+                const cRes = await sendMetaWhatsAppMessage(cleanFrom, String(pData.textMessage), config);
+                if (cRes.sent) {
+                  flushedPendingDocs++;
+                  await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
+                    status: 'DELIVERED',
+                    deliveredAt: new Date().toISOString(),
+                    metaMessageId: cRes.metaMessageId || null,
+                  }).catch(() => {});
+                  await logWhatsAppMessage({
+                    direction: 'OUTBOUND',
+                    staffName: pData.patientName || contactName || 'Personnel',
+                    staffRole: pData.role || 'STAFF',
+                    phone: cleanFrom,
+                    message: `🔐 [IDENTIFIANTS ENVOYÉS APRÈS RÉPONSE] Identifiant: ${pData.username || ''}`,
+                    source: 'NOTIFICATION',
+                    metaMessageId: cRes.metaMessageId,
+                    tenantId: activeTenantId || pData.tenantId || config.tenantId,
+                    phoneNumberId: config.phoneNumberId,
+                  });
+                }
+                continue;
+              }
               if (!pUrl) continue;
 
               const dRes = await sendMetaWhatsAppDocument(
@@ -7201,18 +7224,44 @@ app.post(['/api/whatsapp/send-credentials', '/whatsapp/send-credentials'], async
 
     const sendRes = await sendMetaWhatsAppMessage(cleanPhone, credentialsMsg, config);
 
-    // If Meta rejects free-form text outside 24h customer window, send approved utility notification template
+    // If Meta rejects free-form text outside 24h customer window, queue credentials for auto-flush on reply
+    // and send an approved utility template asking the user to reply.
     let templateSent = false;
     let finalMetaId = sendRes.metaMessageId;
     if (!sendRes.sent) {
-      const tplRes = await sendMetaWhatsAppTemplate(
+      const pendingCredId = `pend_cred_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await setDoc(doc(db, 'whatsapp_pending_deliveries', pendingCredId), {
+        id: pendingCredId,
+        type: 'CREDENTIALS',
+        phone: cleanPhone,
+        tenantId: reqTenantId || config.tenantId || '',
+        username: String(username),
+        patientName: String(name || username),
+        role: String(role || 'STAFF'),
+        textMessage: credentialsMsg,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      }).catch(() => {});
+
+      // Try dedicated staff welcome template first, then fall back to approved smarthosto_notification
+      let tplRes = await sendMetaWhatsAppTemplate(
         cleanPhone,
-        config.notificationTemplateName || 'smarthosto_notification',
+        'smarthosto_staff_welcome',
         'fr',
-        [String(name || username), `Création de compte (${username})`, hospBrand],
+        [String(name || username), String(role || 'Personnel'), hospBrand],
         undefined,
         config
       );
+      if (!tplRes.sent) {
+        tplRes = await sendMetaWhatsAppTemplate(
+          cleanPhone,
+          config.notificationTemplateName || 'smarthosto_notification',
+          'fr',
+          [String(name || username), `Accès SmartHosto (${username})`, hospBrand],
+          undefined,
+          config
+        );
+      }
       if (tplRes.sent) {
         templateSent = true;
         finalMetaId = tplRes.metaMessageId;
