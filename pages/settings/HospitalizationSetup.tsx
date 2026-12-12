@@ -18,15 +18,16 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
   const [beds, setBeds] = useState<Bed[]>([]);
   const [showRoomForm, setShowRoomForm] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
-  const [roomForm, setRoomForm] = useState({ name: '', description: '', capacity: 0 });
+  const [roomForm, setRoomForm] = useState({ name: '', description: '', capacity: 1, dailyRate: 3000 });
 
   const [showBedForm, setShowBedForm] = useState(false);
   const [editingBed, setEditingBed] = useState<Bed | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [bedForm, setBedForm] = useState<{ name: string; status: BedStatus; category: BedCategory }>({
+  const [bedForm, setBedForm] = useState<{ name: string; status: BedStatus; category: BedCategory; dailyRate: number }>({
     name: '',
     status: 'AVAILABLE',
-    category: 'hospitalisation'
+    category: 'hospitalisation',
+    dailyRate: 3000,
   });
 
   const [isSavingRoom, setIsSavingRoom] = useState(false);
@@ -55,14 +56,19 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
     setIsSavingRoom(true);
     try {
       const id = editingRoom?.id || Math.random().toString(36).substr(2, 9);
+      const rate = Math.max(0, Number(roomForm.dailyRate) || 0);
       await setDoc(doc(db, 'rooms', id), sanitizeData(stampTenantData({
         ...roomForm,
-        id
+        capacity: Math.max(1, Number(roomForm.capacity) || 1),
+        dailyRate: rate,
+        tarifJournalier: rate,
+        id,
+        updatedAt: new Date().toISOString(),
       }, user, establishment)), { merge: true });
       showMessage('success', editingRoom ? 'Chambre modifiée' : 'Chambre créée');
       setShowRoomForm(false);
       setEditingRoom(null);
-      setRoomForm({ name: '', description: '', capacity: 0 });
+      setRoomForm({ name: '', description: '', capacity: 1, dailyRate: 3000 });
     } catch (error) {
       console.error("Error saving room:", error);
       showMessage('error', "Erreur lors de l'enregistrement");
@@ -111,16 +117,20 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
     setIsSavingBed(true);
     try {
       const id = editingBed?.id || Math.random().toString(36).substr(2, 9);
+      const bedRate = Math.max(0, Number(bedForm.dailyRate) || Number(targetRoom?.dailyRate ?? targetRoom?.tarifJournalier ?? 0));
       await setDoc(doc(db, 'beds', id), sanitizeData(stampTenantData({
         ...bedForm,
         id,
         roomId: selectedRoomId,
+        roomName: targetRoom?.name || '',
+        dailyRate: bedRate,
+        tarifJournalier: bedRate,
         lastUpdated: new Date().toISOString()
       }, user, establishment)), { merge: true });
       showMessage('success', editingBed ? 'Lit modifié avec succès' : 'Lit ajouté avec succès');
       setShowBedForm(false);
       setEditingBed(null);
-      setBedForm({ name: '', status: 'AVAILABLE', category: 'hospitalisation' });
+      setBedForm({ name: '', status: 'AVAILABLE', category: 'hospitalisation', dailyRate: 3000 });
     } catch (error) {
       console.error("Error saving bed:", error);
       showMessage('error', "Erreur lors de l'enregistrement du lit");
@@ -153,7 +163,7 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
         <button
           onClick={() => {
             setEditingRoom(null);
-            setRoomForm({ name: '', description: '', capacity: 0 });
+            setRoomForm({ name: '', description: '', capacity: 1, dailyRate: 3000 });
             setShowRoomForm(true);
           }}
           className="bg-blue-600 text-white font-bold px-4 py-2 rounded-xl flex items-center gap-2 hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20 text-sm"
@@ -181,7 +191,12 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
                   disabled={deletingRoomId === room.id}
                   onClick={() => {
                     setEditingRoom(room);
-                    setRoomForm({ name: room.name, description: room.description || '', capacity: room.capacity });
+                    setRoomForm({
+                      name: room.name,
+                      description: room.description || '',
+                      capacity: Number(room.capacity || 1),
+                      dailyRate: Number(room.dailyRate ?? room.tarifJournalier ?? 0),
+                    });
                     setShowRoomForm(true);
                   }}
                   className="p-2 text-slate-400 hover:text-blue-600 transition-colors disabled:opacity-50"
@@ -219,7 +234,12 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
                     <button
                       onClick={() => {
                         setEditingBed(null);
-                        setBedForm({ name: '', status: 'AVAILABLE', category: 'hospitalisation' });
+                        setBedForm({
+                          name: '',
+                          status: 'AVAILABLE',
+                          category: 'hospitalisation',
+                          dailyRate: Number(room.dailyRate ?? room.tarifJournalier ?? 3000),
+                        });
                         setSelectedRoomId(room.id);
                         setShowBedForm(true);
                       }}
@@ -269,7 +289,12 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
                         disabled={deletingBedId === bed.id}
                         onClick={() => {
                           setEditingBed(bed);
-                          setBedForm({ name: bed.name, status: bed.status, category: bed.category || 'hospitalisation' });
+                          setBedForm({
+                            name: bed.name,
+                            status: bed.status,
+                            category: bed.category || 'hospitalisation',
+                            dailyRate: Number(bed.dailyRate ?? bed.tarifJournalier ?? room.dailyRate ?? 0),
+                          });
                           setSelectedRoomId(bed.roomId);
                           setShowBedForm(true);
                         }}
@@ -322,6 +347,29 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
                   value={roomForm.name}
                   onChange={e => setRoomForm({...roomForm, name: e.target.value})}
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">Capacité (lits)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    className="w-full px-4 py-3 rounded-2xl border border-slate-200 focus:ring-2 ring-blue-500/20 outline-none font-bold"
+                    value={roomForm.capacity}
+                    onChange={e => setRoomForm({ ...roomForm, capacity: Math.max(1, Number(e.target.value) || 1) })}
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">Tarif / jour (FCFA)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    className="w-full px-4 py-3 rounded-2xl border border-indigo-200 focus:ring-2 ring-indigo-500/20 outline-none font-black text-indigo-700"
+                    value={roomForm.dailyRate}
+                    onChange={e => setRoomForm({ ...roomForm, dailyRate: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                </div>
               </div>
               <div>
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">Description</label>
@@ -394,6 +442,16 @@ export default function HospitalizationSetup({ showMessage, user, establishment 
                   <option value="all">Tous Services (Universel / Partagé)</option>
                   <option value="other">Autre Service</option>
                 </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">Tarif journalier du lit (FCFA)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="w-full px-4 py-3 rounded-2xl border border-indigo-200 focus:ring-2 ring-indigo-500/20 outline-none font-black text-indigo-700"
+                  value={bedForm.dailyRate}
+                  onChange={e => setBedForm({ ...bedForm, dailyRate: Math.max(0, Number(e.target.value) || 0) })}
+                />
               </div>
               <div>
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">Statut initial</label>

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { User } from '../../types';
 import { db, sanitizeData } from '../../src/firebase';
-import { doc, updateDoc, getDoc, collection, query, where, getDocs, addDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, getDoc, collection, query, where, getDocs, addDoc } from 'firebase/firestore';
 
 interface ForcePasswordChangeModalProps {
   user: User;
@@ -32,6 +32,7 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
   onLogout,
   theme = 'light'
 }) => {
+  const [newUsername, setNewUsername] = useState(user.username || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -51,7 +52,11 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
   const isDifferentFromCurrent = newPassword.trim().length > 0 && newPassword !== currentPassword && newPassword !== user.password;
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
 
+  const cleanNewUsername = newUsername.trim().replace(/^@+/, '');
+  const isValidUsername = cleanNewUsername.length >= 3 && /^[a-zA-Z0-9._-]+$/.test(cleanNewUsername);
+
   const isFormValid = 
+    isValidUsername &&
     currentPassword.trim().length > 0 &&
     hasMinLength &&
     hasUpper &&
@@ -92,42 +97,69 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
       return;
     }
 
+    if (!isValidUsername) {
+      setError("L'identifiant doit contenir au moins 3 caractères (lettres, chiffres, points, tirets ou underscores).");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
+      // Check uniqueness if username changed
+      if (cleanNewUsername.toLowerCase() !== String(user.username || '').toLowerCase()) {
+        const dupSnap = await getDocs(
+          query(collection(db, 'hospital_users'), where('username', '==', cleanNewUsername))
+        );
+        const conflict = dupSnap.docs.find((d) => d.id !== user.id);
+        if (conflict) {
+          setError(`L'identifiant "@${cleanNewUsername}" est déjà utilisé. Veuillez en choisir un autre.`);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const updatedUserFields = {
+        username: cleanNewUsername,
         password: newPassword,
         forcePasswordChange: false,
         passwordChangedAt: nowIso,
         updatedAt: nowIso
       };
 
-      // Find user doc in hospital_users
-      let userDocRef = doc(db, 'hospital_users', user.id);
+      // Update in hospital_users AND users so login is always consistent
+      let targetDocId = user.id;
+      const userDocRef = doc(db, 'hospital_users', user.id);
       const userSnap = await getDoc(userDocRef);
 
       if (userSnap.exists()) {
         await updateDoc(userDocRef, sanitizeData(updatedUserFields));
       } else {
-        // Query by username if ID didn't match document key directly
         const q = query(collection(db, 'hospital_users'), where('username', '==', user.username));
         const qSnap = await getDocs(q);
         if (!qSnap.empty) {
-          const docId = qSnap.docs[0].id;
-          await updateDoc(doc(db, 'hospital_users', docId), sanitizeData(updatedUserFields));
+          targetDocId = qSnap.docs[0].id;
+          await updateDoc(doc(db, 'hospital_users', targetDocId), sanitizeData(updatedUserFields));
         } else {
-          // If still not found, set doc directly
-          await updateDoc(userDocRef, sanitizeData(updatedUserFields));
+          await setDoc(userDocRef, sanitizeData(updatedUserFields), { merge: true });
         }
       }
+
+      // Sync companion `users` collection document if present
+      try {
+        const legacyRef = doc(db, 'users', targetDocId);
+        const legacySnap = await getDoc(legacyRef);
+        if (legacySnap.exists()) {
+          await updateDoc(legacyRef, sanitizeData(updatedUserFields));
+        }
+      } catch {}
 
       // Add audit log
       try {
         await addDoc(collection(db, 'saas_logs'), sanitizeData({
           timestamp: nowIso,
-          user: user.username,
+          user: cleanNewUsername,
           action: 'FORCE_PASSWORD_CHANGE_SUCCESS',
-          details: `L'administrateur ${user.name} (@${user.username}) a personnalisé son mot de passe initial temporaire avec succès.`,
+          details: `L'administrateur ${user.name} (@${cleanNewUsername}) a personnalisé ses identifiants de premier accès avec succès.`,
           category: 'SECURITY',
           clinicId: (user as any).clinicId || ''
         }));
@@ -138,6 +170,7 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
       // Updated user object in state and local storage
       const finalUser: User = {
         ...user,
+        username: cleanNewUsername,
         password: newPassword,
         forcePasswordChange: false,
         passwordChangedAt: nowIso
@@ -230,6 +263,29 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
 
         {/* FORM */}
         <form onSubmit={handleSubmit} className="space-y-4">
+
+          {/* Champ 0: Identifiant de connexion personnalisable */}
+          <div>
+            <label className="block text-xs font-bold text-slate-300 mb-1.5">
+              Identifiant de connexion souhaité <span className="text-emerald-400">*</span>
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                <UserCheck size={16} />
+              </div>
+              <input
+                type="text"
+                required
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="Ex: admin_marie_evang"
+                className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-white/10 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all"
+              />
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1">
+              Vous pouvez conserver cet identifiant ou choisir votre propre identifiant administrateur permanent.
+            </p>
+          </div>
           
           {/* Champ 1: Mot de passe temporaire actuel */}
           <div>

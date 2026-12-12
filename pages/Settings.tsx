@@ -2717,21 +2717,6 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
             <div className="space-y-8">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Référentiels de Base</h2>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const res = await seedCommonReferentials(user, establishment);
-                      showMessage(`Référentiels initialisés (+${res.addedActs} actes/examens, +${res.addedMeds} médicaments, +${res.addedConsumables} consommables).`, 'success');
-                    } catch (err) {
-                      console.error('Seed referentials failed:', err);
-                      showMessage("Erreur lors de l'initialisation des référentiels.", 'error');
-                    }
-                  }}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer"
-                >
-                  ⚡ Initialiser Référentiels Communs
-                </button>
               </div>
               
               {/* Referential Tabs */}

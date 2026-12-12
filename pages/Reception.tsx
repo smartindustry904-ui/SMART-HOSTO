@@ -127,20 +127,39 @@ export const buildMotifsFromMedicalActsAndServices = (
 
   // Helper to resolve the hospital service from an act
   const resolveServiceForAct = (act: MedicalAct): Service | undefined => {
-    // 1. Direct match by act's serviceId or servicePrincipal
-    const sId = (act.serviceId || act.servicePrincipal || '').toLowerCase();
-    if (serviceById.has(sId)) return serviceById.get(sId);
+    const normalizeSvcAlias = (raw?: string): string => {
+      const v = String(raw || '').toLowerCase().trim();
+      if (!v) return '';
+      if (v === 'consultation' || v === 'consultations') return 'srv-consultation';
+      if (v === 'maternite' || v === 'maternité') return 'srv-maternite';
+      if (v === 'soins_infirmiers' || v === 'soins' || v === 'soin' || v === 'infirmier') return 'srv-infirmier';
+      if (v === 'urgences' || v === 'urgence') return 'srv-urgences';
+      if (v === 'hospitalisation') return 'srv-hospitalisation';
+      if (v === 'laboratoire' || v === 'labo') return 'srv-labo';
+      if (v === 'pharmacie') return 'srv-pharmacie';
+      return v;
+    };
 
-    // 2. Direct match by sousService or name
+    // 1. Direct match by act's serviceId or servicePrincipal (including canonical aliases)
+    const sId = normalizeSvcAlias(act.serviceId || act.servicePrincipal || '');
+    if (sId && serviceById.has(sId)) {
+      const directSvc = serviceById.get(sId);
+      if (directSvc && isServiceActive(directSvc)) return directSvc;
+    }
+
+    // 2. Direct match by sousService or name ONLY if that standalone service is active
     const sousService = (act.sousService || '').toLowerCase().trim();
-    if (sousService && serviceByName.has(sousService)) return serviceByName.get(sousService);
+    if (sousService && serviceByName.has(sousService)) {
+      const byNameSvc = serviceByName.get(sousService);
+      if (byNameSvc && isServiceActive(byNameSvc)) return byNameSvc;
+    }
 
     // 3. Match predefined service patterns
     const nameLower = (act.name || act.nom || '').toLowerCase();
     const catLower = (act.category || act.categorie || '').toLowerCase();
     const combined = `${nameLower} ${catLower} ${sId} ${sousService}`;
 
-    // Priority 1: Gynecological consultations ALWAYS route to General/Specialized Consultation
+    // Priority 1: Gynecological & Specialized Consultations ALWAYS route to active Consultation if standalone specialty isn't active
     if (combined.includes('gynéco') || combined.includes('gyneco')) {
       return serviceById.get('srv-consultation') || serviceById.get('srv-gynecologie');
     }
@@ -153,6 +172,9 @@ export const buildMotifsFromMedicalActsAndServices = (
       return serviceById.get('srv-maternite');
     }
     if (combined.includes('urgence') || combined.includes('trauma') || combined.includes('déchoquage')) {
+      if (catLower === 'consultation' || sId === 'srv-consultation') {
+        return serviceById.get('srv-consultation');
+      }
       return serviceById.get('srv-urgences');
     }
     if (combined.includes('hospitalis')) {
@@ -161,7 +183,7 @@ export const buildMotifsFromMedicalActsAndServices = (
     if (combined.includes('labo') || combined.includes('biologie') || combined.includes('analyse')) {
       return serviceById.get('srv-labo');
     }
-    if (combined.includes('infirmier') || combined.includes('soin') || combined.includes('pansement')) {
+    if (combined.includes('infirmier') || combined.includes('soin') || combined.includes('pansement') || combined.includes('circoncision')) {
       return serviceById.get('srv-infirmier');
     }
     if (combined.includes('vaccin')) {
@@ -176,32 +198,26 @@ export const buildMotifsFromMedicalActsAndServices = (
     if (combined.includes('kiné')) {
       return serviceById.get('srv-kine');
     }
-    if (combined.includes('cardio')) {
-      return serviceById.get('srv-cardiologie');
-    }
-    if (combined.includes('ophta')) {
-      return serviceById.get('srv-ophtalmologie');
-    }
-    if (combined.includes('dermato')) {
-      return serviceById.get('srv-dermatologie');
-    }
-    if (combined.includes('orl')) {
-      return serviceById.get('srv-orl');
-    }
-    if (combined.includes('psy')) {
-      return serviceById.get('srv-psychiatrie');
-    }
-    if (combined.includes('onco')) {
-      return serviceById.get('srv-oncologie');
-    }
-    if (combined.includes('dialyse')) {
-      return serviceById.get('srv-dialyse');
-    }
-    if (combined.includes('pédiatri') || combined.includes('pediatri')) {
-      return serviceById.get('srv-pediatrie');
-    }
+
+    // Specialized consultation acts fall back to active Consultation when standalone specialty module is inactive
+    const resolveSpecialtyOrConsultation = (specialtyId: string) => {
+      const sp = serviceById.get(specialtyId);
+      if (sp && isServiceActive(sp)) return sp;
+      if (catLower === 'consultation' || sId === 'srv-consultation' || nameLower.includes('consultation')) {
+        return serviceById.get('srv-consultation');
+      }
+      return sp;
+    };
+    if (combined.includes('cardio')) return resolveSpecialtyOrConsultation('srv-cardiologie');
+    if (combined.includes('ophta')) return resolveSpecialtyOrConsultation('srv-ophtalmologie');
+    if (combined.includes('dermato')) return resolveSpecialtyOrConsultation('srv-dermatologie');
+    if (combined.includes('orl')) return resolveSpecialtyOrConsultation('srv-orl');
+    if (combined.includes('psy')) return resolveSpecialtyOrConsultation('srv-psychiatrie');
+    if (combined.includes('onco')) return resolveSpecialtyOrConsultation('srv-oncologie');
+    if (combined.includes('dialyse')) return resolveSpecialtyOrConsultation('srv-dialyse');
+    if (combined.includes('pédiatri') || combined.includes('pediatri')) return resolveSpecialtyOrConsultation('srv-pediatrie');
     if (combined.includes('bloc') || combined.includes('chirurg')) {
-      return serviceById.get('srv-bloc') || serviceById.get('srv-consultation');
+      return resolveSpecialtyOrConsultation('srv-bloc') || serviceById.get('srv-consultation');
     }
 
     // Default to general consultation service
@@ -4935,18 +4951,18 @@ const Reception: React.FC<ReceptionProps> = ({
                     </div>
                   </div>
 
-                  {/* Search bar & Category Tabs inline */}
+                  {/* Unified General Search Bar across ALL Services, Modules & Actes */}
                   <div className="flex flex-col sm:flex-row gap-3 mb-4">
                     <div className="relative flex-1">
-                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-500" size={15} />
                       <input
                         type="text"
                         value={motifSearchQuery}
                         onChange={(e) => setMotifSearchQuery(e.target.value)}
-                        data-guide-title="Filtre d'Actes & Spécialités"
-                        data-guide-desc="Recherche rapide d'une prestation, spécialité ou consultation par nom ou code tarifaire."
-                        placeholder="Filtrer un acte par nom, code ou spécialité..."
-                        className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder:text-slate-400"
+                        data-guide-title="Recherche Générale (Tous Services & Actes)"
+                        data-guide-desc="Recherche globale sur tous les services, modules, spécialités, examens et soins sans avoir à changer d'onglet."
+                        placeholder="Recherche générale : service, consultation, spécialité, examen labo, soin, accouchement, circoncision..."
+                        className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder:text-slate-400"
                       />
                       {motifSearchQuery && (
                         <button
@@ -5009,17 +5025,6 @@ const Reception: React.FC<ReceptionProps> = ({
                   <div>
                     {currentMotifCategory === 'SOINS' && !motifSearchQuery.trim() ? (
                       <div className="space-y-3">
-                        <div className="relative">
-                          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-indigo-500" size={16} />
-                          <input
-                            type="text"
-                            value={soinsSearchQuery}
-                            onChange={(e) => setSoinsSearchQuery(e.target.value)}
-                            placeholder="Rechercher un ou plusieurs soins infirmiers (ex: Pansement, Injection IV, Perfusion...)"
-                            className="w-full pl-10 pr-4 py-2.5 bg-indigo-50/40 border border-indigo-200 rounded-xl outline-none focus:border-indigo-500 focus:bg-white text-xs sm:text-sm font-semibold text-slate-800"
-                          />
-                        </div>
-
                         {/* Selected Soins Multi-Select Summary Chips + Live Total */}
                         {selectedSoinsMotifs.length > 0 && (
                           <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
@@ -5124,20 +5129,45 @@ const Reception: React.FC<ReceptionProps> = ({
                       </div>
                     ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[340px] overflow-y-auto pr-1 custom-scrollbar">
-                      {activeMotifs
-                        .filter(m => {
-                          if (motifSearchQuery.trim()) {
-                            const q = motifSearchQuery.toLowerCase().trim();
-                            return (
-                              (m.label || '').toLowerCase().includes(q) ||
-                              (m.codeInterne && (m.codeInterne || '').toLowerCase().includes(q)) ||
-                              (m.speciality || '').toLowerCase().includes(q) ||
-                              (m.queueName || '').toLowerCase().includes(q)
+                      {(() => {
+                        const normText = (s?: string) =>
+                          String(s || '')
+                            .toLowerCase()
+                            .normalize('NFD')
+                            .replace(/[\u0300-\u036f]/g, '')
+                            .trim();
+                        const qNorm = normText(motifSearchQuery);
+                        const catNames: Record<string, string> = {
+                          CONSULTATIONS: 'Consultations',
+                          SOINS: 'Soins Infirmiers',
+                          MATERNITE: 'Maternité',
+                          URGENCES: 'Urgences',
+                          HOSPITALISATION: 'Hospitalisation',
+                          AUTRES: 'Laboratoire & Autres',
+                        };
+                        const filteredMotifs = activeMotifs.filter((m) => {
+                          if (qNorm) {
+                            const hay = normText(
+                              `${m.label || ''} ${m.codeInterne || ''} ${m.speciality || ''} ${m.queueName || ''} ${catNames[m.category] || m.category || ''} ${m.description || ''}`
                             );
+                            return hay.includes(qNorm);
                           }
                           return m.category === currentMotifCategory;
-                        })
-                        .map((motif) => {
+                        });
+
+                        if (filteredMotifs.length === 0) {
+                          return (
+                            <div className="col-span-full py-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                              <p className="text-slate-600 text-xs font-bold">
+                                {qNorm
+                                  ? `Aucun service ou acte trouvé pour « ${motifSearchQuery} »`
+                                  : 'Aucun service ou prestation disponible'}
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        return filteredMotifs.map((motif) => {
                           const isSelected = selectedMotif?.id === motif.id;
 
                           return (
@@ -5145,6 +5175,11 @@ const Reception: React.FC<ReceptionProps> = ({
                               key={motif.id}
                               onClick={() => {
                                 setSelectedMotif(motif);
+                                if (motif.category === 'SOINS') {
+                                  setSelectedSoinsMotifs((prev) =>
+                                    prev.some((x) => x.id === motif.id) ? prev : [...prev, motif]
+                                  );
+                                }
                                 let legacyVal: VisitMotif = 'CONSULTATION';
                                 if (motif.category === 'CONSULTATIONS') legacyVal = 'CONSULTATION';
                                 else if (motif.category === 'MATERNITE') legacyVal = 'MATERNITE';
@@ -5170,7 +5205,7 @@ const Reception: React.FC<ReceptionProps> = ({
                                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border truncate ${
                                     isSelected ? 'border-blue-300 text-blue-700' : 'border-slate-200 text-slate-500'
                                   }`}>
-                                    {motif.speciality}
+                                    {qNorm ? `${catNames[motif.category] || motif.category} • ${motif.speciality}` : motif.speciality}
                                   </span>
                                   {motif.codeInterne && (
                                     <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
@@ -5187,24 +5222,8 @@ const Reception: React.FC<ReceptionProps> = ({
                               </div>
                             </button>
                           );
-                        })}
-
-                      {activeMotifs.filter(m => {
-                        if (motifSearchQuery.trim()) {
-                          const q = motifSearchQuery.toLowerCase().trim();
-                          return (
-                            (m.label || '').toLowerCase().includes(q) ||
-                            (m.codeInterne && (m.codeInterne || '').toLowerCase().includes(q)) ||
-                            (m.speciality || '').toLowerCase().includes(q) ||
-                            (m.queueName || '').toLowerCase().includes(q)
-                          );
-                        }
-                        return m.category === currentMotifCategory;
-                      }).length === 0 && (
-                        <div className="col-span-full py-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                          <p className="text-slate-600 text-xs font-bold">Aucun service ou prestation disponible</p>
-                        </div>
-                      )}
+                        });
+                      })()}
                     </div>
                     )}
                   </div>
@@ -6546,11 +6565,16 @@ const Reception: React.FC<ReceptionProps> = ({
           if (m.queueName && m.queueName.toLowerCase() === srvNameLow) return true;
           return false;
         });
-        const filteredSubMotifs = matchingSubMotifs.filter((m) => {
-          if (!rerouteSubSearch.trim()) return true;
-          const q = rerouteSubSearch.toLowerCase().trim();
-          return (m.label || '').toLowerCase().includes(q) || (m.codeInterne || '').toLowerCase().includes(q);
-        });
+        const filteredSubMotifs = rerouteSubSearch.trim()
+          ? activeMotifs.filter((m) => {
+              const q = rerouteSubSearch.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+              const hay = `${m.label || ''} ${m.codeInterne || ''} ${m.speciality || ''} ${m.queueName || ''} ${m.category || ''}`
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
+              return hay.includes(q);
+            })
+          : matchingSubMotifs;
         const rerouteTotalFee = rerouteSubMotifsSelected.reduce((sum, m) => sum + (m.fee || 0), 0);
         const requiresRx = rerouteSubMotifsSelected.some((m) => Boolean(m.requiresPrescription));
         const hasValidPrescriber = !requiresRx || reroutePrescriberName.trim().length > 0 || reroutePrescriberLicense.trim().length > 0;
@@ -6644,7 +6668,7 @@ const Reception: React.FC<ReceptionProps> = ({
                       type="text"
                       value={rerouteSubSearch}
                       onChange={(e) => setRerouteSubSearch(e.target.value)}
-                      placeholder="Filtrer les actes enregistrés..."
+                      placeholder="Recherche générale (tous services & actes)..."
                       className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-amber-500 focus:bg-white"
                     />
                   </div>
@@ -6657,7 +6681,13 @@ const Reception: React.FC<ReceptionProps> = ({
                           key={m.id}
                           type="button"
                           onClick={() => {
-                            if (isSoinsTarget) {
+                            if (m.serviceId && selectedSrv && m.serviceId !== selectedSrv.id) {
+                              const matchingSrv = activeRerouteServices.find((s: any) => s.id === m.serviceId);
+                              if (matchingSrv) {
+                                setRerouteTargetService(matchingSrv.id);
+                              }
+                            }
+                            if (isSoinsTarget || m.category === 'SOINS') {
                               setRerouteSubMotifsSelected(prev =>
                                 isChecked ? prev.filter(x => x.id !== m.id) : [...prev, m]
                               );

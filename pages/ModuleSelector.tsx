@@ -319,18 +319,23 @@ const ModuleSelector: React.FC<ModuleSelectorProps> = ({
     });
   }, [services, user, customRoles]);
 
-  // Filtered list for search or specific rail category
+  // Filtered list: when typing in the search bar, ALWAYS search globally across ALL authorized modules
+  // (never restricted to the currently selected rail category)
   const filteredModules = useMemo<CanonicalModule[]>(() => {
-    const q = (searchTerm || '').toLowerCase().trim();
+    const norm = (s?: string) =>
+      String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+    const q = norm(searchTerm);
     return authorizedModules.filter((m) => {
       if (q) {
         const visual = MODULE_VISUALS[m.role as string] || DEFAULT_VISUAL;
-        const matches =
-          (m.label || '').toLowerCase().includes(q) ||
-          (m.description || '').toLowerCase().includes(q) ||
-          visual.categoryLabel.toLowerCase().includes(q) ||
-          visual.tagline.toLowerCase().includes(q);
-        if (!matches) return false;
+        const haystack = norm(
+          `${m.label || ''} ${m.description || ''} ${visual.categoryLabel} ${visual.tagline} ${visual.badgeCode} ${m.role || ''}`
+        );
+        return haystack.includes(q);
       }
       if (activeCategory === 'clinical') return CLINICAL_ROLES.has(m.role as string);
       if (activeCategory === 'technical') return TECHNICAL_ROLES.has(m.role as string);

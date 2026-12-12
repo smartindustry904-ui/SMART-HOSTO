@@ -40,6 +40,7 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
   const [roomDailyRate, setRoomDailyRate] = useState('15000');
   const [roomEquipments, setRoomEquipments] = useState<string[]>(['Climatisation']);
   const [autoCreateBeds, setAutoCreateBeds] = useState(true);
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
 
   const [bedName, setBedName] = useState('');
   const [bedRoomId, setBedRoomId] = useState('');
@@ -121,7 +122,8 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
     setIsSavingRoom(true);
     try {
       const ward = wards.find(w => w.id === roomWardId);
-      const id = `${activeTenantId}_room_${Date.now()}`;
+      const isEditing = Boolean(editingRoomId);
+      const id = editingRoomId || `${activeTenantId}_room_${Date.now()}`;
       const capacity = roomType === 'INDIVIDUELLE_VIP' ? 1 : Math.max(1, Math.min(20, Number(roomCapacity) || 1));
       const rate = Math.max(0, Number(roomDailyRate) || 0);
       const typeLabel = resolveRoomTypeLabel(roomType);
@@ -140,11 +142,31 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
         dailyRate: rate,
         tarifJournalier: rate,
         capacity,
-        createdAt: nowIso
-      }, user, establishment)));
+        ...(isEditing ? { updatedAt: nowIso } : { createdAt: nowIso })
+      }, user, establishment)), { merge: true });
 
-      // Automatically generate associated beds (Lit A, Lit B, ...) inheriting room tier & daily rate
-      if (autoCreateBeds) {
+      if (isEditing) {
+        // Propagate updated room metadata & rate to existing beds in this room
+        const existingRoomBeds = beds.filter((b) => b.roomId === id);
+        existingRoomBeds.forEach((b) => {
+          batch.set(
+            doc(db, 'beds', b.id),
+            sanitizeData({
+              roomName: roomName.trim(),
+              roomType,
+              roomTypeLabel: typeLabel,
+              equipements: roomEquipments,
+              wardId: ward?.id || '',
+              wardName: ward?.name || 'Pavillon Général',
+              dailyRate: rate,
+              tarifJournalier: rate,
+              lastUpdated: nowIso,
+            }),
+            { merge: true }
+          );
+        });
+      } else if (autoCreateBeds) {
+        // Automatically generate associated beds (Lit A, Lit B, ...) inheriting room tier & daily rate
         const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         for (let i = 0; i < capacity; i++) {
           const suffix = i < letters.length ? letters[i] : String(i + 1);
@@ -172,11 +194,14 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
 
       await batch.commit();
       setRoomName('');
+      setEditingRoomId(null);
       showMessage?.(
         'success',
-        autoCreateBeds
-          ? `Chambre ajoutée avec ${capacity} lit(s) héritant du tarif (${rate.toLocaleString()} ${currency}/j)`
-          : 'Chambre ajoutée avec succès'
+        isEditing
+          ? `Salle / Chambre mise à jour (${rate.toLocaleString()} ${currency}/j)`
+          : autoCreateBeds
+            ? `Chambre ajoutée avec ${capacity} lit(s) héritant du tarif (${rate.toLocaleString()} ${currency}/j)`
+            : 'Chambre ajoutée avec succès'
       );
     } finally {
       setIsSavingRoom(false);
@@ -364,18 +389,40 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
                 })}
               </div>
             </div>
-            <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer pt-0.5">
-              <input
-                type="checkbox"
-                checked={autoCreateBeds}
-                onChange={(e) => setAutoCreateBeds(e.target.checked)}
-                className="w-3.5 h-3.5 rounded accent-emerald-600"
-              />
-              <span>Générer automatiquement {Math.max(1, Number(roomCapacity) || 1)} lit(s) (Lit A, Lit B...)</span>
-            </label>
-            <button type="submit" disabled={isSavingRoom} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer">
-              {isSavingRoom ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} {isSavingRoom ? 'Ajout...' : 'Créer Chambre & Lits'}
-            </button>
+            {!editingRoomId && (
+              <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={autoCreateBeds}
+                  onChange={(e) => setAutoCreateBeds(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded accent-emerald-600"
+                />
+                <span>Générer automatiquement {Math.max(1, Number(roomCapacity) || 1)} lit(s) (Lit A, Lit B...)</span>
+              </label>
+            )}
+            <div className="flex items-center gap-2">
+              {editingRoomId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingRoomId(null);
+                    setRoomName('');
+                    setRoomWardId('');
+                    setRoomType('SEMI_PRIVEE');
+                    setRoomCapacity('2');
+                    setRoomDailyRate('15000');
+                    setRoomEquipments(['Climatisation']);
+                  }}
+                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Annuler
+                </button>
+              )}
+              <button type="submit" disabled={isSavingRoom} className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer">
+                {isSavingRoom ? <Loader2 size={14} className="animate-spin" /> : (editingRoomId ? <CheckCircle2 size={14} /> : <Plus size={14} />)}{' '}
+                {isSavingRoom ? 'Enregistrement...' : (editingRoomId ? 'Mettre à jour la Salle' : 'Créer Chambre & Lits')}
+              </button>
+            </div>
           </form>
           <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
             {rooms.map(r => (
@@ -391,9 +438,32 @@ export const HospitalisationSettingsTab: React.FC<HospitalisationSettingsTabProp
                     <p className="text-[9.5px] text-slate-400 truncate">{r.equipements.join(' • ')}</p>
                   )}
                 </div>
-                <button onClick={() => deleteDoc(doc(db, 'rooms', r.id))} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer shrink-0">
-                  <Trash2 size={13} />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    title="Modifier cette salle / chambre"
+                    onClick={() => {
+                      setEditingRoomId(r.id);
+                      setRoomName(r.name || '');
+                      setRoomWardId((r as any).wardId || '');
+                      setRoomType((r.roomType as RoomType) || 'SEMI_PRIVEE');
+                      setRoomCapacity(String(r.capacity || 1));
+                      setRoomDailyRate(String(Number(r.dailyRate ?? r.tarifJournalier ?? 0)));
+                      setRoomEquipments(Array.isArray(r.equipements) ? r.equipements : []);
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg cursor-pointer"
+                  >
+                    <Edit3 size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    title="Supprimer cette salle"
+                    onClick={() => deleteDoc(doc(db, 'rooms', r.id))}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
