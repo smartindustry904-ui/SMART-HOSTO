@@ -10,6 +10,7 @@ import {
   saveHospitalBrandingOffline,
 } from '../src/utils/hospitalBranding';
 import { PrintableHeader } from '../components/common/PrintableHeader';
+import { getApiUrl } from '../src/utils/apiConfig';
 import { 
   Users, 
   Hospital, 
@@ -124,7 +125,14 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
   // --- State for Users ---
   const [users, setUsers] = useState<User[]>([]);
-  const [newUser, setNewUser] = useState<Partial<User>>({ role: Role.RECEPTION, roles: [], allowedModules: [], status: 'ACTIVE' });
+  const [newUser, setNewUser] = useState<Partial<User> & { phone?: string }>({
+    role: Role.RECEPTION,
+    roles: [],
+    allowedModules: [],
+    status: 'ACTIVE',
+    phone: '',
+  });
+  const [sendCredentialsWhatsApp, setSendCredentialsWhatsApp] = useState(true);
   const [isEditingUser, setIsEditingUser] = useState(false);
   const [showUserForm, setShowUserForm] = useState(false);
   const [isSubmittingUser, setIsSubmittingUser] = useState(false);
@@ -830,6 +838,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               username: cleanUsername,
               name: finalName,
               email: finalEmail,
+              phone: ((newUser as any).phone || '').trim() || null,
               role: resolvedPrimaryRole,
               roles: resolvedRoleIds,
               serviceId: resolvedServiceObj?.id || newUser.serviceId || '',
@@ -866,6 +875,7 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
               id: userId,
               username: cleanUsername,
               email: finalEmail,
+              phone: ((newUser as any).phone || '').trim() || null,
               password: autoPass,
               forcePasswordChange: newUser.forcePasswordChange ?? true,
               name: finalName,
@@ -902,10 +912,50 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           prev.some((u) => u.id === userId) ? prev : [...prev, userRecord as unknown as User]
         );
 
-        showMessage('success', `Utilisateur "${cleanUsername}" créé avec succès ! Mot de passe : ${autoPass}`);
+        const userWhatsappPhone = String((newUser as any).phone || '').trim();
+        if (sendCredentialsWhatsApp && userWhatsappPhone) {
+          fetch(getApiUrl('/api/whatsapp/send-credentials'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenantId: currentClinicId,
+              phone: userWhatsappPhone,
+              username: cleanUsername,
+              password: autoPass,
+              name: finalName,
+              role: resolvedPrimaryRole,
+              hospitalName: currentStructureName || establishment.name || 'SMART-HOSTO',
+              loginUrl: window.location.origin,
+            }),
+          })
+            .then((r) => r.json().catch(() => ({})))
+            .then((waRes) => {
+              if (waRes?.success) {
+                window.dispatchEvent(
+                  new CustomEvent('app-notification', {
+                    detail: `📲 ${waRes.message || 'Identifiants envoyés sur WhatsApp !'}`,
+                  })
+                );
+              } else if (waRes?.message) {
+                window.dispatchEvent(
+                  new CustomEvent('app-notification', {
+                    detail: `⚠️ WhatsApp : ${waRes.message}`,
+                  })
+                );
+              }
+            })
+            .catch(() => {});
+        }
+
+        showMessage(
+          'success',
+          `Utilisateur "${cleanUsername}" créé avec succès ! Mot de passe : ${autoPass}${
+            sendCredentialsWhatsApp && userWhatsappPhone ? ' (Envoi WhatsApp en cours...)' : ''
+          }`
+        );
       }
       
-      setNewUser({ role: Role.RECEPTION, roles: [], allowedModules: [], status: 'ACTIVE' });
+      setNewUser({ role: Role.RECEPTION, roles: [], allowedModules: [], status: 'ACTIVE', phone: '' });
       setIsRolesDropdownOpen(false);
       setIsEditingUser(false);
       setShowUserForm(false);
@@ -1514,6 +1564,30 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                           className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 ring-blue-600/20 outline-none"
                           value={newUser.email || ''}
                           onChange={e => setNewUser({...newUser, email: e.target.value})}
+                        />
+                      </div>
+
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase flex items-center justify-between gap-2">
+                          <span>Téléphone WhatsApp (réception automatique des accès)</span>
+                          {!isEditingUser && (
+                            <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 normal-case cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={sendCredentialsWhatsApp}
+                                onChange={(e) => setSendCredentialsWhatsApp(e.target.checked)}
+                                className="rounded border-emerald-400 text-emerald-600"
+                              />
+                              Envoyer identifiants par WhatsApp à la création
+                            </label>
+                          )}
+                        </label>
+                        <input
+                          type="tel"
+                          placeholder="Ex: +237 6XX XX XX XX ou 688252720"
+                          className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 ring-emerald-600/20 outline-none font-mono"
+                          value={(newUser as any).phone || ''}
+                          onChange={e => setNewUser({ ...newUser, phone: e.target.value } as any)}
                         />
                       </div>
 

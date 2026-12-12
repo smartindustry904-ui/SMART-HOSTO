@@ -7108,6 +7108,100 @@ app.post(['/api/whatsapp/send-notification', '/whatsapp/send-notification'], asy
   }
 });
 
+// 5a. Send Newly Created User Credentials via WhatsApp (Multi-Tenant)
+app.post(['/api/whatsapp/send-credentials', '/whatsapp/send-credentials'], async (req, res) => {
+  try {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const {
+      phone,
+      username,
+      password,
+      name,
+      role,
+      hospitalName,
+      loginUrl,
+    } = req.body || {};
+
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanPhone) {
+      return res.status(400).json({ error: 'PHONE_REQUIRED', message: 'Numéro WhatsApp requis.' });
+    }
+    if (!username || !password) {
+      return res.status(400).json({ error: 'CREDENTIALS_REQUIRED', message: 'Identifiant et mot de passe requis.' });
+    }
+
+    const config = await getWhatsAppConfig(false, reqTenantId);
+    const hospBrand = String(hospitalName || config.hospitalName || 'SMART-HOSTO').trim();
+    const portalUrl = String(loginUrl || 'https://smart-hosto-fdc94.web.app').trim();
+
+    const credentialsMsg =
+      `🏥 *${hospBrand} — Accès SmartHosto SIH*\n\n` +
+      `Bonjour *${name || username}*,\n` +
+      `Votre compte personnel a été créé avec succès.\n\n` +
+      `👤 *Identifiant :* \`${username}\`\n` +
+      `🔑 *Mot de passe provisoire :* \`${password}\`\n` +
+      (role ? `🩺 *Rôle :* ${role}\n` : '') +
+      `🌐 *Connexion :* ${portalUrl}\n\n` +
+      `🔒 _Pour votre sécurité, il vous sera demandé de modifier ce mot de passe lors de votre première connexion._`;
+
+    const sendRes = await sendMetaWhatsAppMessage(cleanPhone, credentialsMsg, config);
+
+    // If Meta rejects free-form text outside 24h customer window, send approved utility notification template
+    let templateSent = false;
+    let finalMetaId = sendRes.metaMessageId;
+    if (!sendRes.sent) {
+      const tplRes = await sendMetaWhatsAppTemplate(
+        cleanPhone,
+        config.notificationTemplateName || 'smarthosto_notification',
+        'fr',
+        [String(name || username), `Création de compte (${username})`, hospBrand],
+        undefined,
+        config
+      );
+      if (tplRes.sent) {
+        templateSent = true;
+        finalMetaId = tplRes.metaMessageId;
+      }
+    }
+
+    await logWhatsAppMessage({
+      direction: 'OUTBOUND',
+      staffName: String(name || username),
+      staffRole: String(role || 'STAFF'),
+      phone: cleanPhone,
+      message: sendRes.sent
+        ? `🔐 [IDENTIFIANTS ENVOYÉS] Identifiant: ${username} • Mot de passe provisoire envoyé par WhatsApp.`
+        : templateSent
+        ? `📩 [INVITATION WHATSAPP] Notification de création de compte envoyée à ${name || username}.`
+        : `⚠️ [ÉCHEC ENVOI IDENTIFIANTS] ${sendRes.error || 'Erreur Meta Cloud API'}`,
+      source: 'NOTIFICATION',
+      metaMessageId: finalMetaId,
+      tenantId: reqTenantId || config.tenantId,
+      phoneNumberId: config.phoneNumberId,
+    });
+
+    if (!sendRes.sent && !templateSent) {
+      return res.status(400).json({
+        success: false,
+        error: 'META_API_ERROR',
+        message: sendRes.error || "Impossible d'envoyer le message WhatsApp.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      directTextSent: sendRes.sent,
+      templateFallbackSent: templateSent,
+      metaMessageId: finalMetaId,
+      message: sendRes.sent
+        ? `Identifiants envoyés par WhatsApp à +${cleanPhone}`
+        : `Notification envoyée à +${cleanPhone} (fenêtre 24h fermée : le collaborateur recevra ses identifiants après réponse ou via l'écran de création).`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'SEND_CREDENTIALS_ERROR', message: err?.message });
+  }
+});
+
 // 5b. Send Interactive Patient Booking Invitation via Meta Cloud API (Multi-Tenant)
 app.post(['/api/whatsapp/send-booking-invitation', '/whatsapp/send-booking-invitation'], async (req, res) => {
   try {
