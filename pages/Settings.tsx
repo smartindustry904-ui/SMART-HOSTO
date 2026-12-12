@@ -52,7 +52,8 @@ import {
   TrendingUp,
   Printer,
   Receipt,
-  FileText
+  FileText,
+  Send
 } from 'lucide-react';
 import { Role, User, EstablishmentConfig, MedicalAct, Medication, CustomRole, UserStatus, Supplier, SupplierInvoice, Licence } from '../types';
 import { HospitalisationSettingsTab } from './settings/HospitalisationSettingsTab';
@@ -831,29 +832,47 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     try {
       if (isEditingUser && newUser.id) {
         const photoUrl = newUser.profile_image_url || newUser.profileImage;
-        const editPayload = sanitizeData(
-          stampTenantData(
-            {
-              ...newUser,
-              username: cleanUsername,
-              name: finalName,
-              email: finalEmail,
-              phone: ((newUser as any).phone || '').trim() || null,
-              role: resolvedPrimaryRole,
-              roles: resolvedRoleIds,
-              serviceId: resolvedServiceObj?.id || newUser.serviceId || '',
-              serviceName: resolvedServiceObj?.name || newUser.serviceName || '',
-              allowedModules: resolvedAllowedModules,
-              salaire_de_base: sanitizedBaseSalary,
-              profile_image_url: photoUrl || null,
-              profileImage: photoUrl || null,
-              updatedAt: new Date().toISOString(),
-            },
-            user,
-            establishment
-          )
-        );
+        const editObj: any = {
+          ...newUser,
+          username: cleanUsername,
+          name: finalName,
+          email: finalEmail,
+          phone: ((newUser as any).phone || '').trim() || null,
+          role: resolvedPrimaryRole,
+          roles: resolvedRoleIds,
+          serviceId: resolvedServiceObj?.id || newUser.serviceId || '',
+          serviceName: resolvedServiceObj?.name || newUser.serviceName || '',
+          allowedModules: resolvedAllowedModules,
+          salaire_de_base: sanitizedBaseSalary,
+          profile_image_url: photoUrl || null,
+          profileImage: photoUrl || null,
+          updatedAt: new Date().toISOString(),
+        };
+        // Never overwrite existing password with empty string when editing!
+        if (!String(editObj.password || '').trim()) {
+          delete editObj.password;
+        }
+        const editPayload = sanitizeData(stampTenantData(editObj, user, establishment));
         await setDoc(doc(db, 'hospital_users', newUser.id), editPayload, { merge: true });
+
+        const editedPhone = String((newUser as any).phone || '').trim();
+        const editedPass = String(newUser.password || '').trim();
+        if (sendCredentialsWhatsApp && editedPhone && editedPass) {
+          fetch(getApiUrl('/api/whatsapp/send-credentials'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenantId: getActiveTenantId(user, establishment),
+              phone: editedPhone,
+              username: cleanUsername,
+              password: editedPass,
+              name: finalName,
+              role: resolvedPrimaryRole,
+              hospitalName: (user as any)?.structureName || establishment.name || 'SMART-HOSTO',
+              loginUrl: window.location.origin,
+            }),
+          }).catch(() => {});
+        }
         showMessage('success', 'Utilisateur modifié avec succès');
       } else {
         const duplicate = users.some(
@@ -976,6 +995,49 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
     });
     setIsRolesDropdownOpen(false);
     setIsEditingUser(true);
+  };
+
+  const handleResendCredentialsWhatsApp = async (u: User) => {
+    const userPhone = String((u as any).phone || '').trim();
+    if (!userPhone) {
+      showMessage('error', `Aucun numéro WhatsApp enregistré pour "${u.username}". Éditez l'utilisateur pour ajouter son numéro.`);
+      return;
+    }
+    const existingPass = String((u as any).password || '').trim();
+    const passToSend = existingPass || generateAutoPassword();
+    if (!existingPass) {
+      try {
+        await updateDoc(doc(db, 'hospital_users', u.id), {
+          password: passToSend,
+          forcePasswordChange: true,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch {}
+    }
+    try {
+      const res = await fetch(getApiUrl('/api/whatsapp/send-credentials'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: getActiveTenantId(user, establishment),
+          phone: userPhone,
+          username: u.username,
+          password: passToSend,
+          name: u.name || u.username,
+          role: u.role,
+          hospitalName: (user as any)?.structureName || establishment.name || 'SMART-HOSTO',
+          loginUrl: window.location.origin,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        showMessage('success', `📲 ${data.message || `Identifiants envoyés sur WhatsApp (${userPhone})`}`);
+      } else {
+        showMessage('error', `WhatsApp : ${data?.message || 'Échec de l’envoi'}`);
+      }
+    } catch (err: any) {
+      showMessage('error', `Erreur réseau WhatsApp : ${err?.message || err}`);
+    }
   };
 
   const handleResetPassword = (id: string) => {
@@ -2038,6 +2100,13 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
                                 </button>
                                 <button onClick={(e) => { e.stopPropagation(); handleEditUser(u); }} className="p-2 text-slate-400 hover:text-blue-600 transition-colors" title="Éditer">
                                   <Edit2 size={16} />
+                                </button>
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); handleResendCredentialsWhatsApp(u); }}
+                                  className={`p-2 transition-colors ${(u as any).phone ? 'text-emerald-600 hover:text-emerald-700' : 'text-slate-300 hover:text-slate-400'}`}
+                                  title={(u as any).phone ? `Envoyer les accès sur WhatsApp (${(u as any).phone})` : 'Aucun numéro WhatsApp renseigné'}
+                                >
+                                  <Send size={15} />
                                 </button>
                                 <button onClick={(e) => { e.stopPropagation(); handleResetPassword(u.id); }} className="p-2 text-slate-400 hover:text-amber-600 transition-colors" title="Réinitialiser mot de passe">
                                   <Key size={16} />
