@@ -898,8 +898,9 @@ const App: React.FC = () => {
     }
 
     if (currentModule === 'SETTING') {
-      const isAdmin = scopedUser.role === Role.ADMIN || scopedUser.roles?.includes('role_admin') || isUserSuperAdmin(scopedUser);
-      if (!isAdmin) return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+      if (!isUserAuthorizedForModule(scopedUser, 'SETTING', customRoles)) {
+        return <ModuleSelector user={scopedUser} onSelectModule={setCurrentModule} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />;
+      }
       return <Settings activeTab={activeSettingsTab} setActiveTab={setActiveSettingsTab} user={scopedUser} theme={theme} toggleTheme={toggleTheme} />;
     }
 

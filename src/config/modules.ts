@@ -292,6 +292,8 @@ export const MODULE_KEY_MAP: Record<string, string> = {
   'imagerie': 'module_imagerie',
   'maternite': 'module_maternite',
   'bloc': 'module_bloc',
+  'parametrage': 'module_parametrage',
+  'SETTING': 'module_parametrage',
   [Role.RECEPTION]: 'module_accueil',
   [Role.DOCTOR]: 'module_consultation',
   [Role.NURSE]: 'module_soins_infirmiers',
@@ -342,16 +344,30 @@ export const isUserAuthorizedForModule = (
     return true;
   }
 
-  // Super Admin and Settings modules are forbidden for non-admin
-  if (moduleRoleOrId === Role.SUPER_ADMIN || moduleRoleOrId === 'super_admin' || moduleRoleOrId === 'SETTING' || moduleRoleOrId === Role.ADMIN) {
+  // Super Admin and Admin Dashboard modules remain forbidden for non-admin
+  // Note: 'SETTING' / 'parametrage' CAN be explicitly granted via Role permissions (module_parametrage) or user.allowedModules
+  if (moduleRoleOrId === Role.SUPER_ADMIN || moduleRoleOrId === 'super_admin' || moduleRoleOrId === Role.ADMIN || moduleRoleOrId === 'dashboard_admin') {
     return false;
   }
 
-  // 1. Dynamic RBAC Check: If an admin edited a role or created custom permissions, enforce it live!
+  // 1. Dynamic RBAC & Explicit User Module Grants
   const targetMod = getModuleByRoleOrId(moduleRoleOrId);
   const targetId = targetMod ? targetMod.id : String(moduleRoleOrId).toLowerCase();
   const targetRole = targetMod ? targetMod.role : moduleRoleOrId;
   const targetRbacKey = MODULE_KEY_MAP[targetId] || MODULE_KEY_MAP[targetRole as string] || `module_${targetId}`;
+
+  // 1a. Per-user explicit allowedModules assignment (set during User creation/editing in Paramètres > Utilisateurs)
+  const userAllowedModules: string[] = Array.isArray(user.allowedModules) ? user.allowedModules : [];
+  if (userAllowedModules.length > 0) {
+    const normalizedAllowed = new Set(userAllowedModules.map((m) => String(m || '').trim().toLowerCase()));
+    if (
+      normalizedAllowed.has(String(targetId).toLowerCase()) ||
+      normalizedAllowed.has(String(targetRole).toLowerCase()) ||
+      normalizedAllowed.has(String(targetRbacKey).toLowerCase())
+    ) {
+      return true;
+    }
+  }
 
   const rolesList = (customRoles && customRoles.length > 0) ? customRoles : getCachedCustomRoles();
 
@@ -375,6 +391,11 @@ export const isUserAuthorizedForModule = (
         return true;
       }
     }
+  }
+
+  // Paramétrage (SETTING) requires explicit grant via role (module_parametrage) or user.allowedModules
+  if (moduleRoleOrId === 'SETTING' || targetId === 'parametrage' || targetRbacKey === 'module_parametrage') {
+    return false;
   }
 
   // If the user's assigned role(s) have explicit module permissions configured by the Hospital Admin,

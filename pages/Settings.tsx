@@ -187,6 +187,8 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const dynamicActiveModules = useMemo(() => {
     const licensedSet = new Set((hospitalLicense.licensedServiceIds || []).map((s) => s.toUpperCase()));
     return CANONICAL_MODULES.filter((mod) => {
+      if (mod.id === 'super_admin') return false;
+      if (mod.id === 'parametrage') return true;
       if (mod.isSpecialAdmin) return true;
       if (isModuleActiveAndAvailable(mod.id, hospitalServicesList, establishment)) return true;
       if (mod.serviceId && licensedSet.has(mod.serviceId.toUpperCase())) return true;

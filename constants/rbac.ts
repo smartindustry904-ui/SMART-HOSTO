@@ -140,7 +140,8 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { id: 'module_laboratoire', label: 'Laboratoire', serviceId: 'SRV-LABO' },
   { id: 'module_imagerie', label: 'Imagerie', serviceId: 'SRV-IMAGERIE' },
   { id: 'module_maternite', label: 'Maternité', serviceId: 'SRV-MATERNITE' },
-  { id: 'module_bloc', label: 'Bloc opératoire', serviceId: 'SRV-BLOC' }
+  { id: 'module_bloc', label: 'Bloc opératoire', serviceId: 'SRV-BLOC' },
+  { id: 'module_parametrage', label: 'Paramétrage (Tous les paramètres)' }
 ];
 
 export const MODULE_ACTIONS = [
