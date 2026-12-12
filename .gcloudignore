@@ -1,0 +1,9 @@
+.git/
+node_modules/
+dist/
+clients/
+whatsapp-received/
+.env.local
+*.pdf
+*.docx
+*.log
