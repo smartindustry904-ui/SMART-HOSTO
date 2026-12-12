@@ -4629,6 +4629,87 @@ export async function resolveWhatsAppHospitalContext(
   };
 }
 
+const CANONICAL_SERVICE_LABELS: Record<string, { name: string; description: string }> = {
+  'SRV-ACCUEIL': { name: 'Accueil & Orientation', description: 'Enregistrement, triage et orientation des patients' },
+  'SRV-CONSULTATION': { name: 'Consultations Médicales', description: 'Médecine générale et consultations spécialisées' },
+  'SRV-INFIRMIER': { name: 'Soins Infirmiers', description: 'Injections, pansements, perfusions et soins courants' },
+  'SRV-HOSPITALISATION': { name: 'Hospitalisation', description: 'Chambres et lits de suivi hospitalier' },
+  'SRV-URGENCES': { name: 'Urgences', description: 'Prise en charge des urgences médicales' },
+  'SRV-MATERNITE': { name: 'Maternité & CPN', description: 'Consultations prénatales, suivi grossesse et accouchements' },
+  'SRV-LABO': { name: 'Laboratoire d\'Analyses', description: 'Analyses biomédicales et bilans sanguins' },
+  'SRV-PHARMACIE': { name: 'Pharmacie', description: 'Délivrance de médicaments et consommables médicaux' },
+  'SRV-CAISSE': { name: 'Caisse & Facturation', description: 'Encaissement et facturation des soins' },
+};
+
+async function getActiveHospitalServicesForTenant(tenantId: string): Promise<Array<{ id: string; name: string; description: string }>> {
+  const tid = normalizeTenantIdParam(tenantId);
+  const activeMap = new Map<string, { id: string; name: string; description: string }>();
+
+  try {
+    // 1. Check saas_clinics / hospitals authoritative servicesConfig & activatedModules
+    for (const colName of ['saas_clinics', 'hospitals']) {
+      if (!tid || tid === 'default_hospital') continue;
+      const snap = await withFastTimeout(getDoc(doc(db, colName, tid)), 1500).catch(() => null);
+      if (snap && snap.exists()) {
+        const data = snap.data() as any;
+        const sc = data.servicesConfig || {};
+        const am = data.activatedModules || {};
+        Object.entries(sc).forEach(([srvId, cfg]: [string, any]) => {
+          const upper = srvId.toUpperCase();
+          if (CANONICAL_SERVICE_LABELS[upper] && !cfg?.isRevoked && (cfg?.is_active === true || cfg?.status === 'active')) {
+            activeMap.set(upper, { id: upper, ...CANONICAL_SERVICE_LABELS[upper] });
+          }
+        });
+        Object.entries(am).forEach(([srvId, isOn]) => {
+          const upper = srvId.toUpperCase();
+          if (isOn && CANONICAL_SERVICE_LABELS[upper] && !sc[upper]?.isRevoked && !activeMap.has(upper)) {
+            activeMap.set(upper, { id: upper, ...CANONICAL_SERVICE_LABELS[upper] });
+          }
+        });
+        if (activeMap.size > 0) break;
+      }
+    }
+
+    // 2. Also check custom hospital_services docs for this tenant
+    if (tid && tid !== 'default_hospital') {
+      const srvSnap = await withFastTimeout(getDocs(query(collection(db, 'hospital_services'), limit(60))), 1500).catch(() => null);
+      if (srvSnap && !srvSnap.empty) {
+        srvSnap.docs.forEach(d => {
+          const s = d.data() as any;
+          const sTenant = String(s.hospital_id || s.clinicId || s.tenantId || '').trim();
+          if (sTenant !== tid) return;
+          if (s.status === 'inactive' || s.is_active === false) return;
+          const id = String(s.id || d.id).toUpperCase();
+          if (id === 'SRV-CAISSE' || id === 'SRV-COMPTABILITE' || id === 'SRV-PARTENAIRES') return;
+          if (!activeMap.has(id) && s.name) {
+            activeMap.set(id, {
+              id,
+              name: String(s.name).trim(),
+              description: String(s.description || CANONICAL_SERVICE_LABELS[id]?.description || '').trim(),
+            });
+          }
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('getActiveHospitalServicesForTenant error:', err);
+  }
+
+  // Filter out purely internal back-office services when presenting clinical services to patients
+  const patientFacing = Array.from(activeMap.values()).filter(
+    s => !['SRV-CAISSE', 'SRV-COMPTABILITE', 'SRV-PARTENAIRES'].includes(s.id)
+  );
+  if (patientFacing.length > 0) return patientFacing;
+
+  return [
+    { id: 'SRV-ACCUEIL', ...CANONICAL_SERVICE_LABELS['SRV-ACCUEIL'] },
+    { id: 'SRV-CONSULTATION', ...CANONICAL_SERVICE_LABELS['SRV-CONSULTATION'] },
+    { id: 'SRV-INFIRMIER', ...CANONICAL_SERVICE_LABELS['SRV-INFIRMIER'] },
+    { id: 'SRV-LABO', ...CANONICAL_SERVICE_LABELS['SRV-LABO'] },
+    { id: 'SRV-PHARMACIE', ...CANONICAL_SERVICE_LABELS['SRV-PHARMACIE'] },
+  ];
+}
+
 export async function hasRecentInboundWhatsAppSession(phone: string): Promise<boolean> {
   const clean = normalizePhone(phone);
   if (!clean) return false;
@@ -5305,23 +5386,22 @@ export async function handlePatientInteractiveBookingStep(
     return true;
   }
 
-  // 4. Hospital services & emergencies overview
+  // 4. Hospital services & emergencies overview (strictly grounded in this hospital's active services)
   if (interactiveId === 'btn_hospital_services' || lowerText === 'nos services' || lowerText === 'services') {
+    const activeServices = await getActiveHospitalServicesForTenant(hospCtx.tenantId);
     const servicesText =
-      `🏥 *Nos Pôles & Spécialités — ${hospCtx.hospitalName}*\n\n` +
-      BOOKING_DEPARTMENTS.map(d => `• *${d.fullName}* : ${d.description}`).join('\n') +
-      `\n\n🚨 *Urgences 24h/24 & 7j/7* sans rendez-vous.` +
-      (hospCtx.emergencyPhone ? `\n📞 *Standard / Urgences :* ${hospCtx.emergencyPhone}` : '') +
-      `\n📍 *Accueil :* ${hospCtx.hospitalAddress}`;
+      `🏥 *Services disponibles — ${hospCtx.hospitalName}*\n\n` +
+      activeServices.map(s => `• *${s.name}*${s.description ? ` : ${s.description}` : ''}`).join('\n') +
+      (hospCtx.emergencyPhone ? `\n\n📞 *Standard / Téléphone :* ${hospCtx.emergencyPhone}` : '') +
+      `\n📍 *Adresse :* ${hospCtx.hospitalAddress}`;
     const r = await sendMetaWhatsAppButtons(
       cleanPhone,
       servicesText,
       [
         { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-        { id: 'btn_urgences', title: '🚨 Urgences' },
         { id: 'btn_main_menu', title: '🏠 Accueil' }
       ],
-      { headerText: 'Services & Urgences', footerText: hospCtx.hospitalName.slice(0, 60) },
+      { headerText: 'Nos Services', footerText: hospCtx.hospitalName.slice(0, 60) },
       config
     );
     await logOutboundPatientMsg(servicesText, r.metaMessageId);
@@ -5676,26 +5756,118 @@ export async function handlePatientInteractiveBookingStep(
     return true;
   }
 
-  // Unregistered users (patients) always receive the interactive hospital welcome portal
+  // Unregistered users / patients in IDLE state:
+  // Be genuinely conversational! Only show the rigid Accueil / Prendre RDV buttons on greetings or explicit menu/RDV requests.
   if (!staffDoc) {
     const displayName = existingPatient
       ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
       : contactName !== 'Personnel' ? contactName : '';
-    const portalText =
-      (displayName ? `Bonjour *${displayName}* !\n` : `Bonjour !\n`) +
-      `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nComment pouvons-nous vous aider aujourd'hui ?`;
-    const r = await sendMetaWhatsAppButtons(
-      cleanPhone,
-      portalText,
-      [
-        { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
-        { id: 'btn_my_rdv', title: '📋 Mes RDV' },
-        { id: 'btn_hospital_services', title: '🏥 Services & Urg.' }
-      ],
-      { headerText: `🏥 ${hospCtx.hospitalName}`.slice(0, 60), footerText: 'Accueil & Admissions' },
-      config
+
+    const isGreetingOrMenu =
+      !lowerText ||
+      /^(bonjour|bonsoir|salut|hello|hi|hey|coucou|menu|accueil|start|aide|help)[!.\s]*$/i.test(lowerText);
+
+    if (isGreetingOrMenu) {
+      const portalText =
+        (displayName ? `Bonjour *${displayName}* !\n` : `Bonjour !\n`) +
+        `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nPosez-moi vos questions sur nos services, horaires ou tarifs, ou utilisez les options ci-dessous :`;
+      const r = await sendMetaWhatsAppButtons(
+        cleanPhone,
+        portalText,
+        [
+          { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+          { id: 'btn_my_rdv', title: '📋 Mes RDV' },
+          { id: 'btn_hospital_services', title: '🏥 Nos Services' }
+        ],
+        { headerText: `🏥 ${hospCtx.hospitalName}`.slice(0, 60), footerText: 'Accueil & Information' },
+        config
+      );
+      await logOutboundPatientMsg(portalText, r.metaMessageId);
+      return true;
+    }
+
+    // Conversational AI response strictly grounded in this hospital's real active services & info
+    const activeServices = await getActiveHospitalServicesForTenant(hospCtx.tenantId);
+    const servicesListStr = activeServices
+      .map(s => `- ${s.name}${s.description ? `: ${s.description}` : ''}`)
+      .join('\n');
+
+    const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
+    const recentMsgs = memoryWhatsAppLogs
+      .filter(l => phonesMatch(l.phone, cleanPhone))
+      .slice(-6)
+      .map(l => ({
+        role: (l.direction === 'INBOUND' ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: String(l.message || '').slice(0, 400),
+      }));
+
+    let aiReplyText = '';
+    if (nvidiaKey) {
+      const patientSysPrompt = `Tu es l'assistant d'accueil patient de l'établissement "${hospCtx.hospitalName}" sur WhatsApp.
+Réponds de manière naturelle, chaleureuse, claire et concise dans la MÊME LANGUE que le patient (français ou anglais).
+
+INFORMATIONS RÉELLES ET STRICTES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER / HALLUCINER) :
+- Établissement : ${hospCtx.hospitalName}
+- Adresse : ${hospCtx.hospitalAddress}
+- Téléphone : ${hospCtx.emergencyPhone || 'Non renseigné'}
+- Services réellement actifs dans cet établissement :
+${servicesListStr}
+
+RÈGLES STRICTES :
+1. Ne cite JAMAIS un service, une spécialité (ex: Cardiologie, Ophtalmologie, Dentaire) ou un horaire/tarif qui ne figure pas dans la liste ci-dessus. S'il demande un service absent de la liste, indique poliment qu'il n'est pas listé parmi nos pôles actifs et invite-le à appeler le ${hospCtx.emergencyPhone || 'standard'}.
+2. Réponds directement à sa question sans lui imposer de menu de boutons ni de formulaire, SAUF s'il demande explicitement à prendre un rendez-vous (auquel cas dis-lui qu'il peut cliquer sur "Prendre RDV").
+3. Pas de Markdown complexe (utilise uniquement *gras* WhatsApp si utile).`;
+
+      const aiRes = await callNvidiaNemotronChat({
+        apiKey: nvidiaKey,
+        primaryModel: config.nvidiaModel,
+        messages: [
+          { role: 'system', content: patientSysPrompt },
+          ...recentMsgs.filter(m => m.content && m.content !== textBody),
+          { role: 'user', content: textBody },
+        ],
+        temperature: 0.2,
+        maxTokens: 600,
+      });
+      if (aiRes?.text) {
+        aiReplyText = aiRes.text.trim();
+      }
+    }
+
+    if (!aiReplyText) {
+      if (/(service|offr|propos|sp[eé]cialit|soin|labo|pharmacie|consult|department|what do you)/i.test(lowerText)) {
+        aiReplyText =
+          `Voici les services disponibles à *${hospCtx.hospitalName}* :\n\n` +
+          activeServices.map(s => `• *${s.name}*${s.description ? ` — ${s.description}` : ''}`).join('\n') +
+          (hospCtx.emergencyPhone ? `\n\n📞 Contact : ${hospCtx.emergencyPhone}` : '') +
+          `\n📍 ${hospCtx.hospitalAddress}`;
+      } else {
+        aiReplyText =
+          `Merci pour votre message ! Comment puis-je vous renseigner sur *${hospCtx.hospitalName}* ?\n` +
+          `Vous pouvez me poser une question sur nos services, notre adresse (${hospCtx.hospitalAddress}) ou demander à prendre un rendez-vous.`;
+      }
+    }
+
+    const wantsBookingButtons = /(rendez-vous|rendez vous|rdv|appointment|book|r[eé]server|consultation)/i.test(
+      `${lowerText} ${aiReplyText.toLowerCase()}`
     );
-    await logOutboundPatientMsg(portalText, r.metaMessageId);
+
+    if (wantsBookingButtons) {
+      const r = await sendMetaWhatsAppButtons(
+        cleanPhone,
+        aiReplyText,
+        [
+          { id: 'btn_rdv_start', title: '📅 Prendre RDV' },
+          { id: 'btn_my_rdv', title: '📋 Mes RDV' }
+        ],
+        { footerText: hospCtx.hospitalName.slice(0, 60) },
+        config
+      );
+      await logOutboundPatientMsg(aiReplyText, r.metaMessageId);
+    } else {
+      const r = await sendMetaWhatsAppMessage(cleanPhone, aiReplyText, config);
+      await logOutboundPatientMsg(aiReplyText, r.metaMessageId);
+    }
     return true;
   }
 
