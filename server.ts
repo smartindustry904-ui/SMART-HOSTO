@@ -4710,10 +4710,11 @@ async function getActiveHospitalServicesForTenant(tenantId: string): Promise<Arr
   ];
 }
 
-export async function hasRecentInboundWhatsAppSession(phone: string): Promise<boolean> {
+export async function hasRecentInboundWhatsAppSession(phone: string, phoneNumberId?: string): Promise<boolean> {
   const clean = normalizePhone(phone);
   if (!clean) return false;
   const cutoffMs = Date.now() - 23.5 * 60 * 60 * 1000;
+  const pidFilter = String(phoneNumberId || '').trim();
 
   // 1. Check in-memory logs first (0ms)
   const memHit = memoryWhatsAppLogs.some(
@@ -4721,6 +4722,7 @@ export async function hasRecentInboundWhatsAppSession(phone: string): Promise<bo
       l.direction === 'INBOUND' &&
       l.source === 'META_WEBHOOK' &&
       phonesMatch(l.phone, clean) &&
+      (!pidFilter || !l.phoneNumberId || l.phoneNumberId === pidFilter) &&
       new Date(l.createdAt || 0).getTime() >= cutoffMs
   );
   if (memHit) return true;
@@ -4736,6 +4738,7 @@ export async function hasRecentInboundWhatsAppSession(phone: string): Promise<bo
       if (
         data.direction === 'INBOUND' &&
         data.source === 'META_WEBHOOK' &&
+        (!pidFilter || !data.phoneNumberId || data.phoneNumberId === pidFilter) &&
         new Date(data.createdAt || 0).getTime() >= cutoffMs
       ) {
         return true;
@@ -7222,10 +7225,13 @@ app.post(['/api/whatsapp/send-credentials', '/whatsapp/send-credentials'], async
       `🌐 *Connexion :* ${portalUrl}\n\n` +
       `🔒 _Pour votre sécurité, il vous sera demandé de modifier ce mot de passe lors de votre première connexion._`;
 
-    const sendRes = await sendMetaWhatsAppMessage(cleanPhone, credentialsMsg, config);
+    const in24hSession = await hasRecentInboundWhatsAppSession(cleanPhone, config.phoneNumberId);
+    const sendRes = in24hSession
+      ? await sendMetaWhatsAppMessage(cleanPhone, credentialsMsg, config)
+      : { sent: false, error: 'OUTSIDE_24H_WINDOW' };
 
-    // If Meta rejects free-form text outside 24h customer window, queue credentials for auto-flush on reply
-    // and send an approved utility template asking the user to reply.
+    // If user is outside 24h customer window (never messaged this hospital number in last 24h), queue credentials
+    // for auto-flush on reply and send the approved utility notification template right away!
     let templateSent = false;
     let finalMetaId = sendRes.metaMessageId;
     if (!sendRes.sent) {
@@ -8632,10 +8638,12 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       msg += `_Pour toute question, contactez le standard de l'établissement._`;
     }
 
-    // 1. Try sending the actual PDF document directly first (works immediately inside active 24h session)
+    const in24hSession = await hasRecentInboundWhatsAppSession(cleanPhone, config.phoneNumberId);
+
+    // 1. Try sending the actual PDF document directly only if within active 24h session
     let docRes: { sent: boolean; metaMessageId?: string; error?: string } | null = null;
     const caption = `📄 ${title || typeLabel} — ${hospBrand} (Certifié)`;
-    if (actualPdfUrl) {
+    if (actualPdfUrl && in24hSession) {
       docRes = await sendMetaWhatsAppDocument(cleanPhone, actualPdfUrl, cleanFilename, caption, config);
     }
 
@@ -8644,7 +8652,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
     }
 
-    // 2. If direct PDF could not be sent (outside 24h window), queue the PDF & send the APPROVED hello notification template
+    // 2. If outside 24h window (or direct PDF failed), queue the PDF & send the APPROVED hello notification template
     //    so as soon as the patient replies ("Oui" / "OK" / anything), the webhook immediately flushes the actual PDF file!
     let templateRes: { sent: boolean; metaMessageId?: string; error?: string } = { sent: false };
     let queuedForReply = false;
