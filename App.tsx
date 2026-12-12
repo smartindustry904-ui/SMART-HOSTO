@@ -64,6 +64,7 @@ const ModuleLoadingFallback: React.FC<{ theme: 'light' | 'dark' }> = ({ theme })
 
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
+  const interactiveFirstLoginRef = React.useRef<boolean>(false);
   const [hasAcceptedLegal, setHasAcceptedLegal] = useState<boolean>(() => Boolean(getSavedLegalAcceptance()));
   const handleAcceptLegal = (acceptedLang: LegalLang) => {
     saveLegalAcceptance(acceptedLang);
@@ -735,6 +736,11 @@ const App: React.FC = () => {
     if (savedSession) {
       try {
         const userData = JSON.parse(savedSession);
+        // Never auto-restore an incomplete first-login session: always show the Landing page first
+        if (userData?.forcePasswordChange) {
+          localStorage.removeItem('hospital_session');
+          return;
+        }
         if (isUserSuperAdmin(userData)) {
           userData.role = Role.SUPER_ADMIN;
         }
@@ -754,6 +760,17 @@ const App: React.FC = () => {
               if (uSnap.exists()) {
                 const freshData = uSnap.data();
                 delete freshData.password;
+                // If credentials were reset remotely (forcePasswordChange toggled on or username changed),
+                // invalidate the stale cached session and return to Landing so the user signs in explicitly.
+                const credentialsResetRemotely =
+                  freshData.forcePasswordChange === true ||
+                  (freshData.username && userData.username && freshData.username !== userData.username);
+                if (credentialsResetRemotely && !interactiveFirstLoginRef.current) {
+                  localStorage.removeItem('hospital_session');
+                  setUser(null);
+                  setCurrentModule(null);
+                  return;
+                }
                 setUser(prev => prev ? { ...prev, ...freshData } : userData);
                 localStorage.setItem('hospital_session', JSON.stringify({ ...userData, ...freshData }));
               }
@@ -774,9 +791,15 @@ const App: React.FC = () => {
         if (snap.exists()) {
           const fresh = snap.data();
           delete fresh.password;
+          if (fresh.forcePasswordChange === true && !interactiveFirstLoginRef.current) {
+            localStorage.removeItem('hospital_session');
+            setUser(null);
+            setCurrentModule(null);
+            return;
+          }
           setUser(prev => prev ? { ...prev, ...fresh } : null);
           const saved = localStorage.getItem('hospital_session');
-          if (saved) {
+          if (saved && !fresh.forcePasswordChange) {
             try {
               const current = JSON.parse(saved);
               localStorage.setItem('hospital_session', JSON.stringify({ ...current, ...fresh }));
@@ -812,6 +835,7 @@ const App: React.FC = () => {
     if (isSuperAdmin) {
       userData.role = Role.SUPER_ADMIN;
     }
+    interactiveFirstLoginRef.current = Boolean(userData.forcePasswordChange);
     setUser(userData);
     if (isSuperAdmin) {
       setCurrentModule(Role.SUPER_ADMIN);
@@ -822,6 +846,7 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    interactiveFirstLoginRef.current = false;
     localStorage.removeItem('hospital_session');
     localStorage.removeItem('hospital_config');
     localStorage.removeItem('hospital_services');
@@ -1067,12 +1092,13 @@ const App: React.FC = () => {
     return <Landing onLogin={handleLogin} theme={theme} toggleTheme={toggleTheme} />;
   }
 
-  // Interception obligatoire : Changement de mot de passe requis au premier accès
+  // Interception obligatoire : Changement de mot de passe requis au premier accès (uniquement après connexion interactive)
   if (user.forcePasswordChange) {
     return (
       <ForcePasswordChangeModal 
         user={user} 
         onPasswordChanged={(updatedUser) => {
+          interactiveFirstLoginRef.current = false;
           setUser(updatedUser);
           localStorage.setItem('hospital_session', JSON.stringify(updatedUser));
         }}

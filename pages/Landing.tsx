@@ -497,8 +497,13 @@ const Landing: React.FC<LandingProps> = ({ onLogin, theme, toggleTheme }) => {
           authenticatedUser.password = inputPassword;
         }
 
-        // Persist session and update state
-        localStorage.setItem('hospital_session', JSON.stringify(authenticatedUser));
+        // Persist session only when first-login password change is not pending
+        // (so refreshing or reopening always shows the Landing page until login is completed)
+        if (!authenticatedUser.forcePasswordChange) {
+          localStorage.setItem('hospital_session', JSON.stringify(authenticatedUser));
+        } else {
+          localStorage.removeItem('hospital_session');
+        }
         onLogin(authenticatedUser);
       } else {
         setError('Identifiant ou mot de passe incorrect.');
