@@ -6220,9 +6220,64 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             phoneNumberId: config.phoneNumberId
           });
 
+          const cleanFrom = normalizePhone(fromPhone);
+
+          // Auto-flush any queued PDF documents waiting for this user's reply to open the 24h window
+          let flushedPendingDocs = 0;
+          try {
+            const pendSnap = await getDocs(
+              query(collection(db, 'whatsapp_pending_deliveries'), where('phone', '==', cleanFrom), limit(10))
+            );
+            for (const pDoc of pendSnap.docs) {
+              const pData = pDoc.data() as any;
+              if (pData.status !== 'PENDING') continue;
+              if (activeTenantId && pData.tenantId && pData.tenantId !== activeTenantId) continue;
+              const pUrl = String(pData.pdfUrl || '').trim();
+              if (!pUrl) continue;
+
+              const dRes = await sendMetaWhatsAppDocument(
+                cleanFrom,
+                pUrl,
+                String(pData.filename || 'Document_SmartHosto.pdf'),
+                String(pData.caption || `📄 ${pData.title || 'Document Médical'}`),
+                config
+              );
+              if (dRes.sent) {
+                flushedPendingDocs++;
+                await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
+                  status: 'DELIVERED',
+                  deliveredAt: new Date().toISOString(),
+                  metaMessageId: dRes.metaMessageId || null,
+                }).catch(() => {});
+                await logWhatsAppMessage({
+                  direction: 'OUTBOUND',
+                  staffName: pData.patientName || contactName || 'Patient',
+                  staffRole: 'PATIENT',
+                  phone: cleanFrom,
+                  message: `[DOCUMENT PDF ENVOYÉ: ${pData.filename}]\n${pData.caption || pData.title || ''}`,
+                  source: 'DOCUMENT_DISPATCH',
+                  metaMessageId: dRes.metaMessageId,
+                  tenantId: activeTenantId || pData.tenantId || config.tenantId,
+                  phoneNumberId: config.phoneNumberId,
+                });
+              }
+            }
+          } catch (flushErr: any) {
+            console.warn('[WhatsApp Pending Docs] Flush warning:', flushErr?.message);
+          }
+
+          // If we just delivered their requested PDF(s) and their reply was a simple confirmation/greeting, don't clutter with a menu
+          if (
+            flushedPendingDocs > 0 &&
+            /^(oui|yes|ok|okay|d'accord|dac|merci|thank|bonjour|salut|hello|hi|envoi|envoyer|send)[!.\s]*$/i.test(
+              textBody.trim()
+            )
+          ) {
+            continue;
+          }
+
           // Handle campaign opt-out / opt-in keywords cleanly (STOP / REPRENDRE)
           const normalizedCmd = textBody.trim().toUpperCase();
-          const cleanFrom = normalizePhone(fromPhone);
           if (['STOP', 'ARRET', 'ARRÊT', 'DESABONNER', 'DÉSABONNER', 'UNSUBSCRIBE'].includes(normalizedCmd)) {
             await setDoc(
               doc(db, 'whatsapp_optouts', cleanFrom),
@@ -8528,54 +8583,72 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       msg += `_Pour toute question, contactez le standard de l'établissement._`;
     }
 
-    // 0. Extract report ID for template URL button
-    let repIdParam = '';
+    // 1. Try sending the actual PDF document directly first (works immediately inside active 24h session)
+    let docRes: { sent: boolean; metaMessageId?: string; error?: string } | null = null;
+    const caption = `📄 ${title || typeLabel} — ${hospBrand} (Certifié)`;
     if (actualPdfUrl) {
-      const match = actualPdfUrl.match(/[?&]id=([^&]+)/);
-      if (match) repIdParam = decodeURIComponent(match[1]);
-    }
-
-    // 1. Dispatch official Meta Utility Template (Bypasses 24h customer window completely!)
-    let templateRes: { sent: boolean; metaMessageId?: string; error?: string } = { sent: false };
-    if (repIdParam) {
-      const bodyParams = [
-        patientName || 'Patient',
-        title || typeLabel,
-        patientId || `Dossier ${hospBrand}`,
-        nowFormatted
-      ];
-      const templateNameToUse = config.documentTemplateName || 'smarthosto_document_patient';
-      templateRes = await sendMetaWhatsAppTemplate(
-        cleanPhone,
-        templateNameToUse,
-        'fr',
-        bodyParams,
-        repIdParam,
-        config
-      );
-      if (templateRes.sent) {
-        console.log(`✅ [WhatsApp Template] Delivered template "${templateNameToUse}" to +${cleanPhone}`);
-      } else {
-        console.warn(`⚠️ [WhatsApp Template] Template "${templateNameToUse}" dispatch notice:`, templateRes.error);
-      }
-    }
-
-    // 2. Also send direct text summary & document attachment (for conversations with active 24h session)
-    const sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
-    let docRes = null;
-    if (actualPdfUrl) {
-      const caption = `📄 ${title || typeLabel} — ${hospBrand} (Certifié)`;
       docRes = await sendMetaWhatsAppDocument(cleanPhone, actualPdfUrl, cleanFilename, caption, config);
     }
 
-    const primaryMetaMessageId = templateRes?.metaMessageId || docRes?.metaMessageId || sendRes?.metaMessageId;
+    let sendRes: { sent: boolean; metaMessageId?: string; error?: string } = { sent: false };
+    if (docRes?.sent) {
+      sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
+    }
+
+    // 2. If direct PDF could not be sent (outside 24h window), queue the PDF & send the APPROVED hello notification template
+    //    so as soon as the patient replies ("Oui" / "OK" / anything), the webhook immediately flushes the actual PDF file!
+    let templateRes: { sent: boolean; metaMessageId?: string; error?: string } = { sent: false };
+    let queuedForReply = false;
+    if (actualPdfUrl && !docRes?.sent) {
+      const pendingId = `pend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await setDoc(doc(db, 'whatsapp_pending_deliveries', pendingId), {
+        id: pendingId,
+        phone: cleanPhone,
+        tenantId: reqTenantId || config.tenantId || '',
+        pdfUrl: actualPdfUrl,
+        filename: cleanFilename,
+        caption,
+        title: title || typeLabel,
+        patientName: patientName || 'Patient',
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      }).catch(() => {});
+      queuedForReply = true;
+
+      const notifName = config.notificationTemplateName || 'smarthosto_notification';
+      templateRes = await sendMetaWhatsAppTemplate(
+        cleanPhone,
+        notifName,
+        'fr',
+        [
+          patientName || 'Patient',
+          title || typeLabel,
+          patientId || `Dossier ${hospBrand}`,
+        ],
+        undefined,
+        config
+      );
+      if (templateRes.sent) {
+        console.log(`✅ [WhatsApp Hello Template] Delivered "${notifName}" to +${cleanPhone}; PDF queued for auto-send on reply.`);
+      } else {
+        console.warn(`⚠️ [WhatsApp Hello Template] "${notifName}" notice:`, templateRes.error);
+      }
+    } else if (!actualPdfUrl) {
+      sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
+    }
+
+    const primaryMetaMessageId = docRes?.metaMessageId || templateRes?.metaMessageId || sendRes?.metaMessageId;
 
     await logWhatsAppMessage({
       direction: 'OUTBOUND',
       staffName: staffName || 'Système Médical',
       staffRole: staffRole || 'STAFF',
       phone: cleanPhone,
-      message: actualPdfUrl ? `[DOCUMENT PDF ENVOYÉ: ${cleanFilename}]\n${msg}` : msg,
+      message: docRes?.sent
+        ? `[DOCUMENT PDF ENVOYÉ: ${cleanFilename}]\n${msg}`
+        : queuedForReply
+        ? `[INVITATION WHATSAPP ENVOYÉE • PDF EN ATTENTE DE RÉPONSE: ${cleanFilename}]\n${msg}`
+        : msg,
       source: 'DOCUMENT_DISPATCH',
       metaMessageId: primaryMetaMessageId,
       tenantId: reqTenantId || config.tenantId,
@@ -8583,12 +8656,17 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
     });
 
     return res.json({
-      success: true,
+      success: Boolean(docRes?.sent || templateRes?.sent || sendRes?.sent),
       metaMessageId: primaryMetaMessageId,
       templateSent: !!templateRes?.sent,
-      documentSent: !!docRes?.sent || !!templateRes?.sent,
+      documentSent: !!docRes?.sent,
+      queuedForReply,
       pdfUrl: actualPdfUrl,
-      message: `Document PDF officiel WhatsApp transmis avec succès à +${cleanPhone}`
+      message: docRes?.sent
+        ? `Document PDF envoyé directement sur WhatsApp à +${cleanPhone}`
+        : templateRes?.sent
+        ? `Invitation WhatsApp envoyée à +${cleanPhone}. Le fichier PDF sera envoyé automatiquement dès sa réponse !`
+        : docRes?.error || templateRes?.error || `Échec d'envoi à +${cleanPhone}`
     });
   } catch (err: any) {
     console.error('Error sending document via WhatsApp:', err);
