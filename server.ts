@@ -8700,8 +8700,8 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
 
     await logWhatsAppMessage({
       direction: 'OUTBOUND',
-      staffName: staffName || 'Système Médical',
-      staffRole: staffRole || 'STAFF',
+      staffName: patientName || 'Patient',
+      staffRole: 'PATIENT',
       phone: cleanPhone,
       message: docRes?.sent
         ? `[DOCUMENT PDF ENVOYÉ: ${cleanFilename}]\n${msg}`

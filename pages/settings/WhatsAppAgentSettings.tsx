@@ -644,12 +644,27 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
         const patientDisplayName = matchedPatient
           ? matchedPatient.name || `${matchedPatient.firstName || ''} ${matchedPatient.lastName || ''}`.trim()
           : '';
+        // Find the best non-DOCUMENT_DISPATCH name from any log in this thread (e.g. inbound WhatsApp profile name)
+        const threadLogs = rawLogs.filter(l => normalizePhoneDigits(l.phone) === phone);
+        const inboundName = threadLogs.find(l => l.direction === 'INBOUND' && l.staffName)?.staffName || '';
+        const nonDispatchLogName =
+          threadLogs.find(
+            l => !(l.direction === 'OUTBOUND' && l.source === 'DOCUMENT_DISPATCH') && l.staffName
+          )?.staffName || '';
+
         const isStaff =
           Boolean(matchedStaff) ||
-          (log.staffRole && !['PATIENT', 'UNLINKED'].includes(String(log.staffRole).toUpperCase()));
+          (log.source !== 'DOCUMENT_DISPATCH' &&
+            log.staffRole &&
+            !['PATIENT', 'UNLINKED'].includes(String(log.staffRole).toUpperCase()));
         map.set(phone, {
           phone,
-          contactName: matchedStaff?.name || patientDisplayName || log.staffName || `+${phone}`,
+          contactName:
+            patientDisplayName ||
+            matchedStaff?.name ||
+            inboundName ||
+            nonDispatchLogName ||
+            `+${phone}`,
           isStaff,
           staffRole: matchedStaff?.role || (isStaff ? log.staffRole : 'Patient'),
           lastMessage: log.message || '',
@@ -670,7 +685,7 @@ export const WhatsAppAgentSettings: React.FC<WhatsAppAgentSettingsProps> = ({
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.lastTimestamp || 0).getTime() - new Date(a.lastTimestamp || 0).getTime()
     );
-  }, [rawLogs, handoversMap, usersList]);
+  }, [rawLogs, handoversMap, usersList, patientsList]);
 
   const filteredThreads = useMemo(() => {
     return threads.filter(t => {
