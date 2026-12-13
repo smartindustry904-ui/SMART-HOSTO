@@ -5789,20 +5789,6 @@ export async function handlePatientInteractiveBookingStep(
       return true;
     }
 
-    // Brief polite acknowledgment for closing / receipt-confirmation messages ("ok", "bien reçu", "merci", "pour le moment non")
-    const isBriefAckOrClose =
-      /^[\s👍🙏👌✅😊❤️.]*(ok|okay|oui|yes|bien\s+re[çc]u|re[çc]u|merci(\s+beaucoup)?|thanks?|thank\s+you|d'accord|dac|c'est\s+bon|parfait|super|entendu|pour\s+le\s+moment\s+non|non\s+merci|rien\s+pour\s+l'instant|pas\s+pour\s+l'instant)[\s!.,👍🙏👌✅😊❤️]*$/i.test(
-        lowerText
-      );
-    if (isBriefAckOrClose) {
-      const ackReply = /(non|rien|pas\s+pour)/i.test(lowerText)
-        ? 'Entendu ! Nous restons à votre disposition si vous avez besoin.'
-        : 'Avec plaisir ! Nous restons à votre disposition si vous avez une question.';
-      const r = await sendMetaWhatsAppMessage(cleanPhone, ackReply, config);
-      await logOutboundPatientMsg(ackReply, r.metaMessageId);
-      return true;
-    }
-
     // Conversational AI response strictly grounded in this hospital's real active services & info
     const activeServices = await getActiveHospitalServicesForTenant(hospCtx.tenantId);
     const servicesListStr = activeServices
@@ -5820,22 +5806,22 @@ export async function handlePatientInteractiveBookingStep(
 
     let aiReplyText = '';
     if (nvidiaKey) {
-      const patientSysPrompt = `Tu es l'assistant d'accueil de l'établissement "${hospCtx.hospitalName}" sur WhatsApp.
-Réponds de façon BRÈVE, polie et naturelle (1 à 3 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
+      const patientSysPrompt = `Tu es l'assistant d'accueil de "${hospCtx.hospitalName}" sur WhatsApp.
+Réponds de façon BRÈVE, polie et naturelle (1 à 2 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
 
-INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT :
+INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 - Établissement : ${hospCtx.hospitalName}
 - Adresse : ${hospCtx.hospitalAddress}
 - Téléphone : ${hospCtx.emergencyPhone || 'Non renseigné'}
-- Services actifs :
+- Services réellement actifs :
 ${servicesListStr}
 
 RÈGLES STRICTES :
-1. Réponds UNIQUEMENT à ce que la personne demande explicitement. Sois court et direct.
-2. Ne propose JAMAIS de prendre un rendez-vous et n'ajoute pas de suggestions non demandées ("si vous souhaitez prendre rendez-vous...", "y a-t-il autre chose...").
-3. Si la personne accuse réception ("bien reçu", "merci") ou indique qu'elle n'a besoin de rien pour le moment, acquièsce poliment en 1 phrase courte sans poser d'autre question.
-4. Respecte l'identité de l'interlocuteur : ne l'appelle pas par le nom d'un patient figurant sur un reçu s'il a précisé son propre nom ou parle au nom d'un proche.
-5. Ne cite JAMAIS un service absent de la liste ci-dessus. Pas de Markdown complexe.`;
+1. CONCISION & ACQUIESCEMENT : Si le patient dit simplement merci, bien reçu, ok, d'accord, bonsoir, ou qu'il n'a besoin de rien pour le moment, réponds en UNE seule courte phrase polie (ex: "Je vous en prie, bonne journée !" ou "Très bien, nous restons disponibles si besoin.") et ARRÊTE-TOI LÀ. Ne pose pas de question supplémentaire.
+2. NE PROPOSE JAMAIS DE RENDEZ-VOUS SPONTANÉMENT : Ne suggère JAMAIS la prise de rendez-vous, de menu ou d'autres services s'il ne te le demande pas explicitement. Réponds uniquement à ce qu'il demande.
+3. NOM DE L'INTERLOCUTEUR : Si la personne précise ou corrige son prénom/nom (ex: "Merveille plutôt"), utilise uniquement ce prénom/nom et ne répète plus l'ancien nom du dossier.
+4. VÉRITÉ DES SERVICES : Ne cite JAMAIS un service absent de la liste ci-dessus. En cas de question hors liste, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
+5. Pas de Markdown complexe (utilise uniquement *gras* WhatsApp si utile).`;
 
       const aiRes = await callNvidiaNemotronChat({
         apiKey: nvidiaKey,
@@ -5846,7 +5832,7 @@ RÈGLES STRICTES :
           { role: 'user', content: textBody },
         ],
         temperature: 0.2,
-        maxTokens: 220,
+        maxTokens: 280,
       });
       if (aiRes?.text) {
         aiReplyText = aiRes.text.trim();
@@ -5856,21 +5842,19 @@ RÈGLES STRICTES :
     if (!aiReplyText) {
       if (/(service|offr|propos|sp[eé]cialit|soin|labo|pharmacie|consult|department|what do you)/i.test(lowerText)) {
         aiReplyText =
-          `Services disponibles à *${hospCtx.hospitalName}* :\n\n` +
+          `Voici les services disponibles à *${hospCtx.hospitalName}* :\n\n` +
           activeServices.map(s => `• *${s.name}*${s.description ? ` — ${s.description}` : ''}`).join('\n') +
-          (hospCtx.emergencyPhone ? `\n\n📞 ${hospCtx.emergencyPhone}` : '') +
+          (hospCtx.emergencyPhone ? `\n\n📞 Contact : ${hospCtx.emergencyPhone}` : '') +
           `\n📍 ${hospCtx.hospitalAddress}`;
+      } else if (/(merci|bien re[çc]u|ok|d'accord|non|c'est bon|bonsoir|bonne journ[eé]e)/i.test(lowerText)) {
+        aiReplyText = `Je vous en prie ! Nous restons à votre disposition si besoin.`;
       } else {
-        aiReplyText = `Merci pour votre message. Comment pouvons-nous vous renseigner sur *${hospCtx.hospitalName}* ?`;
+        aiReplyText = `Merci pour votre message. Comment puis-je vous renseigner concernant *${hospCtx.hospitalName}* ?`;
       }
     }
 
-    // Only show booking buttons when the user EXPLICITLY asks to book/check an appointment (never unsolicited)
-    const wantsBookingButtons =
-      config.patientBookingEnabled === true &&
-      /(prendre\s+(un\s+)?rendez-vous|prendre\s+rdv|mes\s+rdv|mes\s+rendez-vous|book\s+(an\s+)?appointment)/i.test(
-        lowerText
-      );
+    // Only attach booking buttons when the user EXPLICITLY asks to book/check an appointment
+    const wantsBookingButtons = /\b(rendez-vous|rendez vous|rdv|appointment|book|r[eé]server)\b/i.test(lowerText);
 
     if (wantsBookingButtons) {
       const r = await sendMetaWhatsAppButtons(
@@ -6309,10 +6293,11 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             console.warn('[WhatsApp Pending Docs] Flush warning:', flushErr?.message);
           }
 
-          // If we just delivered their requested PDF(s) and their reply was a simple confirmation/greeting, don't clutter with a menu
+          // If we just delivered their requested PDF(s) and their reply was a simple acknowledgment/greeting, don't clutter with extra AI chatter
           if (
             flushedPendingDocs > 0 &&
-            /^[\s👍🙏👌✅😊.]*(oui|yes|ok|okay|d'accord|dac|merci|thank|bonjour|salut|hello|hi|envoi|envoyer|send|bien\s+re[çc]u|re[çc]u)[\s!.,👍🙏👌✅😊]*$/i.test(
+            textBody.trim().length <= 45 &&
+            /(oui|yes|ok|okay|d'accord|dac|bien re[çc]u|merci|thank|bonjour|bonsoir|salut|hello|hi|envoi|envoyer|send)/i.test(
               textBody.trim()
             )
           ) {
