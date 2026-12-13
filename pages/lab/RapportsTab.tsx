@@ -329,19 +329,23 @@ const RapportsTab: React.FC<RapportsTabProps> = ({ requests, resultats, rapports
       <div className="lg:col-span-2 bg-white rounded-3xl border border-slate-200 shadow-sm flex flex-col h-full overflow-hidden">
         {selectedResult ? (
           <>
-            {/* Ultra-Micro Header Ribbon */}
-            <div className="h-11 px-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0 rounded-t-2xl text-xs font-mono select-none overflow-x-auto whitespace-nowrap custom-scrollbar">
-              <div className="flex items-center gap-2 text-slate-200 text-[11px] sm:text-xs">
-                <span className="font-bold text-amber-400">[{selectedResult.patientId}]</span>
-                <span className="text-slate-600">|</span>
-                <span className="font-bold text-white font-sans">{getRequest(selectedResult.demandeId)?.patientName || 'Patient'}</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-slate-300 font-sans">Prescripteur: <strong className="text-white font-medium">{getRequest(selectedResult.demandeId)?.prescriberName || 'Médecin'}</strong></span>
-                <span className="text-slate-600">|</span>
-                <span className="text-emerald-400 font-sans font-bold">Réf: {selectedResult.id}</span>
+            {/* Responsive Header Ribbon — Imprimer / PDF / WhatsApp always visible regardless of name length */}
+            <div className="min-h-11 py-2 px-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5 shrink-0 rounded-t-2xl text-xs font-mono select-none">
+              <div className="flex items-center gap-2 text-slate-200 text-[11px] sm:text-xs min-w-0 flex-1 overflow-hidden">
+                <span className="font-bold text-amber-400 shrink-0">[{selectedResult.patientId}]</span>
+                <span className="text-slate-600 shrink-0">|</span>
+                <span className="font-bold text-white font-sans truncate max-w-[180px] sm:max-w-[240px]" title={getRequest(selectedResult.demandeId)?.patientName || 'Patient'}>
+                  {getRequest(selectedResult.demandeId)?.patientName || 'Patient'}
+                </span>
+                <span className="text-slate-600 shrink-0 hidden md:inline">|</span>
+                <span className="text-slate-300 font-sans truncate max-w-[160px] hidden md:inline" title={getRequest(selectedResult.demandeId)?.prescriberName || 'Médecin'}>
+                  Prescripteur: <strong className="text-white font-medium">{getRequest(selectedResult.demandeId)?.prescriberName || 'Médecin'}</strong>
+                </span>
+                <span className="text-slate-600 shrink-0 hidden xl:inline">|</span>
+                <span className="text-emerald-400 font-sans font-bold shrink-0 hidden xl:inline">Réf: {selectedResult.id}</span>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
                 <button 
                   onClick={handlePrint}
                   className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg border border-slate-700 flex items-center gap-1 cursor-pointer transition-colors"
