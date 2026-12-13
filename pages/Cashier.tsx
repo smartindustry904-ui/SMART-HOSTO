@@ -146,6 +146,8 @@ const Cashier: React.FC<CashierProps> = ({
   const [selectedLineIdsByPatient, setSelectedLineIdsByPatient] = useState<Record<string, Record<string, boolean>>>({});
   const [dailySearchQuery, setDailySearchQuery] = useState('');
   const [dailyFilterMethod, setDailyFilterMethod] = useState<string>('ALL');
+  const [dailyPeriodFilter, setDailyPeriodFilter] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'CUSTOM'>('ALL');
+  const [dailyCustomDate, setDailyCustomDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
 
   // Cashier Shift Management States
   const [activeSession, setActiveSession] = useState<CashierSession | null>(null);
@@ -824,13 +826,33 @@ const Cashier: React.FC<CashierProps> = ({
   };
 
   const dailyTransactionsFiltered = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
+    const yesterdayDate = new Date(now);
+    yesterdayDate.setDate(now.getDate() - 1);
+    const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
+    const weekAgoTs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    const monthPrefix = todayStr.slice(0, 7); // YYYY-MM
+
     const txMap = new Map<string, CashierTransaction>();
     cashierTransactions.forEach(tx => {
-      if (tx.date?.startsWith(todayStr)) {
-        if (!txMap.has(tx.id)) {
-          txMap.set(tx.id, tx);
-        }
+      if (String(tx.status || '').toUpperCase() === 'CANCELLED') return;
+      const rawDate = String(tx.date || (tx as any).createdAt || '');
+      let matchesPeriod = true;
+      if (dailyPeriodFilter === 'TODAY') {
+        matchesPeriod = rawDate.startsWith(todayStr);
+      } else if (dailyPeriodFilter === 'YESTERDAY') {
+        matchesPeriod = rawDate.startsWith(yesterdayStr);
+      } else if (dailyPeriodFilter === 'WEEK') {
+        const ts = new Date(rawDate).getTime();
+        matchesPeriod = !Number.isNaN(ts) && ts >= weekAgoTs;
+      } else if (dailyPeriodFilter === 'MONTH') {
+        matchesPeriod = rawDate.startsWith(monthPrefix);
+      } else if (dailyPeriodFilter === 'CUSTOM' && dailyCustomDate) {
+        matchesPeriod = rawDate.startsWith(dailyCustomDate);
+      }
+      if (matchesPeriod && !txMap.has(tx.id)) {
+        txMap.set(tx.id, tx);
       }
     });
 
@@ -840,17 +862,19 @@ const Cashier: React.FC<CashierProps> = ({
       const q = dailySearchQuery.toLowerCase();
       filtered = filtered.filter(tx => 
         (tx.id || '').toLowerCase().includes(q) || 
-        (tx.cashierName || '').toLowerCase().includes(q) ||
-        (tx.paymentRequestId || '')?.toLowerCase().includes(q)
+        (tx.cashierName || (tx as any).caissierName || '').toLowerCase().includes(q) ||
+        (tx.paymentRequestId || '').toLowerCase().includes(q) ||
+        ((tx as any).patientName || '').toLowerCase().includes(q) ||
+        ((tx as any).patientId || '').toLowerCase().includes(q)
       );
     }
 
     if (dailyFilterMethod !== 'ALL') {
-      filtered = filtered.filter(tx => tx.paymentMethod === dailyFilterMethod);
+      filtered = filtered.filter(tx => (tx.paymentMethod || (tx as any).modePaiement) === dailyFilterMethod);
     }
 
-    return filtered.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-  }, [cashierTransactions, dailySearchQuery, dailyFilterMethod]);
+    return filtered.sort((a, b) => new Date(b.date || (b as any).createdAt || 0).getTime() - new Date(a.date || (a as any).createdAt || 0).getTime());
+  }, [cashierTransactions, dailySearchQuery, dailyFilterMethod, dailyPeriodFilter, dailyCustomDate]);
 
   const [selectedTransactionDetail, setSelectedTransactionDetail] = useState<any | null>(null);
   const [useAvoir, setUseAvoir] = useState(false);
@@ -2387,10 +2411,61 @@ const Cashier: React.FC<CashierProps> = ({
         <div className="bg-white rounded-[32px] border border-slate-200/60 shadow-sm overflow-hidden">
           <div className="p-8 border-b border-slate-100 bg-slate-50/50 flex flex-col gap-6">
             <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
-              <h3 className="font-bold text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">
-                <Landmark size={16} /> Journal des Transactions du jour
-              </h3>
-              <div className="text-left sm:text-right bg-emerald-50 px-6 py-3 rounded-2xl border border-emerald-100">
+              <div>
+                <h3 className="font-bold text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">
+                  <Landmark size={16} />
+                  {dailyPeriodFilter === 'ALL'
+                    ? 'Journal Général des Transactions'
+                    : dailyPeriodFilter === 'TODAY'
+                    ? "Journal des Transactions d'Aujourd'hui"
+                    : dailyPeriodFilter === 'YESTERDAY'
+                    ? "Journal des Transactions d'Hier"
+                    : dailyPeriodFilter === 'WEEK'
+                    ? 'Transactions — 7 Derniers Jours'
+                    : dailyPeriodFilter === 'MONTH'
+                    ? 'Transactions — Mois en Cours'
+                    : `Transactions du ${dailyCustomDate.split('-').reverse().join('/')}`}
+                  <span className="ml-1 px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700 text-[10px] font-black">
+                    {dailyTransactionsFiltered.length}
+                  </span>
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  {[
+                    { id: 'ALL', label: 'Toutes' },
+                    { id: 'TODAY', label: "Aujourd'hui" },
+                    { id: 'YESTERDAY', label: 'Hier' },
+                    { id: 'WEEK', label: '7 jours' },
+                    { id: 'MONTH', label: 'Ce mois' },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setDailyPeriodFilter(p.id as any)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        dailyPeriodFilter === p.id
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1">
+                    <Calendar size={13} className="text-slate-400" />
+                    <input
+                      type="date"
+                      value={dailyCustomDate}
+                      onChange={(e) => {
+                        setDailyCustomDate(e.target.value);
+                        setDailyPeriodFilter('CUSTOM');
+                      }}
+                      title="Filtrer par date précise"
+                      className="text-[11px] font-bold text-slate-700 outline-none bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="text-left sm:text-right bg-emerald-50 px-6 py-3 rounded-2xl border border-emerald-100 shrink-0">
                 <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Total Encaissé</p>
                 <p className="font-black text-2xl text-emerald-700">{(dailyTransactionsFiltered.reduce((sum, tx) => sum + (getTxAmount(tx)), 0)).toLocaleString()} <span className="text-sm">{establishment.currency}</span></p>
               </div>
@@ -2446,7 +2521,7 @@ const Cashier: React.FC<CashierProps> = ({
                         <Wallet size={32} className="text-slate-400" />
                       </div>
                       <h3 className="text-xl font-black text-slate-900 mb-1">Aucun mouvement trouvé</h3>
-                      <p className="text-sm text-slate-500">{dailySearchQuery || dailyFilterMethod !== 'ALL' ? "Ajustez vos filtres de recherche." : "Vous n'avez effectué aucun encaissement aujourd'hui."}</p>
+                      <p className="text-sm text-slate-500">{dailySearchQuery || dailyFilterMethod !== 'ALL' || dailyPeriodFilter !== 'ALL' ? "Ajustez vos filtres de date ou de recherche." : "Aucun encaissement enregistré pour le moment."}</p>
                     </td>
                   </tr>
                 ) : (

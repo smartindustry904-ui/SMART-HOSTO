@@ -1529,65 +1529,124 @@ const Reception: React.FC<ReceptionProps> = ({
 
     const pdfDoc = new jsPDF() as any;
 
-    // Header Design (Slate Dark Theme Banner)
-    pdfDoc.setFillColor(30, 41, 59);
-    pdfDoc.rect(10, 10, 190, 40, 'F');
+    // Header Design (Slate Dark Theme Banner — clean logo image + non-overlapping layout)
+    pdfDoc.setFillColor(15, 23, 42);
+    pdfDoc.roundedRect(10, 10, 190, 44, 3, 3, 'F');
 
     // Logo badge white card
     pdfDoc.setFillColor(255, 255, 255);
-    pdfDoc.roundedRect(15, 15, 16, 16, 3, 3, 'F');
-    pdfDoc.setTextColor(30, 41, 59);
-    pdfDoc.setFont("helvetica", "bold");
-    pdfDoc.setFontSize(10);
-    pdfDoc.text(logoText, 20, 25);
+    pdfDoc.roundedRect(15, 16, 20, 20, 3, 3, 'F');
 
-    // Hospital info
+    const rawLogoCandidate = String(
+      (establishment as any)?.logo_base64 ||
+      (establishment as any)?.logo ||
+      logoText ||
+      ''
+    ).trim();
+
+    if (rawLogoCandidate.startsWith('data:image/')) {
+      try {
+        const formatMatch = rawLogoCandidate.match(/^data:image\/(png|jpe?g|webp)/i);
+        const imgFmt = formatMatch && /jpe?g/i.test(formatMatch[1]) ? 'JPEG' : 'PNG';
+        pdfDoc.addImage(rawLogoCandidate, imgFmt, 16.5, 17.5, 17, 17, undefined, 'FAST');
+      } catch (logoErr) {
+        console.warn('PDF logo image render fallback:', logoErr);
+        const monogram = (nameEst || 'SH').split(/\s+/).filter(Boolean).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase() || 'SH';
+        pdfDoc.setTextColor(15, 23, 42);
+        pdfDoc.setFont('helvetica', 'bold');
+        pdfDoc.setFontSize(11);
+        pdfDoc.text(monogram, 25, 28, { align: 'center' });
+      }
+    } else {
+      const safeMonogram =
+        rawLogoCandidate && rawLogoCandidate.length <= 5 && !rawLogoCandidate.startsWith('http')
+          ? rawLogoCandidate.toUpperCase()
+          : (nameEst || 'SH').split(/\s+/).filter(Boolean).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase() || 'SH';
+      pdfDoc.setTextColor(15, 23, 42);
+      pdfDoc.setFont('helvetica', 'bold');
+      pdfDoc.setFontSize(11);
+      pdfDoc.text(safeMonogram, 25, 28, { align: 'center' });
+    }
+
+    // Hospital info (strictly constrained to x=39..136 so it never collides with the right column)
     pdfDoc.setTextColor(255, 255, 255);
-    pdfDoc.setFontSize(14);
-    pdfDoc.text(nameEst, 38, 23);
-    pdfDoc.setFont("helvetica", "normal");
-    pdfDoc.setFontSize(7);
-    pdfDoc.text(`${addressEst} | Tel: ${phoneEst}`, 38, 29);
-    pdfDoc.text(`${sloganEst} ${emailEst ? ' | Email: ' + emailEst : ''}`, 38, 33);
-    pdfDoc.text(`${taxIdEst ? taxIdEst + ' | ' : ''}${websiteEst ? websiteEst : ''}`, 38, 37);
-    if (bankInfoEst) pdfDoc.text(bankInfoEst, 38, 41);
+    pdfDoc.setFont('helvetica', 'bold');
+    pdfDoc.setFontSize(11.5);
+    const wrappedName = pdfDoc.splitTextToSize(nameEst, 96);
+    pdfDoc.text(wrappedName.slice(0, 2), 39, 21);
 
-    // Right header block (Document Type details)
-    let docTitle = "DOCUMENT GÉNERIQUE";
+    const metaStartY = wrappedName.length > 1 ? 31.5 : 27;
+    pdfDoc.setFont('helvetica', 'normal');
+    pdfDoc.setTextColor(203, 213, 225);
+    pdfDoc.setFontSize(7.2);
+    const contactLine = [addressEst, phoneEst ? `Tél : ${phoneEst}` : ''].filter(Boolean).join('  •  ');
+    const wrappedContact = pdfDoc.splitTextToSize(contactLine, 96);
+    pdfDoc.text(wrappedContact.slice(0, 2), 39, metaStartY);
+
+    let nextMetaY = metaStartY + (wrappedContact.length > 1 ? 7 : 4.2);
+    const sloganEmailLine = [sloganEst, emailEst ? `Email : ${emailEst}` : ''].filter(Boolean).join('  •  ');
+    if (sloganEmailLine && nextMetaY <= 49) {
+      pdfDoc.text(pdfDoc.splitTextToSize(sloganEmailLine, 96)[0], 39, nextMetaY);
+      nextMetaY += 4.2;
+    }
+
+    const isPlaceholderTax = /M0123456789J|RC\/YAO\/2024\/B\/123/i.test(taxIdEst || '');
+    const isPlaceholderWeb = /www\.smarthosto\.com/i.test(websiteEst || '');
+    const isPlaceholderBank = /10001 00001 12345678901 23/i.test(bankInfoEst || '');
+    const legalParts = [
+      !isPlaceholderTax && taxIdEst ? taxIdEst : '',
+      !isPlaceholderWeb && websiteEst ? websiteEst : '',
+      !isPlaceholderBank && bankInfoEst ? bankInfoEst : '',
+    ].filter(Boolean);
+    if (legalParts.length > 0 && nextMetaY <= 51) {
+      pdfDoc.setFontSize(6.6);
+      pdfDoc.text(pdfDoc.splitTextToSize(legalParts.join('  |  '), 96)[0], 39, nextMetaY);
+    }
+
+    // Subtle vertical divider between hospital identity and document metadata
+    pdfDoc.setDrawColor(71, 85, 105);
+    pdfDoc.setLineWidth(0.3);
+    pdfDoc.line(138, 15, 138, 49);
+
+    // Right header block (Document Type details — right-aligned inside x=141..195)
+    let docTitle = "DOCUMENT GÉNÉRIQUE";
     if (docType === "ticket_accueil" || docType === "fiche_orientation") docTitle = "FICHE D'ORIENTATION";
     if (docType === "proforma") docTitle = "FACTURE PRO-FORMA";
     if (docType === "demande_paiement") docTitle = "DEMANDE DE PAIEMENT";
     if (docType === "bulletin_examens") docTitle = "BULLETIN D'EXAMENS";
     if (docType === "autorisation_sortie") docTitle = "AUTORISATION DE SORTIE";
 
+    pdfDoc.setTextColor(96, 165, 250);
     pdfDoc.setFont("helvetica", "bold");
-    pdfDoc.setFontSize(9);
-    pdfDoc.text(docTitle, 140, 23);
+    pdfDoc.setFontSize(9.5);
+    pdfDoc.text(docTitle, 195, 22, { align: 'right' });
+    pdfDoc.setTextColor(241, 245, 249);
     pdfDoc.setFont("helvetica", "normal");
-    pdfDoc.setFontSize(8);
-    pdfDoc.text(`ID Document: ${data.id || 'N/A'}`, 140, 30);
-    pdfDoc.text(`Imprimé: ${dateStr} - ${timeStr}`, 140, 35);
+    pdfDoc.setFontSize(7.8);
+    pdfDoc.text(`Réf : ${data.id || 'N/A'}`, 195, 29, { align: 'right' });
+    pdfDoc.text(`Émis le : ${dateStr} à ${timeStr}`, 195, 34.5, { align: 'right' });
     if (docType === "proforma" || docType === "demande_paiement" || docType === "ticket_accueil" || docType === "fiche_orientation") {
       pdfDoc.setFontSize(7);
-      pdfDoc.text("VALIDITÉ: 48H", 140, 41);
+      pdfDoc.setTextColor(251, 191, 36);
+      pdfDoc.text("VALIDITÉ : 48H", 195, 41, { align: 'right' });
     }
 
     // Patient Infobox Block
     pdfDoc.setFillColor(248, 250, 252);
-    pdfDoc.rect(10, 55, 190, 30, 'F');
+    pdfDoc.rect(10, 58, 190, 28, 'F');
     pdfDoc.setDrawColor(226, 232, 240);
-    pdfDoc.rect(10, 55, 190, 30, 'S');
+    pdfDoc.rect(10, 58, 190, 28, 'S');
 
     pdfDoc.setTextColor(30, 41, 59);
     pdfDoc.setFont("helvetica", "bold");
     pdfDoc.setFontSize(9);
-    pdfDoc.text("IDENTIFICATION DU PATIENT", 15, 62);
+    pdfDoc.text("IDENTIFICATION DU PATIENT", 15, 65);
     pdfDoc.setFont("helvetica", "normal");
-    pdfDoc.text(`Nom: ${data.patientName || data.name || 'Patient Inconnu'}`, 15, 70);
-    pdfDoc.text(`ID DME: ${data.patientId || data.id || 'N/A'}`, 15, 76);
-    if (data.age) pdfDoc.text(`Âge: ${data.age} ans`, 110, 70);
-    if (data.gender) pdfDoc.text(`Sexe: ${data.gender}`, 150, 70);
-    if (data.phone) pdfDoc.text(`Tél: ${data.phone}`, 110, 76);
+    pdfDoc.text(`Nom: ${data.patientName || data.name || 'Patient Inconnu'}`, 15, 72);
+    pdfDoc.text(`ID DME: ${data.patientId || data.id || 'N/A'}`, 15, 78);
+    if (data.age) pdfDoc.text(`Âge: ${data.age} ans`, 110, 72);
+    if (data.gender) pdfDoc.text(`Sexe: ${data.gender}`, 150, 72);
+    if (data.phone) pdfDoc.text(`Tél: ${data.phone}`, 110, 78);
 
     // Label Section
     pdfDoc.setFont("helvetica", "bold");
