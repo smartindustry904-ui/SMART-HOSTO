@@ -53,13 +53,22 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
   // Families
   const families = ['ALL', ...Array.from(new Set(inventory.map(i => i.family || 'Général')))];
 
+  const normSearch = (v?: any) =>
+    String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
   const filteredInventory = inventory.filter(item => {
-    const q = (search || '').toLowerCase().trim();
+    const q = normSearch(search);
     const matchesSearch = 
       !q ||
-      (item.name || '').toLowerCase().includes(q) ||
-      (item.family && (item.family || '').toLowerCase().includes(q)) ||
-      (item.id && (item.id || '').toLowerCase().includes(q));
+      normSearch(item.name).includes(q) ||
+      normSearch(item.nomCommercial).includes(q) ||
+      normSearch(item.dci).includes(q) ||
+      normSearch(item.family || item.classeTherapeutique).includes(q) ||
+      normSearch(item.code_produit || item.codeInterne || item.id).includes(q);
 
     const matchesFamily = selectedFamily === 'ALL' || (item.family || 'Général') === selectedFamily;
 
@@ -69,62 +78,24 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-emerald-500/50 dark:border-emerald-400/45 shadow-md shadow-emerald-500/5 overflow-hidden flex flex-col">
       {/* 1. CATALOG HEADER — ZONE 1: ÉMERAUDE / CYAN (#10B981) */}
-      <div className="p-5 border-b border-emerald-200/80 dark:border-emerald-500/25 bg-gradient-to-r from-emerald-50/90 via-cyan-50/60 to-white dark:from-emerald-950/60 dark:via-cyan-950/35 dark:to-slate-900 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shadow-xs">
-              1 • Catalogue Produits
-            </span>
-            <h2 className="font-black text-slate-900 dark:text-white text-sm flex items-center gap-2">
-              <Package size={17} className="text-emerald-600 dark:text-emerald-400" /> Stock Officine Temps Réel
-            </h2>
+      <div className="p-5 border-b border-emerald-200/80 dark:border-emerald-500/25 bg-gradient-to-r from-emerald-50/90 via-cyan-50/60 to-white dark:from-emerald-950/60 dark:via-cyan-950/35 dark:to-slate-900 flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shadow-xs">
+                1 • Catalogue Produits
+              </span>
+              <h2 className="font-black text-slate-900 dark:text-white text-sm flex items-center gap-2">
+                <Package size={17} className="text-emerald-600 dark:text-emerald-400" /> Stock Officine Temps Réel
+              </h2>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold mt-1">
+              Cliquez sur un produit pour choisir son conditionnement (Détail, Plaquette, Boîte...) et la quantité.
+            </p>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold mt-1">
-            Cliquez sur un produit pour choisir son conditionnement (Détail, Plaquette, Boîte...) et la quantité.
-          </p>
-        </div>
-
-        {/* CONTROLS: SEARCH + FAMILY + VIEW TOGGLE */}
-        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
-          <div className="relative flex-1 md:w-56">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600 dark:text-emerald-400" size={15} />
-            <input 
-              type="text" 
-              placeholder="Chercher médicament..." 
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300/80 dark:border-emerald-500/35 focus:border-emerald-500 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none shadow-xs" 
-            />
-          </div>
-
-          <select 
-            value={selectedFamily}
-            onChange={e => setSelectedFamily(e.target.value)}
-            className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-slate-50"
-          >
-            {families.map((f, idx) => (
-              <option key={idx} value={f}>{f === 'ALL' ? 'Toutes familles' : f}</option>
-            ))}
-          </select>
-
-          {/* INTERACTIVE STOCK DISPLAY PACKAGING SWITCHER */}
-          <select
-            value={stockDisplayUnit}
-            onChange={(e) => setStockDisplayUnit(e.target.value)}
-            title="Choisir le conditionnement d'affichage des quantités en stock"
-            className="px-3 py-2 bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-indigo-100/70"
-          >
-            <option value="DEFAULT">Afficher stock : Défaut produit</option>
-            <option value="BASE">Afficher stock : Unité de base</option>
-            {availableDisplayTiers.map((tier) => (
-              <option key={tier.id} value={tier.id}>
-                Afficher stock : {tier.label}
-              </option>
-            ))}
-          </select>
 
           {/* VIEW TOGGLE: GRID VS TABLE */}
-          <div className="flex items-center bg-slate-200/70 p-1 rounded-xl border border-slate-300/60">
+          <div className="flex items-center bg-slate-200/70 p-1 rounded-xl border border-slate-300/60 shrink-0">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -152,6 +123,46 @@ export const PharmacyCatalog: React.FC<PharmacyCatalogProps> = ({
               <span className="hidden sm:inline">Tableau</span>
             </button>
           </div>
+        </div>
+
+        {/* CONTROLS: WIDE SEARCH BAR + FAMILY + STOCK UNIT */}
+        <div className="flex flex-wrap items-center gap-2.5 w-full">
+          <div className="relative flex-1 min-w-[260px] sm:min-w-[340px]">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-600 dark:text-emerald-400" size={16} />
+            <input 
+              type="text" 
+              placeholder="Rechercher un médicament par nom commercial, DCI ou famille..." 
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-800 border-2 border-emerald-300/80 dark:border-emerald-500/35 focus:border-emerald-500 rounded-xl text-sm font-bold text-slate-900 dark:text-white outline-none shadow-xs" 
+            />
+          </div>
+
+          <select 
+            value={selectedFamily}
+            onChange={e => setSelectedFamily(e.target.value)}
+            className="px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-slate-50"
+          >
+            {families.map((f, idx) => (
+              <option key={idx} value={f}>{f === 'ALL' ? 'Toutes familles' : f}</option>
+            ))}
+          </select>
+
+          {/* INTERACTIVE STOCK DISPLAY PACKAGING SWITCHER */}
+          <select
+            value={stockDisplayUnit}
+            onChange={(e) => setStockDisplayUnit(e.target.value)}
+            title="Choisir le conditionnement d'affichage des quantités en stock"
+            className="px-3 py-2.5 bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-indigo-100/70"
+          >
+            <option value="DEFAULT">Afficher stock : Défaut produit</option>
+            <option value="BASE">Afficher stock : Unité de base</option>
+            {availableDisplayTiers.map((tier) => (
+              <option key={tier.id} value={tier.id}>
+                Afficher stock : {tier.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
