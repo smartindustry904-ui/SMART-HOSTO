@@ -5789,6 +5789,20 @@ export async function handlePatientInteractiveBookingStep(
       return true;
     }
 
+    // Brief polite acknowledgment for closing / receipt-confirmation messages ("ok", "bien reçu", "merci", "pour le moment non")
+    const isBriefAckOrClose =
+      /^[\s👍🙏👌✅😊❤️.]*(ok|okay|oui|yes|bien\s+re[çc]u|re[çc]u|merci(\s+beaucoup)?|thanks?|thank\s+you|d'accord|dac|c'est\s+bon|parfait|super|entendu|pour\s+le\s+moment\s+non|non\s+merci|rien\s+pour\s+l'instant|pas\s+pour\s+l'instant)[\s!.,👍🙏👌✅😊❤️]*$/i.test(
+        lowerText
+      );
+    if (isBriefAckOrClose) {
+      const ackReply = /(non|rien|pas\s+pour)/i.test(lowerText)
+        ? 'Entendu ! Nous restons à votre disposition si vous avez besoin.'
+        : 'Avec plaisir ! Nous restons à votre disposition si vous avez une question.';
+      const r = await sendMetaWhatsAppMessage(cleanPhone, ackReply, config);
+      await logOutboundPatientMsg(ackReply, r.metaMessageId);
+      return true;
+    }
+
     // Conversational AI response strictly grounded in this hospital's real active services & info
     const activeServices = await getActiveHospitalServicesForTenant(hospCtx.tenantId);
     const servicesListStr = activeServices
@@ -5806,20 +5820,22 @@ export async function handlePatientInteractiveBookingStep(
 
     let aiReplyText = '';
     if (nvidiaKey) {
-      const patientSysPrompt = `Tu es l'assistant d'accueil patient de l'établissement "${hospCtx.hospitalName}" sur WhatsApp.
-Réponds de manière naturelle, chaleureuse, claire et concise dans la MÊME LANGUE que le patient (français ou anglais).
+      const patientSysPrompt = `Tu es l'assistant d'accueil de l'établissement "${hospCtx.hospitalName}" sur WhatsApp.
+Réponds de façon BRÈVE, polie et naturelle (1 à 3 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
 
-INFORMATIONS RÉELLES ET STRICTES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER / HALLUCINER) :
+INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT :
 - Établissement : ${hospCtx.hospitalName}
 - Adresse : ${hospCtx.hospitalAddress}
 - Téléphone : ${hospCtx.emergencyPhone || 'Non renseigné'}
-- Services réellement actifs dans cet établissement :
+- Services actifs :
 ${servicesListStr}
 
 RÈGLES STRICTES :
-1. Ne cite JAMAIS un service, une spécialité (ex: Cardiologie, Ophtalmologie, Dentaire) ou un horaire/tarif qui ne figure pas dans la liste ci-dessus. S'il demande un service absent de la liste, indique poliment qu'il n'est pas listé parmi nos pôles actifs et invite-le à appeler le ${hospCtx.emergencyPhone || 'standard'}.
-2. Réponds directement à sa question sans lui imposer de menu de boutons ni de formulaire, SAUF s'il demande explicitement à prendre un rendez-vous (auquel cas dis-lui qu'il peut cliquer sur "Prendre RDV").
-3. Pas de Markdown complexe (utilise uniquement *gras* WhatsApp si utile).`;
+1. Réponds UNIQUEMENT à ce que la personne demande explicitement. Sois court et direct.
+2. Ne propose JAMAIS de prendre un rendez-vous et n'ajoute pas de suggestions non demandées ("si vous souhaitez prendre rendez-vous...", "y a-t-il autre chose...").
+3. Si la personne accuse réception ("bien reçu", "merci") ou indique qu'elle n'a besoin de rien pour le moment, acquièsce poliment en 1 phrase courte sans poser d'autre question.
+4. Respecte l'identité de l'interlocuteur : ne l'appelle pas par le nom d'un patient figurant sur un reçu s'il a précisé son propre nom ou parle au nom d'un proche.
+5. Ne cite JAMAIS un service absent de la liste ci-dessus. Pas de Markdown complexe.`;
 
       const aiRes = await callNvidiaNemotronChat({
         apiKey: nvidiaKey,
@@ -5830,7 +5846,7 @@ RÈGLES STRICTES :
           { role: 'user', content: textBody },
         ],
         temperature: 0.2,
-        maxTokens: 600,
+        maxTokens: 220,
       });
       if (aiRes?.text) {
         aiReplyText = aiRes.text.trim();
@@ -5840,20 +5856,21 @@ RÈGLES STRICTES :
     if (!aiReplyText) {
       if (/(service|offr|propos|sp[eé]cialit|soin|labo|pharmacie|consult|department|what do you)/i.test(lowerText)) {
         aiReplyText =
-          `Voici les services disponibles à *${hospCtx.hospitalName}* :\n\n` +
+          `Services disponibles à *${hospCtx.hospitalName}* :\n\n` +
           activeServices.map(s => `• *${s.name}*${s.description ? ` — ${s.description}` : ''}`).join('\n') +
-          (hospCtx.emergencyPhone ? `\n\n📞 Contact : ${hospCtx.emergencyPhone}` : '') +
+          (hospCtx.emergencyPhone ? `\n\n📞 ${hospCtx.emergencyPhone}` : '') +
           `\n📍 ${hospCtx.hospitalAddress}`;
       } else {
-        aiReplyText =
-          `Merci pour votre message ! Comment puis-je vous renseigner sur *${hospCtx.hospitalName}* ?\n` +
-          `Vous pouvez me poser une question sur nos services, notre adresse (${hospCtx.hospitalAddress}) ou demander à prendre un rendez-vous.`;
+        aiReplyText = `Merci pour votre message. Comment pouvons-nous vous renseigner sur *${hospCtx.hospitalName}* ?`;
       }
     }
 
-    const wantsBookingButtons = /(rendez-vous|rendez vous|rdv|appointment|book|r[eé]server|consultation)/i.test(
-      `${lowerText} ${aiReplyText.toLowerCase()}`
-    );
+    // Only show booking buttons when the user EXPLICITLY asks to book/check an appointment (never unsolicited)
+    const wantsBookingButtons =
+      config.patientBookingEnabled === true &&
+      /(prendre\s+(un\s+)?rendez-vous|prendre\s+rdv|mes\s+rdv|mes\s+rendez-vous|book\s+(an\s+)?appointment)/i.test(
+        lowerText
+      );
 
     if (wantsBookingButtons) {
       const r = await sendMetaWhatsAppButtons(
@@ -6295,7 +6312,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
           // If we just delivered their requested PDF(s) and their reply was a simple confirmation/greeting, don't clutter with a menu
           if (
             flushedPendingDocs > 0 &&
-            /^(oui|yes|ok|okay|d'accord|dac|merci|thank|bonjour|salut|hello|hi|envoi|envoyer|send)[!.\s]*$/i.test(
+            /^[\s👍🙏👌✅😊.]*(oui|yes|ok|okay|d'accord|dac|merci|thank|bonjour|salut|hello|hi|envoi|envoyer|send|bien\s+re[çc]u|re[çc]u)[\s!.,👍🙏👌✅😊]*$/i.test(
               textBody.trim()
             )
           ) {
