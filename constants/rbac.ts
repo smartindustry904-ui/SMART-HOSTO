@@ -237,5 +237,16 @@ export function mergeRolesWithDefaults(tenantRoles: Array<CustomRole & Record<st
     }
   }
 
-  return Array.from(mergedMap.values());
+  return Array.from(mergedMap.values()).filter((r) => {
+    const id = String(r?.id || '').toLowerCase().trim();
+    const name = String(r?.name || '').toLowerCase().trim();
+    return (
+      id !== 'role_super_admin' &&
+      id !== 'super_admin' &&
+      !id.includes('super_admin') &&
+      !name.includes('super admin') &&
+      !name.includes('super_admin') &&
+      !name.includes('superadmin')
+    );
+  });
 }

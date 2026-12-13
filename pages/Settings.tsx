@@ -143,8 +143,21 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const [userRoleFilter, setUserRoleFilter] = useState<string>('ALL');
   const [userStatusFilter, setUserStatusFilter] = useState<string>('ALL');
 
+  const isSuperAdminRoleEntry = (r: any) => {
+    const id = String(r?.id || r?.baseRoleId || '').toLowerCase().trim();
+    const name = String(r?.name || '').toLowerCase().trim();
+    return (
+      id === 'role_super_admin' ||
+      id === 'super_admin' ||
+      id.includes('super_admin') ||
+      name.includes('super admin') ||
+      name.includes('super_admin') ||
+      name.includes('superadmin')
+    );
+  };
+
   const availableRoles = useMemo(() => {
-    return mergeRolesWithDefaults(roles as any);
+    return mergeRolesWithDefaults(roles as any).filter((r) => !isSuperAdminRoleEntry(r));
   }, [roles]);
 
   // --- State for SaaS Multi-Tenant Licence & Quota Tracking ---
@@ -187,7 +200,14 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const dynamicActiveModules = useMemo(() => {
     const licensedSet = new Set((hospitalLicense.licensedServiceIds || []).map((s) => s.toUpperCase()));
     return CANONICAL_MODULES.filter((mod) => {
-      if (mod.id === 'super_admin') return false;
+      if (
+        mod.id === 'super_admin' ||
+        mod.role === Role.SUPER_ADMIN ||
+        String(mod.role || '').toUpperCase() === 'SUPER_ADMIN' ||
+        String(mod.label || '').toLowerCase().includes('super admin')
+      ) {
+        return false;
+      }
       if (mod.id === 'parametrage') return true;
       if (mod.isSpecialAdmin) return true;
       if (isModuleActiveAndAvailable(mod.id, hospitalServicesList, establishment)) return true;
@@ -199,8 +219,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
   const dynamicPrimaryRoles = useMemo(() => {
     const activeRoleSet = new Set<Role>(dynamicActiveModules.map((m) => m.role));
     activeRoleSet.add(Role.ADMIN);
-    if (newUser.role) activeRoleSet.add(newUser.role as Role);
-    return PRIMARY_ROLES.filter((pr) => activeRoleSet.has(pr.value));
+    if (newUser.role && newUser.role !== Role.SUPER_ADMIN) activeRoleSet.add(newUser.role as Role);
+    return PRIMARY_ROLES.filter(
+      (pr) => pr.value !== Role.SUPER_ADMIN && String(pr.value).toUpperCase() !== 'SUPER_ADMIN' && activeRoleSet.has(pr.value)
+    );
   }, [dynamicActiveModules, newUser.role]);
 
   const handlePrimaryRoleChange = (selectedRole: Role) => {
