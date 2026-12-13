@@ -1099,13 +1099,24 @@ const Pharmacy: React.FC<PharmacyProps> = ({
     );
   });
 
+  const normalizeMedSearch = (val?: any) =>
+    String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
   const filteredInventory = inventory.filter(item => {
-    const q = (inventorySearch || '').toLowerCase().trim();
+    const q = normalizeMedSearch(inventorySearch);
     if (!q) return true;
     return (
-      (item.name || '').toLowerCase().includes(q) ||
-      (item.family && item.family.toLowerCase().includes(q)) ||
-      (item.id && item.id.toLowerCase().includes(q))
+      normalizeMedSearch(item.name).includes(q) ||
+      normalizeMedSearch((item as any).nomCommercial).includes(q) ||
+      normalizeMedSearch((item as any).dci).includes(q) ||
+      normalizeMedSearch(item.family).includes(q) ||
+      normalizeMedSearch((item as any).classeTherapeutique).includes(q) ||
+      normalizeMedSearch((item as any).code_produit || (item as any).codeInterne).includes(q) ||
+      normalizeMedSearch(item.id).includes(q)
     );
   });
 

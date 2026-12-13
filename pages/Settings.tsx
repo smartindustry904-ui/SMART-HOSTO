@@ -3193,10 +3193,21 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
 
                   {/* Medications List */}
                   {(() => {
+                    const normMed = (v?: any) =>
+                      String(v || '')
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .toLowerCase()
+                        .trim();
+                    const qMed = normMed(medSearchQuery);
                     const filteredMeds = meds.filter(m => {
-                      const matchSearch = (m.name || '').toLowerCase().includes(medSearchQuery.toLowerCase()) ||
-                                          (m.dci || '').toLowerCase().includes(medSearchQuery.toLowerCase()) ||
-                                          (m.family || m.classeTherapeutique || '').toLowerCase().includes(medSearchQuery.toLowerCase());
+                      const matchSearch =
+                        !qMed ||
+                        normMed(m.name).includes(qMed) ||
+                        normMed((m as any).nomCommercial).includes(qMed) ||
+                        normMed(m.dci).includes(qMed) ||
+                        normMed(m.family || m.classeTherapeutique).includes(qMed) ||
+                        normMed((m as any).code_produit || (m as any).codeInterne || m.id).includes(qMed);
                       const matchFam = medFamilyFilter === 'tous' || (m.family || m.classeTherapeutique) === medFamilyFilter;
                       return matchSearch && matchFam;
                     });
