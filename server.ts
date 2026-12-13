@@ -6293,11 +6293,11 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
             console.warn('[WhatsApp Pending Docs] Flush warning:', flushErr?.message);
           }
 
-          // If we just delivered their requested PDF(s) and their reply was a simple acknowledgment/greeting, don't clutter with extra AI chatter
+          // If we just delivered their requested PDF(s) and their reply was a simple acknowledgment/greeting/button tap, don't clutter with extra AI chatter
           if (
             flushedPendingDocs > 0 &&
             textBody.trim().length <= 45 &&
-            /(oui|yes|ok|okay|d'accord|dac|bien re[çc]u|merci|thank|bonjour|bonsoir|salut|hello|hi|envoi|envoyer|send)/i.test(
+            /(oui|yes|ok|okay|d'accord|dac|bien re[çc]u|merci|thank|bonjour|bonsoir|salut|hello|hi|envoi|envoyer|send|recevoir)/i.test(
               textBody.trim()
             )
           ) {
@@ -8654,43 +8654,85 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
     }
 
-    // 2. If outside 24h window (or direct PDF failed), queue the PDF & send the APPROVED hello notification template
-    //    so as soon as the patient replies ("Oui" / "OK" / anything), the webhook immediately flushes the actual PDF file!
+    // 2. Outside 24h window (second choice):
+    //    - For LAB_RESULTS and CONSULTATION_REPORT: use `smarthosto_document_patient` (one-tap Cloud Run PDF download button)
+    //    - For all other docs (RECEIPT, Bon d'Orientation, PRESCRIPTION, etc.): queue PDF + send `smarthosto_doc_confirm`
+    //      ("Souhaitez-vous recevoir votre document ?") with fallback to `smarthosto_notification`
     let templateRes: { sent: boolean; metaMessageId?: string; error?: string } = { sent: false };
     let queuedForReply = false;
     if (actualPdfUrl && !docRes?.sent) {
-      const pendingId = `pend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await setDoc(doc(db, 'whatsapp_pending_deliveries', pendingId), {
-        id: pendingId,
-        phone: cleanPhone,
-        tenantId: reqTenantId || config.tenantId || '',
-        pdfUrl: actualPdfUrl,
-        filename: cleanFilename,
-        caption,
-        title: title || typeLabel,
-        patientName: patientName || 'Patient',
-        status: 'PENDING',
-        createdAt: new Date().toISOString(),
-      }).catch(() => {});
-      queuedForReply = true;
+      const isDirectLinkReportType =
+        documentType === 'LAB_RESULTS' || documentType === 'CONSULTATION_REPORT';
+      const repIdMatch = actualPdfUrl.match(/[?&]id=([^&]+)/);
+      const repIdParam = repIdMatch ? decodeURIComponent(repIdMatch[1]) : '';
 
-      const notifName = config.notificationTemplateName || 'smarthosto_notification';
-      templateRes = await sendMetaWhatsAppTemplate(
-        cleanPhone,
-        notifName,
-        'fr',
-        [
-          patientName || 'Patient',
-          title || typeLabel,
-          patientId || `Dossier ${hospBrand}`,
-        ],
-        undefined,
-        config
-      );
+      if (isDirectLinkReportType && repIdParam) {
+        const docTplName = config.documentTemplateName || 'smarthosto_document_patient';
+        templateRes = await sendMetaWhatsAppTemplate(
+          cleanPhone,
+          docTplName,
+          'fr',
+          [
+            patientName || 'Patient',
+            title || typeLabel,
+            patientId || `Dossier ${hospBrand}`,
+            nowFormatted,
+          ],
+          repIdParam,
+          config
+        );
+      }
+
+      if (!templateRes.sent) {
+        const pendingId = `pend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await setDoc(doc(db, 'whatsapp_pending_deliveries', pendingId), {
+          id: pendingId,
+          phone: cleanPhone,
+          tenantId: reqTenantId || config.tenantId || '',
+          pdfUrl: actualPdfUrl,
+          filename: cleanFilename,
+          caption,
+          title: title || typeLabel,
+          patientName: patientName || 'Patient',
+          status: 'PENDING',
+          createdAt: new Date().toISOString(),
+        }).catch(() => {});
+        queuedForReply = true;
+
+        // Try new "Souhaitez-vous recevoir votre document ?" template first, then fallback to smarthosto_notification
+        templateRes = await sendMetaWhatsAppTemplate(
+          cleanPhone,
+          'smarthosto_doc_confirm',
+          'fr',
+          [
+            patientName || 'Patient',
+            title || typeLabel,
+            hospBrand,
+          ],
+          undefined,
+          config
+        );
+        if (!templateRes.sent) {
+          const notifName = config.notificationTemplateName || 'smarthosto_notification';
+          templateRes = await sendMetaWhatsAppTemplate(
+            cleanPhone,
+            notifName,
+            'fr',
+            [
+              patientName || 'Patient',
+              title || typeLabel,
+              patientId || `Dossier ${hospBrand}`,
+            ],
+            undefined,
+            config
+          );
+        }
+      }
+
       if (templateRes.sent) {
-        console.log(`✅ [WhatsApp Hello Template] Delivered "${notifName}" to +${cleanPhone}; PDF queued for auto-send on reply.`);
+        console.log(`✅ [WhatsApp Template] Delivered to +${cleanPhone} (queuedForReply=${queuedForReply})`);
       } else {
-        console.warn(`⚠️ [WhatsApp Hello Template] "${notifName}" notice:`, templateRes.error);
+        console.warn(`⚠️ [WhatsApp Template] Notice:`, templateRes.error);
       }
     } else if (!actualPdfUrl) {
       sendRes = await sendMetaWhatsAppMessage(cleanPhone, msg, config);
