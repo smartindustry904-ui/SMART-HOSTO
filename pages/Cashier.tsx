@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CreditCard, DollarSign, ArrowUpRight, Printer, Search, Calendar, Landmark, CheckCircle2, Edit3, X, Calculator, Wallet, Clock, FileText, Home, Loader2, Check, ArrowLeft, Lock, Unlock, ShieldAlert, Award, AlertCircle, Smartphone, Banknote, TestTube, Stethoscope, Syringe, Activity } from 'lucide-react';
-import { PaymentRequest, CashierTransaction, PaymentStatus, TransactionFacturation, AvoirPatient, DettePatient, ParametresCaisse, CashierSession, Patient } from '../types';
+import { CreditCard, DollarSign, ArrowUpRight, Printer, Search, Calendar, Landmark, CheckCircle2, Edit3, X, Calculator, Wallet, Clock, FileText, Home, Loader2, Check, ArrowLeft, Lock, Unlock, ShieldAlert, Award, AlertCircle, Smartphone, Banknote, TestTube, Stethoscope, Syringe, Activity, RotateCcw } from 'lucide-react';
+import { PaymentRequest, CashierTransaction, PaymentStatus, TransactionFacturation, AvoirPatient, DettePatient, ParametresCaisse, CashierSession, Patient, Role } from '../types';
 import { formatPatientFullName } from '../src/patientUtils';
 import { db, sanitizeData } from '../src/firebase';
 import { doc, updateDoc, setDoc, collection, query, where, getDocs, writeBatch, onSnapshot } from 'firebase/firestore';
@@ -14,6 +14,8 @@ import { Avatar } from '../components/common/Avatar';
 import { useSettings } from '../hooks/useSettings';
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
 import { LambdaConversionModal } from '../components/common/LambdaConversionModal';
+import { AdminInvoiceAdjustmentModal, AdminAdjustmentTarget } from '../components/cashier/AdminInvoiceAdjustmentModal';
+import { isUserAuthorizedForModule } from '../src/config/modules';
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
@@ -118,6 +120,25 @@ const Cashier: React.FC<CashierProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK'>('CASH');
   const [isProcessing, setIsProcessing] = useState(false);
   const [notification, setNotification] = useState<{message: string, type: 'success' | 'error'} | null>(null);
+  const [adminAdjustTarget, setAdminAdjustTarget] = useState<AdminAdjustmentTarget | null>(null);
+
+  const canAdminAdjustInvoices = useMemo(() => {
+    if (!user) return false;
+    const r = String(user.role || '').toUpperCase().trim();
+    const rolesArr: string[] = Array.isArray(user.roles) ? user.roles : [];
+    return (
+      r === Role.ADMIN ||
+      r === Role.SUPER_ADMIN ||
+      r === 'ADMIN' ||
+      r === 'SUPER_ADMIN' ||
+      r === 'ADMINISTRATEUR' ||
+      r === 'DIRECTEUR' ||
+      rolesArr.includes('role_admin') ||
+      rolesArr.includes('role_super_admin') ||
+      (user as any).isMainAdmin === true ||
+      isUserAuthorizedForModule(user, 'SETTING')
+    );
+  }, [user]);
 
   // New Search & Filter states
   const [pendingSearchQuery, setPendingSearchQuery] = useState('');
@@ -2263,6 +2284,18 @@ const Cashier: React.FC<CashierProps> = ({
                                   >
                                     Payer ce soin
                                   </button>
+                                  {canAdminAdjustInvoices && (
+                                    <button
+                                      type="button"
+                                      disabled={isProcessing}
+                                      onClick={() => setAdminAdjustTarget({ mode: 'payment_request', paymentRequest: pr })}
+                                      title="Admin : Annuler ou retirer des articles de cette facture"
+                                      className="px-2 py-1 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                      <RotateCcw size={11} />
+                                      Annuler
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -2461,13 +2494,32 @@ const Cashier: React.FC<CashierProps> = ({
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <button 
-                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all border border-slate-200"
-                          onClick={() => setSelectedTransactionDetail(tx)}
-                          title="Imprimer le reçu"
-                        >
-                          <Printer size={16} />
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button 
+                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all border border-slate-200 cursor-pointer"
+                            onClick={() => setSelectedTransactionDetail(tx)}
+                            title="Imprimer le reçu"
+                          >
+                            <Printer size={16} />
+                          </button>
+                          {canAdminAdjustInvoices && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const linkedPr = paymentRequests.find((p) => p.id === (tx as any).paymentRequestId);
+                                setAdminAdjustTarget({
+                                  mode: 'transaction',
+                                  transaction: tx,
+                                  paymentRequest: linkedPr,
+                                });
+                              }}
+                              title="Admin : Annuler la facture / Retirer des articles / Remettre en stock"
+                              className="w-9 h-9 inline-flex items-center justify-center text-rose-500 hover:text-white hover:bg-rose-600 rounded-xl transition-all border border-rose-200 bg-rose-50/70 cursor-pointer"
+                            >
+                              <RotateCcw size={15} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -3223,6 +3275,61 @@ const Cashier: React.FC<CashierProps> = ({
           </div>
         </div>
       )}
+      <AdminInvoiceAdjustmentModal
+        isOpen={Boolean(adminAdjustTarget)}
+        target={adminAdjustTarget}
+        user={user}
+        tenantId={activeTenantId}
+        currency={establishment.currency || 'FCFA'}
+        onClose={() => setAdminAdjustTarget(null)}
+        onSuccess={(summary) => {
+          if (summary.prId) {
+            setPaymentRequests((prev) =>
+              prev.map((p) =>
+                p.id === summary.prId
+                  ? summary.action === 'full_cancel'
+                    ? { ...p, status: 'CANCELLED' as any, amountPaid: 0 }
+                    : {
+                        ...p,
+                        items: summary.remainingItems,
+                        totalAmount: summary.newTotal,
+                        amountPaid: Math.min(Number(p.amountPaid || 0), summary.newTotal),
+                      }
+                  : p
+              )
+            );
+          }
+          if (summary.txId) {
+            setCashierTransactions((prev) =>
+              prev.map((t) =>
+                t.id === summary.txId
+                  ? summary.action === 'full_cancel'
+                    ? { ...t, status: 'CANCELLED' as any }
+                    : {
+                        ...t,
+                        items: summary.remainingItems,
+                        totalGeneral: summary.newTotal,
+                        totalDu: summary.newTotal,
+                        montantPaye: summary.newTotal,
+                        reliquatDuAvant: summary.newTotal,
+                      }
+                  : t
+              )
+            );
+          }
+          const extras: string[] = [];
+          if (summary.restoredMedCount > 0) extras.push(`${summary.restoredMedCount} médicament(s) remis en stock`);
+          if (summary.updatedLabCount > 0) extras.push(`${summary.updatedLabCount} demande(s) Labo mise(s) à jour`);
+          if (summary.updatedNursingCount > 0) extras.push(`${summary.updatedNursingCount} soin(s) annulé(s)`);
+          const extraText = extras.length > 0 ? ` • ${extras.join(', ')}` : '';
+          showNotification(
+            summary.action === 'full_cancel'
+              ? `Facture annulée${summary.refundedAmount > 0 ? ` (${summary.refundedAmount.toLocaleString()} ${establishment.currency} déduits/remboursés)` : ''}${extraText}`
+              : `Facture ajustée à ${summary.newTotal.toLocaleString()} ${establishment.currency}${extraText}`,
+            'success'
+          );
+        }}
+      />
       </main>
     </div>
   );
