@@ -104,53 +104,116 @@ const RapportsTab: React.FC<RapportsTabProps> = ({ requests, resultats, rapports
 
   const buildLabReportPdfDoc = (res: ResultatLaboratoire, req: any): jsPDF => {
     const doc = new jsPDF();
+    const safeName = branding.name || establishment?.name || 'SMARTHOSTO';
+    const safeAddress = branding.address || establishment?.address || '';
+    const safePhone = branding.phone || establishment?.phone || '';
+    const safeEmail = branding.email || establishment?.email || '';
+    const safeSlogan = branding.slogan || establishment?.slogan || '';
 
-    // Header
-    doc.setFontSize(18);
+    // Branded Dark Header Banner with Hospital Logo & Non-Overlapping Columns
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(10, 10, 190, 36, 3, 3, 'F');
+
+    let leftX = 16;
+    const rawLogo = String(branding.logoSrc || (establishment as any)?.logo_base64 || (establishment as any)?.logo || '').trim();
+    if (rawLogo.startsWith('data:image/')) {
+      try {
+        const fmtMatch = rawLogo.match(/^data:image\/(png|jpe?g|webp)/i);
+        const fmt = fmtMatch && /jpe?g/i.test(fmtMatch[1]) ? 'JPEG' : 'PNG';
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(14, 15, 20, 20, 2.5, 2.5, 'F');
+        doc.addImage(rawLogo, fmt, 15.5, 16.5, 17, 17, undefined, 'FAST');
+        leftX = 38;
+      } catch {
+        // Fallback to text-only header if logo format unsupported
+      }
+    }
+
+    // Left column: Hospital Name + Lab Subtitle (constrained so it never touches right column)
+    const maxLeftW = 134 - leftX;
+    doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.text(establishment?.name || 'SMARTHOSTO', 14, 20);
+    doc.setFontSize(11.5);
+    const wrappedName = doc.splitTextToSize(safeName, maxLeftW);
+    doc.text(wrappedName.slice(0, 2), leftX, 20);
 
-    doc.setFontSize(10);
+    const subY = wrappedName.length > 1 ? 30.5 : 26;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(96, 165, 250);
+    doc.text("LABORATOIRE D'ANALYSES MÉDICALES", leftX, subY);
+
+    if (safeSlogan && subY + 5 <= 42) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7);
+      doc.setTextColor(203, 213, 225);
+      doc.text(doc.splitTextToSize(safeSlogan, maxLeftW)[0], leftX, subY + 4.8);
+    }
+
+    // Divider
+    doc.setDrawColor(71, 85, 105);
+    doc.setLineWidth(0.3);
+    doc.line(137, 14, 137, 42);
+
+    // Right column: Contact details (right-aligned at x=196)
     doc.setFont('helvetica', 'normal');
-    doc.text("Laboratoire d'Analyses Médicales", 14, 26);
+    doc.setFontSize(7.6);
+    doc.setTextColor(226, 232, 240);
+    let rightY = 20;
+    if (safeAddress) {
+      const addrLines = doc.splitTextToSize(safeAddress, 56);
+      doc.text(addrLines[0], 196, rightY, { align: 'right' });
+      rightY += 5;
+    }
+    if (safePhone) {
+      doc.text(`Tél : ${safePhone}`, 196, rightY, { align: 'right' });
+      rightY += 5;
+    }
+    if (safeEmail) {
+      doc.text(doc.splitTextToSize(safeEmail, 56)[0], 196, rightY, { align: 'right' });
+      rightY += 5;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(52, 211, 153);
+    doc.text(`Réf : ${res.id}`, 196, Math.min(rightY + 1, 41), { align: 'right' });
 
+    // Patient Info Box
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(10, 51, 190, 22, 2, 2, 'F');
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(10, 51, 190, 22, 2, 2, 'S');
+
+    doc.setTextColor(15, 23, 42);
     doc.setFontSize(9);
-    doc.text(establishment?.address || '123 Avenue de la Santé', 140, 20);
-    doc.text(`Contact: ${establishment?.phone || '+237 600 000 000'}`, 140, 25);
-    doc.text(`Email: ${establishment?.email || 'labo@smarthosto.com'}`, 140, 30);
-
-    doc.line(14, 35, 196, 35);
-
-    // Patient Info
-    doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.text('Patient:', 14, 45);
+    doc.text('Patient :', 15, 59);
     doc.setFont('helvetica', 'normal');
-    doc.text(`${req.patientName} (ID: ${res.patientId})`, 40, 45);
+    doc.text(`${req?.patientName || 'Patient'} (ID: ${res.patientId})`, 36, 59);
 
     doc.setFont('helvetica', 'bold');
-    doc.text('Prescripteur:', 14, 52);
+    doc.text('Prescripteur :', 15, 67);
     doc.setFont('helvetica', 'normal');
-    doc.text(req.prescriberName, 40, 52);
+    doc.text(String(req?.prescriberName || 'Médecin'), 40, 67);
+
+    const sampleDateStr = req?.date ? new Date(req.date).toLocaleDateString('fr-FR') : 'N/A';
+    const validDateStr = res.dateValidation ? new Date(res.dateValidation).toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR');
+    doc.setFont('helvetica', 'bold');
+    doc.text('Prélèvement :', 132, 59);
+    doc.setFont('helvetica', 'normal');
+    doc.text(sampleDateStr, 195, 59, { align: 'right' });
 
     doc.setFont('helvetica', 'bold');
-    doc.text('Date prélèvement:', 120, 45);
+    doc.text('Validation :', 132, 67);
     doc.setFont('helvetica', 'normal');
-    doc.text(new Date(req.date).toLocaleDateString(), 155, 45);
-
-    doc.setFont('helvetica', 'bold');
-    doc.text('Date validation:', 120, 52);
-    doc.setFont('helvetica', 'normal');
-    doc.text(new Date(res.dateValidation || '').toLocaleDateString(), 155, 52);
-
-    doc.line(14, 60, 196, 60);
+    doc.text(validDateStr, 195, 67, { align: 'right' });
 
     // Results Title
-    doc.setFontSize(14);
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.text("RÉSULTATS D'ANALYSES", 14, 70);
+    doc.text("RÉSULTATS D'ANALYSES BIOLOGIQUES", 14, 83);
 
-    let currentY = 80;
+    let currentY = 91;
 
     res.lignes.forEach(ligne => {
       doc.setFontSize(12);
