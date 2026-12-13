@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, X, Receipt, FileText, CheckCircle2, Building2, Phone, Mail, MapPin, User, ShieldCheck, MessageSquare, Loader2, Check } from 'lucide-react';
+import { Printer, X, Receipt, FileText, CheckCircle2, Building2, Phone, Mail, MapPin, User, ShieldCheck, MessageSquare, Loader2, Check, RotateCcw } from 'lucide-react';
 import { EstablishmentConfig } from '../../types';
 import { printElementDirectly } from '../../src/utils/print';
 import { getApiUrl } from '../../src/utils/apiConfig';
@@ -269,13 +269,15 @@ interface PrintReceiptModalProps {
   establishment: EstablishmentConfig;
   initialFormat?: 'THERMAL_80MM' | 'A4';
   onClose: () => void;
+  onAdminAdjust?: () => void;
 }
 
 export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   receipt,
   establishment,
   initialFormat,
-  onClose
+  onClose,
+  onAdminAdjust
 }) => {
   const defaultFormat = initialFormat || establishment.receiptFormat || 'THERMAL_80MM';
   const [selectedFormat, setSelectedFormat] = useState<'THERMAL_80MM' | 'A4'>(defaultFormat);
@@ -956,6 +958,17 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {onAdminAdjust && (
+              <button
+                type="button"
+                onClick={onAdminAdjust}
+                className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 font-black text-xs transition-all flex items-center gap-2 cursor-pointer"
+                title="Admin : Annuler cette facture ou retirer des articles individuels"
+              >
+                <RotateCcw size={14} />
+                <span>Annuler / Retirer articles</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowWaModal(true)}

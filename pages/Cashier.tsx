@@ -15,7 +15,6 @@ import { useSettings } from '../hooks/useSettings';
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
 import { LambdaConversionModal } from '../components/common/LambdaConversionModal';
 import { AdminInvoiceAdjustmentModal, AdminAdjustmentTarget } from '../components/cashier/AdminInvoiceAdjustmentModal';
-import { isUserAuthorizedForModule } from '../src/config/modules';
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
@@ -135,8 +134,7 @@ const Cashier: React.FC<CashierProps> = ({
       r === 'DIRECTEUR' ||
       rolesArr.includes('role_admin') ||
       rolesArr.includes('role_super_admin') ||
-      (user as any).isMainAdmin === true ||
-      isUserAuthorizedForModule(user, 'SETTING')
+      (user as any).isMainAdmin === true
     );
   }, [user]);
 
@@ -2308,18 +2306,6 @@ const Cashier: React.FC<CashierProps> = ({
                                   >
                                     Payer ce soin
                                   </button>
-                                  {canAdminAdjustInvoices && (
-                                    <button
-                                      type="button"
-                                      disabled={isProcessing}
-                                      onClick={() => setAdminAdjustTarget({ mode: 'payment_request', paymentRequest: pr })}
-                                      title="Admin : Annuler ou retirer des articles de cette facture"
-                                      className="px-2 py-1 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 disabled:opacity-50"
-                                    >
-                                      <RotateCcw size={11} />
-                                      Annuler
-                                    </button>
-                                  )}
                                 </div>
                               </div>
                             );
@@ -2569,32 +2555,13 @@ const Cashier: React.FC<CashierProps> = ({
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <div className="inline-flex items-center gap-1.5">
-                          <button 
-                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all border border-slate-200 cursor-pointer"
-                            onClick={() => setSelectedTransactionDetail(tx)}
-                            title="Imprimer le reçu"
-                          >
-                            <Printer size={16} />
-                          </button>
-                          {canAdminAdjustInvoices && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const linkedPr = paymentRequests.find((p) => p.id === (tx as any).paymentRequestId);
-                                setAdminAdjustTarget({
-                                  mode: 'transaction',
-                                  transaction: tx,
-                                  paymentRequest: linkedPr,
-                                });
-                              }}
-                              title="Admin : Annuler la facture / Retirer des articles / Remettre en stock"
-                              className="w-9 h-9 inline-flex items-center justify-center text-rose-500 hover:text-white hover:bg-rose-600 rounded-xl transition-all border border-rose-200 bg-rose-50/70 cursor-pointer"
-                            >
-                              <RotateCcw size={15} />
-                            </button>
-                          )}
-                        </div>
+                        <button 
+                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all border border-slate-200 cursor-pointer"
+                          onClick={() => setSelectedTransactionDetail(tx)}
+                          title="Voir les détails / Imprimer le reçu"
+                        >
+                          <Printer size={16} />
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -2629,6 +2596,20 @@ const Cashier: React.FC<CashierProps> = ({
           receipt={formatCashierReceipt(selectedTransactionDetail)}
           establishment={establishment}
           onClose={() => setSelectedTransactionDetail(null)}
+          onAdminAdjust={
+            canAdminAdjustInvoices
+              ? () => {
+                  const tx = selectedTransactionDetail;
+                  const linkedPr = paymentRequests.find((p) => p.id === (tx as any).paymentRequestId);
+                  setSelectedTransactionDetail(null);
+                  setAdminAdjustTarget({
+                    mode: 'transaction',
+                    transaction: tx,
+                    paymentRequest: linkedPr,
+                  });
+                }
+              : undefined
+          }
         />
       )}
 
@@ -2973,14 +2954,36 @@ const Cashier: React.FC<CashierProps> = ({
             </div>
 
             {/* Modal Sticky Footer */}
-            <div className="p-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+            <div className="p-3.5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              <div>
+                {canAdminAdjustInvoices && !(selectedRequest as any).isAggregatedGroup && (
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => {
+                      const prToAdjust = selectedRequest;
+                      setShowPaymentModal(false);
+                      setAdminAdjustTarget({
+                        mode: 'payment_request',
+                        paymentRequest: prToAdjust,
+                      });
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 font-black text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Admin : Annuler la facture ou retirer des articles individuels"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Annuler / Retirer articles</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setShowPaymentModal(false)}
                 disabled={isProcessing}
                 className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-100 transition-all cursor-pointer"
               >
-                Annuler
+                Fermer
               </button>
               <button 
                 onClick={processPayment}
@@ -3008,6 +3011,7 @@ const Cashier: React.FC<CashierProps> = ({
                   </>
                 )}
               </button>
+              </div>
             </div>
           </div>
         </div>
