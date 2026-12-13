@@ -24,6 +24,10 @@ const buildReceiptPdfDoc = (
   currency: string
 ): jsPDF => {
   const branding = resolveHospitalBranding(establishment);
+  const fmtAmt = (val: number) =>
+    Math.round(Number(val) || 0)
+      .toLocaleString('fr-FR')
+      .replace(/[\u00A0\u202F]/g, ' ');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -83,34 +87,40 @@ const buildReceiptPdfDoc = (
   doc.setTextColor(100, 116, 139);
   doc.text(`Réf : ${receipt.id}   |   Date : ${receipt.date} ${receipt.time || ''}`, 15, 42);
 
-  // 3. Patient & Cashier Info Box
-  doc.setFillColor(248, 250, 252); // slate-50
-  doc.rect(15, 47, 180, 22, 'F');
-  doc.setDrawColor(226, 232, 240);
-  doc.rect(15, 47, 180, 22, 'S');
-
+  // 3. Patient & Cashier Info Box (zero-overlap 2-row layout)
+  const patientFullLabel = `${receipt.patientName || ''}${receipt.patientId ? ` (ID: ${receipt.patientId})` : ''}`.trim();
   doc.setFontSize(9);
+  const patientLines = doc.splitTextToSize(patientFullLabel, 148);
+  const infoBoxHeight = patientLines.length > 1 ? 26 : 21;
+
+  doc.setFillColor(248, 250, 252); // slate-50
+  doc.rect(15, 47, 180, infoBoxHeight, 'F');
+  doc.setDrawColor(226, 232, 240);
+  doc.rect(15, 47, 180, infoBoxHeight, 'S');
+
   doc.setTextColor(51, 65, 85);
   doc.setFont('helvetica', 'bold');
-  doc.text('Patient :', 20, 55);
+  doc.text('Patient :', 20, 54);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${receipt.patientName} ${receipt.patientId ? `(ID: ${receipt.patientId})` : ''}`, 42, 55);
+  doc.text(patientLines, 38, 54);
 
+  const row2Y = 54 + patientLines.length * 4.5 + 3;
   const pdfStaffLabel = receipt.staffRoleLabel || (
     receipt.type === 'VENTE_PHARMACIE' || /pharmac/i.test(receipt.operatorRole || receipt.department || '')
       ? 'Pharmacien(e)'
       : 'Caissier(e)'
   );
   doc.setFont('helvetica', 'bold');
-  doc.text(`${pdfStaffLabel} :`, 20, 62);
+  doc.text(`${pdfStaffLabel} :`, 20, row2Y);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${receipt.operatorName || 'Non renseigné'}${receipt.operatorRole ? ` (${receipt.operatorRole})` : ''}`, 52, 62);
+  const staffText = `${receipt.operatorName || 'Non renseigné'}${receipt.operatorRole ? ` (${receipt.operatorRole})` : ''}`;
+  doc.text(staffText.slice(0, 55), 48, row2Y);
 
   if (receipt.paymentMethod) {
     doc.setFont('helvetica', 'bold');
-    doc.text('Mode de paiement :', 125, 55);
+    doc.text('Mode :', 142, row2Y);
     doc.setFont('helvetica', 'normal');
-    doc.text(receipt.paymentMethod, 160, 55);
+    doc.text(String(receipt.paymentMethod).slice(0, 22), 190, row2Y, { align: 'right' });
   }
 
   // 4. Items Table (Detailed Itemized Prestations + Partner Advantage)
@@ -121,30 +131,38 @@ const buildReceiptPdfDoc = (
     if (it.subLabel) descParts.push(it.subLabel);
     if (it.partnerAdvantage && it.partnerAdvantage > 0) {
       descParts.push(
-        `Avantage Partenaire${it.partnerRate ? ` -${it.partnerRate}%` : ''} (-${it.partnerAdvantage.toLocaleString('fr-FR')} ${currency})`
+        `Avantage Partenaire${it.partnerRate ? ` -${it.partnerRate}%` : ''} (-${fmtAmt(it.partnerAdvantage)} ${currency})`
       );
     }
     const netLine = it.netTotal !== undefined ? it.netTotal : (it.totalPrice || 0);
     return [
       descParts.join('\n'),
       String(qty),
-      `${unitP.toLocaleString('fr-FR')} ${currency}`,
-      `${netLine.toLocaleString('fr-FR')} ${currency}`
+      `${fmtAmt(unitP)} ${currency}`,
+      `${fmtAmt(netLine)} ${currency}`
     ];
   });
 
   autoTable(doc, {
-    startY: 75,
+    startY: 47 + infoBoxHeight + 5,
+    margin: { left: 15, right: 15 },
+    tableWidth: 180,
     head: [['Désignation / Prestation', 'Qté', 'Prix Unitaire', 'Sous-total Net']],
     body: tableRows,
     theme: 'striped',
     headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9 },
     styles: { fontSize: 8.5, cellPadding: 3 },
     columnStyles: {
-      0: { cellWidth: 90 },
-      1: { halign: 'center', cellWidth: 18 },
+      0: { cellWidth: 92 },
+      1: { halign: 'center', cellWidth: 16 },
       2: { halign: 'right', cellWidth: 36 },
       3: { halign: 'right', cellWidth: 36, fontStyle: 'bold' }
+    },
+    didParseCell: (data) => {
+      if (data.section === 'head') {
+        if (data.column.index === 1) data.cell.styles.halign = 'center';
+        if (data.column.index === 2 || data.column.index === 3) data.cell.styles.halign = 'right';
+      }
     }
   });
 
@@ -154,7 +172,7 @@ const buildReceiptPdfDoc = (
   const pdfCredit = Number(receipt.creditApplied || 0);
   const boxHeight = 32 + (pdfPartner > 0 ? 7 : 0) + (pdfCredit > 0 ? 7 : 0) + (receipt.changeGiven && receipt.changeGiven > 0 ? 7 : 0);
 
-  // 5. Totals Section
+  // 5. Totals Section (aligned cleanly to x=110..195)
   doc.setFillColor(241, 245, 249);
   doc.rect(110, finalY + 6, 85, boxHeight, 'F');
   doc.setDrawColor(203, 213, 225);
@@ -165,21 +183,21 @@ const buildReceiptPdfDoc = (
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
   doc.text('Total Brut :', 115, curY);
-  doc.text(`${pdfGross.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+  doc.text(`${fmtAmt(pdfGross)} ${currency}`, 190, curY, { align: 'right' });
   curY += 6.5;
 
   if (pdfPartner > 0) {
     doc.setTextColor(5, 150, 105);
     doc.setFont('helvetica', 'bold');
     doc.text('Total Avantage Partenaire :', 115, curY);
-    doc.text(`-${pdfPartner.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+    doc.text(`-${fmtAmt(pdfPartner)} ${currency}`, 190, curY, { align: 'right' });
     curY += 6.5;
   }
 
   if (pdfCredit > 0) {
     doc.setTextColor(5, 150, 105);
     doc.text('Avoir / Avance déduit :', 115, curY);
-    doc.text(`-${pdfCredit.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+    doc.text(`-${fmtAmt(pdfCredit)} ${currency}`, 190, curY, { align: 'right' });
     curY += 6.5;
   }
 
@@ -188,21 +206,21 @@ const buildReceiptPdfDoc = (
   doc.setTextColor(15, 23, 42);
   doc.text('Total Net Encaissé :', 115, curY + 1);
   doc.setTextColor(16, 185, 129);
-  doc.text(`${(receipt.totalAmount || 0).toLocaleString('fr-FR')} ${currency}`, 190, curY + 1, { align: 'right' });
+  doc.text(`${fmtAmt(receipt.totalAmount || 0)} ${currency}`, 190, curY + 1, { align: 'right' });
   curY += 7;
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
   doc.text('Montant Reçu :', 115, curY);
-  doc.text(`${(receipt.amountPaid || 0).toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+  doc.text(`${fmtAmt(receipt.amountPaid || 0)} ${currency}`, 190, curY, { align: 'right' });
   curY += 6.5;
 
   if (receipt.changeGiven && receipt.changeGiven > 0) {
     doc.setTextColor(5, 150, 105);
     doc.setFont('helvetica', 'bold');
     doc.text('Monnaie Rendue :', 115, curY);
-    doc.text(`${receipt.changeGiven.toLocaleString('fr-FR')} ${currency}`, 190, curY, { align: 'right' });
+    doc.text(`${fmtAmt(receipt.changeGiven)} ${currency}`, 190, curY, { align: 'right' });
   }
 
   // 6. Security & Custom Hospital Footer
