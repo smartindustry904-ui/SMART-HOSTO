@@ -917,44 +917,85 @@ export async function computeMinsanteWeeklyData(
 export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth(); // 297mm
+  const marginX = 14;
+  const contentW = pageW - marginX * 2; // 269mm
 
-  // Compact Header Republic of Cameroon
+  // Official Republic of Cameroon Header
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.text('REPUBLIQUE DU CAMEROUN  —  MINISTERE DE LA SANTE PUBLIQUE', 7, 8);
-  doc.text('REPUBLIC OF CAMEROON  —  MINISTRY OF PUBLIC HEALTH', pageW - 7, 8, { align: 'right' });
+  doc.setFontSize(7.2);
+  doc.text('REPUBLIQUE DU CAMEROUN', marginX, 7);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.text('MINISTERE DE LA SANTE PUBLIQUE', marginX, 10.2);
 
-  // Compact Title Banner
-  doc.setFillColor(235, 238, 243);
-  doc.rect(7, 10, pageW - 14, 9.5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.2);
+  doc.text('REPUBLIC OF CAMEROON', pageW - marginX, 7, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.text('MINISTRY OF PUBLIC HEALTH', pageW - marginX, 10.2, { align: 'right' });
+
+  // Title Banner (matching official grey banner)
+  doc.setFillColor(228, 232, 238);
+  doc.rect(marginX, 11.8, contentW, 9.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.3);
   doc.text(
     'FICHE DE NOTIFICATION HEBDOMADAIRE DES MALADIES A POTENTIEL EPIDEMIQUE, AFFECTIONS PRIORITAIRES ET AUTRES EVENEMENTS DE SANTE PUBLIQUE',
     pageW / 2,
-    14,
+    15.3,
     { align: 'center' }
   );
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(6.8);
+  doc.setFontSize(6.3);
   doc.text(
     'FORM FOR WEEKLY NOTIFICATION OF SURVEILLANCE OF EPIDEMIC PRONE DISEASES, PRIORITY CONDITIONS AND OTHER PUBLIC HEALTH EVENTS',
     pageW / 2,
-    17.8,
+    18.3,
     { align: 'center' }
   );
+  doc.setFontSize(5.8);
+  doc.text("(Fiche niveau de la Formation Sanitaire / Health Unit's Form)", pageW / 2, 20.6, { align: 'center' });
 
-  // Compact Facility Metadata
+  // Facility Metadata with bordered boxes (matching original form)
+  doc.setDrawColor(90, 90, 90);
+  doc.setLineWidth(0.15);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
-  doc.text(`Région / Region: ${report.meta.region || '________________'}`, 7, 23.5);
-  doc.text(`District Santé / Health District: ${report.meta.districtSante || '________________'}`, 85, 23.5);
-  doc.text(`Aire de Santé / Health Area: ${report.meta.aireSante || '________________'}`, 185, 23.5);
+  doc.setFontSize(6.2);
 
-  doc.text(`Nom de la Formation Sanitaire / Name of the Health Unit: ${report.meta.formationSanitaire || '____________________'}`, 7, 27.8);
-  doc.text(`Année / Year: ${report.year}`, 135, 27.8);
-  doc.text(`Semaine Épidémiologique / Epidemiological Week: S${String(report.week).padStart(2, '0')}`, 165, 27.8);
-  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 238, 27.8);
+  // Row 1: Region | District | Aire de Santé
+  doc.text('Région / Region', marginX, 24.3);
+  doc.rect(marginX + 20, 22.1, 52, 3.2);
+  doc.text(report.meta.region || '', marginX + 21.5, 24.3);
+
+  doc.text('District Santé / Health District', marginX + 76, 24.3);
+  doc.rect(marginX + 111, 22.1, 58, 3.2);
+  doc.text(report.meta.districtSante || '', marginX + 112.5, 24.3);
+
+  doc.text('Aire de Santé / Health Area', marginX + 173, 24.3);
+  doc.rect(marginX + 205, 22.1, 64, 3.2);
+  doc.text(report.meta.aireSante || '', marginX + 206.5, 24.3);
+
+  // Row 2: Formation Sanitaire | Année | Semaine | Du | Au
+  doc.text('Nom de la Formation Sanitaire / Name of the Health Unit', marginX, 28.4);
+  doc.rect(marginX + 61, 26.2, 65, 3.2);
+  doc.text(report.meta.formationSanitaire || '', marginX + 62.5, 28.4);
+
+  doc.text('Année / Year', marginX + 129, 28.4);
+  doc.rect(marginX + 144, 26.2, 14, 3.2);
+  doc.text(String(report.year), marginX + 146, 28.4);
+
+  doc.text('Semaine Épidémiologique / Epi Week', marginX + 161, 28.4);
+  doc.rect(marginX + 201, 26.2, 12, 3.2);
+  doc.text(`S${String(report.week).padStart(2, '0')}`, marginX + 203, 28.4);
+
+  doc.text('De / From', marginX + 215, 28.4);
+  doc.rect(marginX + 226, 26.2, 18, 3.2);
+  doc.text(formatFrDate(report.startDate), marginX + 227, 28.4);
+
+  doc.text('Au / To', marginX + 245.5, 28.4);
+  doc.rect(marginX + 254, 26.2, 15, 3.2);
+  doc.text(formatFrDate(report.endDate), marginX + 254.8, 28.4);
 
   const head = [
     [
@@ -997,19 +1038,19 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     ];
   });
 
-  const numColStyle = { cellWidth: 8, halign: 'center' as const };
+  const numColStyle = { cellWidth: 7.75, halign: 'center' as const };
 
   autoTable(doc, {
-    startY: 30.5,
+    startY: 31,
     head: head as any,
     body,
     theme: 'grid',
-    margin: { left: 7, right: 7, bottom: 7 },
+    margin: { left: marginX, right: marginX, bottom: 16 },
     rowPageBreak: 'avoid',
     styles: {
-      fontSize: 4.8,
-      cellPadding: { top: 0.35, right: 0.45, bottom: 0.35, left: 0.45 },
-      minCellHeight: 3.6,
+      fontSize: 4.6,
+      cellPadding: { top: 0.3, right: 0.4, bottom: 0.3, left: 0.4 },
+      minCellHeight: 3.45,
       lineColor: [90, 90, 90],
       lineWidth: 0.14,
       textColor: [20, 20, 20],
@@ -1021,13 +1062,13 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
       fillColor: [226, 232, 240],
       textColor: [15, 23, 42],
       fontStyle: 'bold',
-      fontSize: 4.8,
-      cellPadding: { top: 0.35, right: 0.35, bottom: 0.35, left: 0.35 },
-      minCellHeight: 3.3,
+      fontSize: 4.6,
+      cellPadding: { top: 0.3, right: 0.3, bottom: 0.3, left: 0.3 },
+      minCellHeight: 3.1,
     },
     columnStyles: {
       0: { cellWidth: 6, halign: 'center' },
-      1: { cellWidth: 115, halign: 'left', fontSize: 4.7 },
+      1: { cellWidth: 105, halign: 'left', fontSize: 4.55 },
       2: numColStyle,
       3: numColStyle,
       4: numColStyle,
@@ -1059,42 +1100,52 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 190;
-  const fy = Math.min(finalY + 3.5, 194);
+  const finalY = (doc as any).lastAutoTable?.finalY || 186;
+  const fy = Math.min(finalY + 3, 189);
 
-  doc.setFontSize(5.8);
+  doc.setFontSize(5.7);
   doc.setFont('helvetica', 'bolditalic');
-  doc.text('* Maladie à notification immédiate / Immediate notifiable diseases', 7, fy);
+  doc.text('* Maladie à notification immédiate / Immediate notifiable diseases', marginX, fy);
 
+  // Vertically stacked left block: Dates
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.8);
+  doc.setFontSize(5.7);
   doc.text(
     "Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area : ___________________",
-    7,
-    fy + 4.2
+    marginX,
+    fy + 4.5
   );
-  doc.text('Date de Réception / Date of Reception : ___________________', 118, fy + 4.2);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Nom, Signature et Cachet / Name, Signature and Stamp', 208, fy + 4.2);
+  doc.text(
+    'Date de Réception / Date of Reception : ___________________',
+    marginX,
+    fy + 9.5
+  );
 
-  // Official 3-box legend (Zone réservée au DS / Zone réservée à la FOSA / Aucun remplissage)
-  const legY = fy + 6.5;
+  // Vertically stacked 3-row legend (matching original form)
+  const legX = marginX + 125;
+  const legY = fy + 2.5;
   doc.setDrawColor(60, 60, 60);
   doc.setLineWidth(0.15);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(5.5);
 
   doc.setFillColor(200, 205, 212);
-  doc.rect(7, legY, 5, 2.6, 'FD');
-  doc.text('Zone réservée au DS', 13.5, legY + 2);
+  doc.rect(legX, legY, 7, 2.7, 'FD');
+  doc.text('Zone réservée au DS', legX + 9, legY + 2.1);
 
   doc.setFillColor(255, 255, 255);
-  doc.rect(48, legY, 5, 2.6, 'FD');
-  doc.text('Zone réservée à la FOSA', 54.5, legY + 2);
+  doc.rect(legX, legY + 3.4, 7, 2.7, 'FD');
+  doc.text('Zone réservée à la FOSA', legX + 9, legY + 5.5);
 
   doc.setFillColor(28, 32, 38);
-  doc.rect(92, legY, 5, 2.6, 'FD');
-  doc.text('Aucun remplissage', 98.5, legY + 2);
+  doc.rect(legX, legY + 6.8, 7, 2.7, 'FD');
+  doc.text('Aucun remplissage', legX + 9, legY + 8.9);
+
+  // Far-right signature & stamp block
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.8);
+  doc.text('Nom, Signature et Cachet /', pageW - marginX, fy + 4.5, { align: 'right' });
+  doc.text('Name, Signature and Stamp', pageW - marginX, fy + 7.8, { align: 'right' });
 
   const fileName = `MINSANTE_Semaine_${String(report.week).padStart(2, '0')}_${report.year}.pdf`;
   doc.save(fileName);
