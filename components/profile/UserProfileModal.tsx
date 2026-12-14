@@ -155,14 +155,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         const cSnap = await getCollectionCacheFirst('consultations');
         cSnap.forEach(d => {
           const c = d.data();
-          const isClotured =
-            c.isClotured === true ||
-            c.status === 'cloture' ||
-            c.status === 'CLOTURE' ||
-            c.status === 'completed' ||
-            c.status === 'TERMINEE' ||
-            c.status === 'FAIT';
-          if (!isClotured) return;
+          const st = String(c.status || '').toLowerCase();
+          if (st === 'cancelled' || st === 'annule' || st === 'annulé') return;
 
           const cDoctor = String(c.practitionerName || c.doctor || c.doctorName || '').toLowerCase().trim();
           const cEmail = String(c.doctorEmail || '').toLowerCase().trim();
@@ -170,21 +164,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
           if (
             cDocId === targetStaffId ||
-            (staffNameLower && cDoctor && cDoctor === staffNameLower) ||
+            (staffNameLower && cDoctor && (cDoctor === staffNameLower || cDoctor.includes(staffNameLower) || staffNameLower.includes(cDoctor))) ||
             (staffEmailLower && cEmail && cEmail === staffEmailLower)
           ) {
-            const fee = Number(c.fee || c.amount || c.cost || 15000);
+            const fee = Number(c.fee ?? c.amount ?? c.cost ?? 0);
             const rate = Number(c.quotePartRate) || defaultRate;
             const comm = Math.round((fee * rate) / 100);
-            const isPaid = c.paymentStatus === 'PAID' || c.paymentStatus === 'SOLDE';
+            const isPaid = c.paymentStatus === 'PAID' || c.paymentStatus === 'SOLDE' || st === 'cloture';
             acts.push({
               id: d.id,
               type: 'CONSULTATION',
-              typeLabel: c.specialty || c.type || 'Consultation Médicale',
+              typeLabel: c.specialty || c.service || c.type || 'Consultation Médicale',
               date: c.cloturedAt || c.createdAt || c.date || new Date().toISOString(),
               patientId: c.patientId || '',
               patientName: c.patientName || c.patient || 'Patient',
-              description: c.diagnosis || c.motif || 'Consultation clinique clôturée',
+              description: c.diagnosis || c.motif || 'Consultation médicale',
               amount: fee,
               commissionRate: rate,
               commissionAmount: comm,
@@ -240,16 +234,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         const prSnap = await getCollectionCacheFirst('payment_requests');
         prSnap.forEach(d => {
           const pr = d.data();
-          const isClotured =
-            pr.isClotured === true ||
-            pr.actStatus === 'cloture' ||
-            pr.actStatus === 'FAIT' ||
-            pr.actStatus === 'COMPLETED';
-          if (!isClotured) return;
+          const st = String(pr.status || '').toUpperCase();
+          if (st === 'CANCELLED' || st === 'ANNULE') return;
 
-          const prDoc = String(pr.practitionerName || pr.doctor || pr.doctorName || '').toLowerCase().trim();
-          const prDocId = String(pr.practitionerId || pr.doctorId || '').trim();
-          if (prDocId === targetStaffId || (staffNameLower && prDoc && prDoc === staffNameLower)) {
+          const prDoc = String(pr.practitionerName || pr.doctor || pr.doctorName || pr.requestedBy || '').toLowerCase().trim();
+          const prDocId = String(pr.practitionerId || pr.doctorId || pr.requestedById || '').trim();
+          if (prDocId === targetStaffId || (staffNameLower && prDoc && (prDoc === staffNameLower || prDoc.includes(staffNameLower) || staffNameLower.includes(prDoc)))) {
             const already = acts.some(
               a =>
                 a.id === d.id ||
