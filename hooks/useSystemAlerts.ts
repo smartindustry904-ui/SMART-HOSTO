@@ -294,7 +294,11 @@ export const useSystemAlerts = (user: User | null) => {
     // --- D. HOSPITALISATION & MATERNITE (Bed Shortage / Tension Hospitalière) ---
     if (beds.length > 0) {
       const totalBeds = beds.length;
-      const availableBeds = beds.filter(b => b.status === 'AVAILABLE' && !b.occupied).length;
+      const availableBeds = beds.filter(b => {
+        const st = String(b.status || '').toUpperCase().trim();
+        const isFreeStatus = st === 'LIBRE' || st === 'AVAILABLE' || st === 'FREE' || st === 'DISPONIBLE' || st === 'VACANT';
+        return isFreeStatus && !b.occupied && !b.patientId && !b.currentPatientId;
+      }).length;
       const occupiedBeds = totalBeds - availableBeds;
       const occupancyRate = Math.round((occupiedBeds / totalBeds) * 100);
       const availableRatio = availableBeds / totalBeds;
