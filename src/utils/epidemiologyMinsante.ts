@@ -1059,22 +1059,42 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 198;
-  const footerY = Math.min(finalY + 4, 206);
-  doc.setFontSize(6);
-  doc.setFont('helvetica', 'italic');
-  doc.text(
-    "* Maladie à notification immédiate / Immediate notifiable diseases   |   Aucun remplissage / Do not fill   |   Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area",
-    7,
-    footerY
-  );
+  const finalY = (doc as any).lastAutoTable?.finalY || 190;
+  const fy = Math.min(finalY + 3.5, 194);
+
+  doc.setFontSize(5.8);
+  doc.setFont('helvetica', 'bolditalic');
+  doc.text('* Maladie à notification immédiate / Immediate notifiable diseases', 7, fy);
+
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(5.8);
   doc.text(
-    `Statut : ${report.status} • Exporté via SmartHosto SIH`,
-    pageW - 7,
-    footerY,
-    { align: 'right' }
+    "Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area : ___________________",
+    7,
+    fy + 4.2
   );
+  doc.text('Date de Réception / Date of Reception : ___________________', 118, fy + 4.2);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nom, Signature et Cachet / Name, Signature and Stamp', 208, fy + 4.2);
+
+  // Official 3-box legend (Zone réservée au DS / Zone réservée à la FOSA / Aucun remplissage)
+  const legY = fy + 6.5;
+  doc.setDrawColor(60, 60, 60);
+  doc.setLineWidth(0.15);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(5.5);
+
+  doc.setFillColor(200, 205, 212);
+  doc.rect(7, legY, 5, 2.6, 'FD');
+  doc.text('Zone réservée au DS', 13.5, legY + 2);
+
+  doc.setFillColor(255, 255, 255);
+  doc.rect(48, legY, 5, 2.6, 'FD');
+  doc.text('Zone réservée à la FOSA', 54.5, legY + 2);
+
+  doc.setFillColor(28, 32, 38);
+  doc.rect(92, legY, 5, 2.6, 'FD');
+  doc.text('Aucun remplissage', 98.5, legY + 2);
 
   const fileName = `MINSANTE_Semaine_${String(report.week).padStart(2, '0')}_${report.year}.pdf`;
   doc.save(fileName);
