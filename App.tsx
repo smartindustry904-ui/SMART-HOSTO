@@ -105,7 +105,7 @@ const App: React.FC = () => {
   const [activeConsultationTab, setActiveConsultationTab] = useState<ConsultationSubMenu>('WAITING_ROOM');
   const [activeEmergencyTab, setActiveEmergencyTab] = useState<EmergencySubMenu>('patients');
   const [activeReceptionTab, setActiveReceptionTab] = useState<ReceptionSubMenu>('triage');
-  const [activeNurseTab, setActiveNurseTab] = useState<NurseSubMenu>('soins');
+  const [activeNurseTab, setActiveNurseTab] = useState<NurseSubMenu>('triage');
   const [activeCashierTab, setActiveCashierTab] = useState<CashierSubMenu>('pending');
   const [activeLabTab, setActiveLabTab] = useState<LabSubMenu>('demandes');
   const [activeInpatientTab, setActiveInpatientTab] = useState<InpatientSubMenu>('beds');

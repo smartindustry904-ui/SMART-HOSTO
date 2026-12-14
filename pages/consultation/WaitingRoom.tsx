@@ -40,6 +40,7 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [selectedAppointmentTrace, setSelectedAppointmentTrace] = useState<any | null>(null);
+  const [triageBypassPatient, setTriageBypassPatient] = useState<any | null>(null);
 
   const checkPatientIsPaid = (patient: any): boolean => {
     if (!patient) return false;
@@ -312,8 +313,32 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
                             </div>
                           </div>
                           
-                          {/* Financial Gatekeeper: Disabled if unpaid, unless Emergency (Critique/Urgent) */}
-                          {isPaid ? (
+                          {/* Triage Pending Notice & Doctor Bypass */}
+                          {p.status === 'waiting_triage' ? (
+                            <div className="space-y-2">
+                              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300/80 text-amber-900 flex items-start gap-2">
+                                <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                                <div className="text-[10.5px] leading-snug">
+                                  <p className="font-black uppercase tracking-wide text-amber-800">
+                                    En attente de Triage (Soins Infirmiers)
+                                  </p>
+                                  <p className="font-medium text-amber-800/90 mt-0.5">
+                                    Les paramètres vitaux (constantes) doivent être pris en Soins Infirmiers avant la consultation.
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setTriageBypassPatient(p)}
+                                className="w-full bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-2xl font-black text-[11px] uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                                title="Bypass Triage : prendre en charge directement et saisir les constantes vous-même"
+                              >
+                                <Zap size={13} />
+                                <span>Bypass Triage — Prendre en charge</span>
+                                <ChevronRight size={14} />
+                              </button>
+                            </div>
+                          ) : isPaid ? (
                             <button 
                               onClick={() => onStartConsultation(p)}
                               className="w-full bg-slate-900 text-white px-4 py-3 rounded-2xl font-black text-xs uppercase tracking-wider hover:bg-blue-600 transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-blue-600/25 cursor-pointer"
@@ -861,6 +886,53 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
             >
               Fermer
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Doctor Triage Bypass Confirmation Modal */}
+      {triageBypassPatient && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl border border-amber-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle size={22} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-slate-900">
+                  Patient en attente de Triage
+                </h3>
+                <p className="text-xs font-bold text-amber-700 mt-0.5 truncate">
+                  {triageBypassPatient.lastName} {triageBypassPatient.firstName} ({triageBypassPatient.id})
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed font-medium">
+              Les paramètres vitaux (constantes) de ce patient n&apos;ont pas encore été pris en <strong>Soins Infirmiers</strong>. Souhaitez-vous <strong>contourner le triage (Bypass)</strong> pour le prendre en charge immédiatement et saisir ses constantes vous-même en consultation ?
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setTriageBypassPatient(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-100 cursor-pointer"
+              >
+                Attendre le Triage
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = triageBypassPatient;
+                  setTriageBypassPatient(null);
+                  onStartConsultation({ ...target, triageBypassedByDoctor: true });
+                }}
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Zap size={13} />
+                Confirmer le Bypass
+              </button>
+            </div>
           </div>
         </div>
       )}

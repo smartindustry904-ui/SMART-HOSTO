@@ -2791,9 +2791,14 @@ const Consultation: React.FC<ConsultationProps> = ({
       return p.status === 'waiting' && caisseCleared;
     }
 
-    // Patients waiting for doctor consultation must have finished nurse triage (status === 'waiting')
-    // Patients with status === 'waiting_triage' are currently at Soins Infirmiers (Nurse Triage)
-    return p.status === 'waiting';
+    // Show both triaged patients ready for consultation (status === 'waiting')
+    // AND patients currently waiting for vitals in Soins Infirmiers (status === 'waiting_triage')
+    // so doctors can see them with a clear triage-pending alert and optionally bypass triage.
+    return p.status === 'waiting' || p.status === 'waiting_triage';
+  }).sort((a: any, b: any) => {
+    const aTriage = a.status === 'waiting_triage' ? 1 : 0;
+    const bTriage = b.status === 'waiting_triage' ? 1 : 0;
+    return aTriage - bTriage;
   });
 
   // Strict Patient Atomicity: exclude patients currently occupying an active Hospitalisation bed
