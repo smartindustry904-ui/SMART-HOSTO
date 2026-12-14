@@ -1,0 +1,960 @@
+import { collection, getDocs } from 'firebase/firestore';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { db } from '../firebase';
+import { belongsToTenant } from './tenant';
+
+export type MinsanteColKey =
+  | 's_0_14_m'
+  | 's_0_14_f'
+  | 's_15_24_m'
+  | 's_15_24_f'
+  | 's_25_64_m'
+  | 's_25_64_f'
+  | 's_64p_m'
+  | 's_64p_f'
+  | 'd_0_14_m'
+  | 'd_0_14_f'
+  | 'd_15_24_m'
+  | 'd_15_24_f'
+  | 'd_25_64_m'
+  | 'd_25_64_f'
+  | 'd_65p_m'
+  | 'd_65p_f'
+  | 'samplesCollected'
+  | 'confirmedCases';
+
+export const MINSANTE_COL_KEYS: MinsanteColKey[] = [
+  's_0_14_m',
+  's_0_14_f',
+  's_15_24_m',
+  's_15_24_f',
+  's_25_64_m',
+  's_25_64_f',
+  's_64p_m',
+  's_64p_f',
+  'd_0_14_m',
+  'd_0_14_f',
+  'd_15_24_m',
+  'd_15_24_f',
+  'd_25_64_m',
+  'd_25_64_f',
+  'd_65p_m',
+  'd_65p_f',
+  'samplesCollected',
+  'confirmedCases',
+];
+
+export type MinsanteRowValues = Record<MinsanteColKey, number>;
+
+export interface MinsanteRowDef {
+  num: number;
+  code: string;
+  labelFr: string;
+  labelEn: string;
+  immediateNotifiable?: boolean;
+  keywords: string[];
+  shadedCols: MinsanteColKey[];
+}
+
+export interface MinsanteFacilityMeta {
+  region: string;
+  districtSante: string;
+  aireSante: string;
+  formationSanitaire: string;
+}
+
+export interface MinsanteWeeklyReport {
+  id: string;
+  hospital_id: string;
+  year: number;
+  week: number;
+  startDate: string; // YYYY-MM-DD (Monday)
+  endDate: string;   // YYYY-MM-DD (Sunday)
+  meta: MinsanteFacilityMeta;
+  rows: Record<number, MinsanteRowValues>;
+  otherEventNote?: string;
+  status: 'BROUILLON' | 'VALIDE';
+  validatedBy?: string;
+  validatedAt?: string;
+  updatedAt: string;
+}
+
+const ALL_SUSPECT_COLS: MinsanteColKey[] = [
+  's_0_14_m',
+  's_0_14_f',
+  's_15_24_m',
+  's_15_24_f',
+  's_25_64_m',
+  's_25_64_f',
+  's_64p_m',
+  's_64p_f',
+];
+
+const ALL_DEATH_COLS: MinsanteColKey[] = [
+  'd_0_14_m',
+  'd_0_14_f',
+  'd_15_24_m',
+  'd_15_24_f',
+  'd_25_64_m',
+  'd_25_64_f',
+  'd_65p_m',
+  'd_65p_f',
+];
+
+const LAB_COLS: MinsanteColKey[] = ['samplesCollected', 'confirmedCases'];
+
+export const MINSANTE_ROWS: MinsanteRowDef[] = [
+  {
+    num: 1,
+    code: 'CHIKUNGUNYA',
+    labelFr: 'Chikungunya*',
+    labelEn: 'Chikungunya*',
+    immediateNotifiable: true,
+    keywords: ['chikungunya'],
+    shadedCols: [],
+  },
+  {
+    num: 2,
+    code: 'CHOLERA',
+    labelFr: 'Choléra*',
+    labelEn: 'Cholera*',
+    immediateNotifiable: true,
+    keywords: ['cholera', 'choléra', 'vibrio'],
+    shadedCols: [],
+  },
+  {
+    num: 3,
+    code: 'DENGUE',
+    labelFr: 'Dengue*',
+    labelEn: 'Dengue Fever*',
+    immediateNotifiable: true,
+    keywords: ['dengue'],
+    shadedCols: [],
+  },
+  {
+    num: 4,
+    code: 'DIARRHEE_DESHYDRATATION_LT5',
+    labelFr: 'Diarrhée avec déshydratation chez les enfants de moins de cinq ans',
+    labelEn: 'Diarrhea with dehydration in children under five years of age',
+    keywords: ['diarrhée avec déshydratation', 'diarrhee avec deshydratation', 'deshydratation', 'déshydratation', 'gastro-enterite deshydratation'],
+    shadedCols: [],
+  },
+  {
+    num: 5,
+    code: 'DIARRHEE_SANGLANTE',
+    labelFr: 'Diarrhée sanglante (shigellose)',
+    labelEn: 'Bloody diarrhea (shigellosis)',
+    keywords: ['diarrhée sanglante', 'diarrhee sanglante', 'shigellose', 'dysenterie', 'shigella'],
+    shadedCols: [],
+  },
+  {
+    num: 6,
+    code: 'DRACUNCULOSE',
+    labelFr: 'Dracunculose* (Ver de Guinée)',
+    labelEn: 'Dracunculiasis* (Guinea worm)',
+    immediateNotifiable: true,
+    keywords: ['dracunculose', 'ver de guinee', 'ver de guinée', 'dracunculus'],
+    shadedCols: [],
+  },
+  {
+    num: 7,
+    code: 'DIPHTERIE',
+    labelFr: 'Diphtérie*',
+    labelEn: 'Diphtheria*',
+    immediateNotifiable: true,
+    keywords: ['diphtérie', 'diphterie', 'diphtheria'],
+    shadedCols: [],
+  },
+  {
+    num: 8,
+    code: 'ANTHRAX',
+    labelFr: 'Fièvre Charbonneuse* (Anthrax)',
+    labelEn: 'Anthrax*',
+    immediateNotifiable: true,
+    keywords: ['charbonneuse', 'anthrax', 'charbon'],
+    shadedCols: [],
+  },
+  {
+    num: 9,
+    code: 'FHV',
+    labelFr: 'Fièvre hémorragique virale* (Ebola, Marburg, Vallée du Rift, Lassa, Crimée-Congo)',
+    labelEn: 'Viral hemorrhagic fever*',
+    immediateNotifiable: true,
+    keywords: ['hémorragique', 'hemorragique', 'ebola', 'marburg', 'lassa', 'rift', 'crimee-congo'],
+    shadedCols: [],
+  },
+  {
+    num: 10,
+    code: 'FIEVRE_JAUNE',
+    labelFr: 'Fièvre Jaune*',
+    labelEn: 'Yellow Fever*',
+    immediateNotifiable: true,
+    keywords: ['fièvre jaune', 'fievre jaune', 'yellow fever', 'amaril'],
+    shadedCols: [],
+  },
+  {
+    num: 11,
+    code: 'FIEVRE_TYPHOIDE',
+    labelFr: 'Fièvre Typhoïde',
+    labelEn: 'Typhoid Fever',
+    keywords: ['typhoïde', 'typhoide', 'salmonella', 'widal', 'typhoid'],
+    shadedCols: [],
+  },
+  {
+    num: 12,
+    code: 'MENINGITE',
+    labelFr: 'Méningite',
+    labelEn: 'Meningitis',
+    keywords: ['méningite', 'meningite', 'meningitis', 'meningocoque'],
+    shadedCols: [],
+  },
+  {
+    num: 13,
+    code: 'MORSURE_CHIEN',
+    labelFr: 'Morsure de chien',
+    labelEn: 'Dog bite',
+    keywords: ['morsure de chien', 'morsure chien', 'dog bite'],
+    shadedCols: [],
+  },
+  {
+    num: 14,
+    code: 'RAGE',
+    labelFr: 'Rage*',
+    labelEn: 'Rabies*',
+    immediateNotifiable: true,
+    keywords: ['rage', 'rabies'],
+    shadedCols: [],
+  },
+  {
+    num: 15,
+    code: 'MORSURE_SERPENT',
+    labelFr: 'Morsure de serpent',
+    labelEn: 'Snake bite',
+    keywords: ['morsure de serpent', 'morsure serpent', 'serpent', 'snake bite'],
+    shadedCols: [],
+  },
+  {
+    num: 16,
+    code: 'ENVENIMATION',
+    labelFr: 'Envenimation',
+    labelEn: 'Envenimation',
+    keywords: ['envenimation', 'venin', 'piqûre scorpion', 'piqure scorpion'],
+    shadedCols: [],
+  },
+  {
+    num: 17,
+    code: 'PALUDISME',
+    labelFr: 'Paludisme',
+    labelEn: 'Malaria',
+    keywords: ['paludisme', 'palu', 'malaria', 'plasmodium', 'accès palustre', 'acces palustre', 'tdr palu', 'goutte épaisse', 'goutte epaisse'],
+    shadedCols: [],
+  },
+  {
+    num: 18,
+    code: 'PFA',
+    labelFr: 'Paralysie Flasque Aiguë* (PFA)',
+    labelEn: 'Acute Flaccid Paralysis*',
+    immediateNotifiable: true,
+    keywords: ['paralysie flasque', 'pfa', 'polio', 'poliomyélite', 'poliomyelite'],
+    shadedCols: [],
+  },
+  {
+    num: 19,
+    code: 'PESTE',
+    labelFr: 'Peste*',
+    labelEn: 'Plague*',
+    immediateNotifiable: true,
+    keywords: ['peste', 'plague', 'yersinia pestis'],
+    shadedCols: [],
+  },
+  {
+    num: 20,
+    code: 'ROUGEOLE',
+    labelFr: 'Rougeole*',
+    labelEn: 'Measles*',
+    immediateNotifiable: true,
+    keywords: ['rougeole', 'measles', 'morbille'],
+    shadedCols: [],
+  },
+  {
+    num: 21,
+    code: 'SRAS_IRAS',
+    labelFr: 'SRAS/IRAS* (Autre que COVID-19)',
+    labelEn: 'SARS / SARI* (Other than COVID-19)',
+    immediateNotifiable: true,
+    keywords: ['sras', 'iras', 'sars', 'sari', 'détresse respiratoire aiguë sévère'],
+    shadedCols: [],
+  },
+  {
+    num: 22,
+    code: 'COVID19',
+    labelFr: 'COVID-19* (Cas confirmé)',
+    labelEn: 'COVID-19* (Confirmed case)',
+    immediateNotifiable: true,
+    keywords: ['covid', 'sars-cov-2', 'coronavirus'],
+    shadedCols: [],
+  },
+  {
+    num: 23,
+    code: 'SYNDROME_GRIPPAL_IRA',
+    labelFr: 'Syndrome grippal / IRA (Infection Respiratoire Aiguë)',
+    labelEn: 'Flu-like syndrome/ARI (Acute Respiratory Infection)',
+    keywords: ['syndrome grippal', 'grippe', 'ira', 'infection respiratoire', 'rhinopharyngite', 'bronchite aiguë', 'pneumopathie'],
+    shadedCols: [],
+  },
+  {
+    num: 24,
+    code: 'TETANOS_NEONATAL',
+    labelFr: 'Tétanos Néonatal* (TNN)',
+    labelEn: 'Neonatal Tetanus* (NNT)',
+    immediateNotifiable: true,
+    keywords: ['tétanos néonatal', 'tetanos neonatal', 'tnn', 'nnt'],
+    shadedCols: [],
+  },
+  {
+    num: 25,
+    code: 'MPOX',
+    labelFr: 'Variole du Singe* / Mpox*',
+    labelEn: 'Monkey Pox*',
+    immediateNotifiable: true,
+    keywords: ['variole du singe', 'mpox', 'monkeypox', 'monkey pox'],
+    shadedCols: [],
+  },
+  {
+    num: 26,
+    code: 'VARIOLE',
+    labelFr: 'Variole*',
+    labelEn: 'Smallpox*',
+    immediateNotifiable: true,
+    keywords: ['variole', 'smallpox'],
+    shadedCols: [],
+  },
+  {
+    num: 27,
+    code: 'ACCOUCHEMENT_ASSISTE',
+    labelFr: 'Accouchement assisté',
+    labelEn: 'Assisted delivery',
+    keywords: ['accouchement assisté', 'accouchement assiste', 'accouchement', 'delivrance', 'délivrance', 'césarienne', 'cesarienne'],
+    shadedCols: [...ALL_DEATH_COLS, ...LAB_COLS],
+  },
+  {
+    num: 28,
+    code: 'NAISSANCE_VIVANTE',
+    labelFr: 'Naissance vivante',
+    labelEn: 'Live Birth',
+    keywords: ['naissance vivante', 'nouveau-né vivant', 'live birth'],
+    shadedCols: [
+      's_15_24_m',
+      's_15_24_f',
+      's_25_64_m',
+      's_25_64_f',
+      's_64p_m',
+      's_64p_f',
+      ...ALL_DEATH_COLS,
+      ...LAB_COLS,
+    ],
+  },
+  {
+    num: 29,
+    code: 'DECES_MATERNEL',
+    labelFr: 'Décès maternel',
+    labelEn: 'Maternal death',
+    keywords: ['décès maternel', 'deces maternel', 'maternal death'],
+    shadedCols: [...ALL_SUSPECT_COLS, 'd_0_14_m', 'd_15_24_m', 'd_25_64_m', 'd_65p_m', ...LAB_COLS],
+  },
+  {
+    num: 30,
+    code: 'MORTINAISSANCE',
+    labelFr: 'Mortinaissance',
+    labelEn: 'Stillbirth',
+    keywords: ['mortinaissance', 'mort-né', 'mort ne', 'stillbirth'],
+    shadedCols: [
+      ...ALL_SUSPECT_COLS,
+      'd_15_24_m',
+      'd_15_24_f',
+      'd_25_64_m',
+      'd_25_64_f',
+      'd_65p_m',
+      'd_65p_f',
+      ...LAB_COLS,
+    ],
+  },
+  {
+    num: 31,
+    code: 'DECES_NEONATAL_PRECOCE',
+    labelFr: 'Décès Néonatal précoce',
+    labelEn: 'Early neonatal death',
+    keywords: ['décès néonatal précoce', 'deces neonatal precoce', 'early neonatal death'],
+    shadedCols: [
+      ...ALL_SUSPECT_COLS,
+      'd_15_24_m',
+      'd_15_24_f',
+      'd_25_64_m',
+      'd_25_64_f',
+      'd_65p_m',
+      'd_65p_f',
+      ...LAB_COLS,
+    ],
+  },
+  {
+    num: 32,
+    code: 'DECES_NEONATAL_TARDIF',
+    labelFr: 'Décès Néonatal tardif',
+    labelEn: 'Late neonatal death',
+    keywords: ['décès néonatal tardif', 'deces neonatal tardif', 'late neonatal death'],
+    shadedCols: [
+      ...ALL_SUSPECT_COLS,
+      'd_15_24_m',
+      'd_15_24_f',
+      'd_25_64_m',
+      'd_25_64_f',
+      'd_65p_m',
+      'd_65p_f',
+      ...LAB_COLS,
+    ],
+  },
+  {
+    num: 33,
+    code: 'AUTRES_EVENEMENTS',
+    labelFr: 'Autres événements (spécifier)',
+    labelEn: 'Other events (specify)',
+    keywords: [],
+    shadedCols: [...ALL_SUSPECT_COLS, 'd_0_14_m', 'd_0_14_f', 'd_15_24_m', 'd_15_24_f', 'd_25_64_m', 'd_25_64_f', 'd_65p_m', 'd_65p_f', 'samplesCollected'],
+  },
+];
+
+export function createEmptyMinsanteRow(): MinsanteRowValues {
+  return {
+    s_0_14_m: 0,
+    s_0_14_f: 0,
+    s_15_24_m: 0,
+    s_15_24_f: 0,
+    s_25_64_m: 0,
+    s_25_64_f: 0,
+    s_64p_m: 0,
+    s_64p_f: 0,
+    d_0_14_m: 0,
+    d_0_14_f: 0,
+    d_15_24_m: 0,
+    d_15_24_f: 0,
+    d_25_64_m: 0,
+    d_25_64_f: 0,
+    d_65p_m: 0,
+    d_65p_f: 0,
+    samplesCollected: 0,
+    confirmedCases: 0,
+  };
+}
+
+export function createEmptyMinsanteGrid(): Record<number, MinsanteRowValues> {
+  const grid: Record<number, MinsanteRowValues> = {};
+  for (const row of MINSANTE_ROWS) {
+    grid[row.num] = createEmptyMinsanteRow();
+  }
+  return grid;
+}
+
+/** ISO 8601 epidemiological week (Monday–Sunday) helpers */
+export function getIsoWeekNumber(date: Date): { year: number; week: number } {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return { year: d.getUTCFullYear(), week };
+}
+
+export function getEpiWeekBounds(year: number, week: number): { startDate: string; endDate: string } {
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const mondayWeek1 = new Date(jan4.getTime() - (jan4Day - 1) * 86400000);
+  const start = new Date(mondayWeek1.getTime() + (week - 1) * 7 * 86400000);
+  const end = new Date(start.getTime() + 6 * 86400000);
+  return {
+    startDate: start.toISOString().slice(0, 10),
+    endDate: end.toISOString().slice(0, 10),
+  };
+}
+
+export function formatFrDate(isoDate: string): string {
+  if (!isoDate || isoDate.length < 10) return isoDate || '';
+  const [y, m, d] = isoDate.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function normalizeText(str: any): string {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function extractDateIso(record: any): string {
+  const raw =
+    record?.date_consultation ||
+    record?.date_admission ||
+    record?.date ||
+    record?.created_at ||
+    record?.createdAt ||
+    record?.timestamp ||
+    '';
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw.slice(0, 10);
+  if (typeof raw?.toDate === 'function') return raw.toDate().toISOString().slice(0, 10);
+  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+  return '';
+}
+
+function computePatientAge(patient: any, fallbackRecord?: any): number | null {
+  const dob =
+    patient?.date_naissance ||
+    patient?.dateNaissance ||
+    patient?.birthDate ||
+    fallbackRecord?.patient_dob ||
+    '';
+  if (dob && typeof dob === 'string' && dob.length >= 4) {
+    const birthYear = parseInt(dob.slice(0, 4), 10);
+    if (!isNaN(birthYear) && birthYear > 1900 && birthYear <= new Date().getFullYear()) {
+      const parsed = new Date(dob);
+      if (!isNaN(parsed.getTime())) {
+        const now = new Date();
+        let age = now.getFullYear() - parsed.getFullYear();
+        const m = now.getMonth() - parsed.getMonth();
+        if (m < 0 || (m === 0 && now.getDate() < parsed.getDate())) age--;
+        return Math.max(0, age);
+      }
+      return Math.max(0, new Date().getFullYear() - birthYear);
+    }
+  }
+  const rawAge = patient?.age ?? fallbackRecord?.age ?? fallbackRecord?.patient_age;
+  if (rawAge !== undefined && rawAge !== null && rawAge !== '') {
+    const n = parseFloat(String(rawAge));
+    if (!isNaN(n)) return Math.max(0, n);
+  }
+  return null;
+}
+
+function resolveSex(patient: any, fallbackRecord?: any): 'm' | 'f' {
+  const s = normalizeText(patient?.sexe || patient?.sex || patient?.gender || fallbackRecord?.sexe || fallbackRecord?.gender);
+  if (s.startsWith('f') || s.includes('fem') || s.includes('wom')) return 'f';
+  return 'm';
+}
+
+function resolveSuspectCol(age: number | null, sex: 'm' | 'f'): MinsanteColKey {
+  if (age === null || age <= 14) return sex === 'f' ? 's_0_14_f' : 's_0_14_m';
+  if (age <= 24) return sex === 'f' ? 's_15_24_f' : 's_15_24_m';
+  if (age <= 63) return sex === 'f' ? 's_25_64_f' : 's_25_64_m';
+  return sex === 'f' ? 's_64p_f' : 's_64p_m';
+}
+
+function resolveDeathCol(age: number | null, sex: 'm' | 'f'): MinsanteColKey {
+  if (age === null || age <= 14) return sex === 'f' ? 'd_0_14_f' : 'd_0_14_m';
+  if (age <= 24) return sex === 'f' ? 'd_15_24_f' : 'd_15_24_m';
+  if (age <= 64) return sex === 'f' ? 'd_25_64_f' : 'd_25_64_m';
+  return sex === 'f' ? 'd_65p_f' : 'd_65p_m';
+}
+
+function matchDiseaseRows(text: string, age: number | null): number[] {
+  const norm = normalizeText(text);
+  if (!norm) return [];
+  const matched: number[] = [];
+
+  for (const row of MINSANTE_ROWS) {
+    if (row.num >= 27) continue; // maternal/birth events handled separately
+    if (row.num === 4) {
+      // Diarrhea with dehydration < 5 years
+      if (
+        (norm.includes('diarrh') && norm.includes('deshydrat')) &&
+        (age === null || age < 5)
+      ) {
+        matched.push(4);
+      }
+      continue;
+    }
+    if (row.num === 26 && norm.includes('variole du singe')) continue; // don't match smallpox on mpox
+    if (row.num === 10 && norm.includes('fievre typhoide')) continue;
+    for (const kw of row.keywords) {
+      if (norm.includes(normalizeText(kw))) {
+        matched.push(row.num);
+        break;
+      }
+    }
+  }
+  return matched;
+}
+
+export async function computeMinsanteWeeklyData(
+  tenantId: string,
+  startDate: string,
+  endDate: string
+): Promise<{ rows: Record<number, MinsanteRowValues>; matchedCount: number }> {
+  const grid = createEmptyMinsanteGrid();
+  let matchedCount = 0;
+
+  const [
+    patientsSnap,
+    consultSnap,
+    emergSnap,
+    inpatientSnap,
+    maternitySnap,
+    labReqSnap,
+    labResSnap,
+  ] = await Promise.all([
+    getDocs(collection(db, 'patients')),
+    getDocs(collection(db, 'consultations')),
+    getDocs(collection(db, 'emergency_admissions')),
+    getDocs(collection(db, 'inpatient_records')),
+    getDocs(collection(db, 'maternity_records')),
+    getDocs(collection(db, 'lab_requests')),
+    getDocs(collection(db, 'lab_results')),
+  ]);
+
+  const patientMap = new Map<string, any>();
+  patientsSnap.docs.forEach((d) => {
+    const data = d.data();
+    if (belongsToTenant(data, tenantId)) {
+      patientMap.set(d.id, { id: d.id, ...data });
+      if (data.patient_id) patientMap.set(String(data.patient_id), { id: d.id, ...data });
+      if (data.numero_dme) patientMap.set(String(data.numero_dme), { id: d.id, ...data });
+    }
+  });
+
+  const inWeek = (rec: any): boolean => {
+    const dt = extractDateIso(rec);
+    return Boolean(dt && dt >= startDate && dt <= endDate);
+  };
+
+  const seenSuspectKeys = new Set<string>();
+
+  const processClinicalRecord = (rec: any, sourceId: string, isDeathHint = false) => {
+    if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
+    const p = patientMap.get(String(rec.patient_id || rec.patientId || '')) || {};
+    const age = computePatientAge(p, rec);
+    const sex = resolveSex(p, rec);
+    const text = [
+      rec.diagnostic,
+      rec.diagnostic_principal,
+      rec.diagnosis,
+      rec.conclusion,
+      rec.motif,
+      rec.observations,
+      rec.notes,
+      rec.issue,
+      rec.statut_sortie,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const isDeath =
+      isDeathHint ||
+      normalizeText(rec.issue || rec.statut_sortie || rec.sortie || rec.outcome).includes('deces') ||
+      normalizeText(rec.issue || rec.statut_sortie || rec.sortie || rec.outcome).includes('decede');
+
+    const rowNums = matchDiseaseRows(text, age);
+    for (const rNum of rowNums) {
+      const dedupKey = `${rNum}_${rec.visite_id || rec.patient_id || sourceId}_${isDeath ? 'D' : 'S'}`;
+      if (seenSuspectKeys.has(dedupKey)) continue;
+      seenSuspectKeys.add(dedupKey);
+
+      const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
+      if (!rowDef) continue;
+
+      if (isDeath) {
+        const dCol = resolveDeathCol(age, sex);
+        if (!rowDef.shadedCols.includes(dCol)) {
+          grid[rNum][dCol] += 1;
+          matchedCount += 1;
+        }
+      } else {
+        const sCol = resolveSuspectCol(age, sex);
+        if (!rowDef.shadedCols.includes(sCol)) {
+          grid[rNum][sCol] += 1;
+          matchedCount += 1;
+        }
+      }
+    }
+  };
+
+  consultSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
+  emergSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
+  inpatientSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
+
+  // Maternity deliveries & births & maternal/neonatal deaths
+  maternitySnap.docs.forEach((d) => {
+    const rec = d.data();
+    if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
+    const p = patientMap.get(String(rec.patient_id || rec.patientId || '')) || {};
+    const age = computePatientAge(p, rec);
+    const txt = normalizeText(
+      [rec.type_accouchement, rec.mode_accouchement, rec.issue_mere, rec.issue_bebe, rec.statut, rec.diagnostic, rec.notes]
+        .filter(Boolean)
+        .join(' ')
+    );
+
+    // Row 27: Assisted delivery
+    if (
+      txt.includes('accouchement') ||
+      txt.includes('cesarienne') ||
+      txt.includes('eutocique') ||
+      txt.includes('dystocique') ||
+      rec.accouchement_assiste === true
+    ) {
+      const sCol = resolveSuspectCol(age, 'f');
+      if (!MINSANTE_ROWS[26].shadedCols.includes(sCol)) {
+        grid[27][sCol] += 1;
+        matchedCount += 1;
+      }
+    }
+
+    // Row 28: Live birth
+    if (txt.includes('naissance vivante') || txt.includes('vivant') || rec.naissance_vivante === true) {
+      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex).startsWith('f') ? 's_0_14_f' : 's_0_14_m';
+      grid[28][babySex] += 1;
+      matchedCount += 1;
+    }
+
+    // Row 29: Maternal death
+    if (txt.includes('deces maternel') || (txt.includes('decede') && txt.includes('mere'))) {
+      const dCol = resolveDeathCol(age ?? 25, 'f');
+      if (!MINSANTE_ROWS[28].shadedCols.includes(dCol)) {
+        grid[29][dCol] += 1;
+        matchedCount += 1;
+      }
+    }
+
+    // Row 30: Stillbirth
+    if (txt.includes('mort-ne') || txt.includes('mort ne') || txt.includes('mortinaissance')) {
+      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex).startsWith('f') ? 'd_0_14_f' : 'd_0_14_m';
+      grid[30][babySex] += 1;
+      matchedCount += 1;
+    }
+
+    // Row 31/32: Neonatal deaths
+    if (txt.includes('neonatal precoce')) {
+      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex).startsWith('f') ? 'd_0_14_f' : 'd_0_14_m';
+      grid[31][babySex] += 1;
+      matchedCount += 1;
+    } else if (txt.includes('neonatal tardif')) {
+      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex).startsWith('f') ? 'd_0_14_f' : 'd_0_14_m';
+      grid[32][babySex] += 1;
+      matchedCount += 1;
+    }
+  });
+
+  // Lab requests (samplesCollected) & lab_results (confirmedCases)
+  labReqSnap.docs.forEach((d) => {
+    const rec = d.data();
+    if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
+    const status = normalizeText(rec.statut || rec.status);
+    if (status === 'annule') return;
+    const examName = [rec.examen_nom, rec.nom, rec.test_name, rec.designation, ...(Array.isArray(rec.examens) ? rec.examens.map((e: any) => e.nom || e) : [])]
+      .filter(Boolean)
+      .join(' ');
+    const matched = matchDiseaseRows(examName, null);
+    for (const rNum of matched) {
+      const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
+      if (rowDef && !rowDef.shadedCols.includes('samplesCollected')) {
+        grid[rNum].samplesCollected += 1;
+        matchedCount += 1;
+      }
+    }
+  });
+
+  labResSnap.docs.forEach((d) => {
+    const rec = d.data();
+    if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
+    const resultStr = normalizeText([rec.conclusion, rec.resultat, rec.interpretation, JSON.stringify(rec.parametres || '')].join(' '));
+    const isPositive =
+      resultStr.includes('positif') ||
+      resultStr.includes('positive') ||
+      resultStr.includes('confirme') ||
+      resultStr.includes('detecte');
+    if (!isPositive) return;
+
+    const examName = [rec.examen_nom, rec.nom, rec.test_name, rec.conclusion].filter(Boolean).join(' ');
+    const matched = matchDiseaseRows(examName, null);
+    for (const rNum of matched) {
+      const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
+      if (rowDef && !rowDef.shadedCols.includes('confirmedCases')) {
+        grid[rNum].confirmedCases += 1;
+        matchedCount += 1;
+      }
+    }
+  });
+
+  return { rows: grid, matchedCount };
+}
+
+export function exportMinsantePdf(report: MinsanteWeeklyReport) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth(); // 297mm
+
+  // Header Republic of Cameroon
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('REPUBLIQUE DU CAMEROUN', 14, 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.text('MINISTERE DE LA SANTE PUBLIQUE', 14, 15);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('REPUBLIC OF CAMEROON', pageW - 14, 11, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.text('MINISTRY OF PUBLIC HEALTH', pageW - 14, 15, { align: 'right' });
+
+  // Title Banner
+  doc.setFillColor(235, 238, 243);
+  doc.rect(14, 18, pageW - 28, 12, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text(
+    'FICHE DE NOTIFICATION HEBDOMADAIRE DES MALADIES A POTENTIEL EPIDEMIQUE, AFFECTIONS PRIORITAIRES ET AUTRES EVENEMENTS DE SANTE PUBLIQUE',
+    pageW / 2,
+    22.5,
+    { align: 'center' }
+  );
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7.5);
+  doc.text(
+    'FORM FOR WEEKLY NOTIFICATION OF SURVEILLANCE OF EPIDEMIC PRONE DISEASES, PRIORITY CONDITIONS AND OTHER PUBLIC HEALTH EVENTS',
+    pageW / 2,
+    27,
+    { align: 'center' }
+  );
+
+  // Facility Metadata Box Grid
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  const metaY = 33;
+  doc.text(`Région / Region: ${report.meta.region || '____________________'}`, 14, metaY + 3);
+  doc.text(`District Santé / Health District: ${report.meta.districtSante || '____________________'}`, 95, metaY + 3);
+  doc.text(`Aire de Santé / Health Area: ${report.meta.aireSante || '____________________'}`, 190, metaY + 3);
+
+  doc.text(`Formation Sanitaire / Health Unit: ${report.meta.formationSanitaire || '______________________________'}`, 14, metaY + 8.5);
+  doc.text(`Année / Year: ${report.year}`, 140, metaY + 8.5);
+  doc.text(`Semaine Épidémiologique: S${String(report.week).padStart(2, '0')}`, 175, metaY + 8.5);
+  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 225, metaY + 8.5);
+
+  const head = [
+    [
+      { content: 'N°', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'MALADIES / EVENEMENTS', rowSpan: 3, styles: { halign: 'left', valign: 'middle' } },
+      { content: 'CAS SUSPECTS / SUSPECT CASES', colSpan: 8, styles: { halign: 'center' } },
+      { content: 'DECES / DEATHS', colSpan: 8, styles: { halign: 'center' } },
+      { content: 'ECHANTILLONS PRELEVES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'CAS CONFIRMES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+    ],
+    [
+      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '64+', colSpan: 2, styles: { halign: 'center' } },
+      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '65+', colSpan: 2, styles: { halign: 'center' } },
+    ],
+    ['M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F'].map((l) => ({
+      content: l,
+      styles: { halign: 'center' as const },
+    })),
+  ];
+
+  const body = MINSANTE_ROWS.map((rowDef) => {
+    const vals = report.rows[rowDef.num] || createEmptyMinsanteRow();
+    const label =
+      rowDef.num === 33 && report.otherEventNote
+        ? `${rowDef.labelFr} (${report.otherEventNote})`
+        : `${rowDef.labelFr} / ${rowDef.labelEn}`;
+    return [
+      String(rowDef.num),
+      label,
+      ...MINSANTE_COL_KEYS.map((colKey) => {
+        if (rowDef.shadedCols.includes(colKey)) return '';
+        return String(vals[colKey] ?? 0);
+      }),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: 45,
+    head: head as any,
+    body,
+    theme: 'grid',
+    margin: { left: 10, right: 10, bottom: 14 },
+    styles: {
+      fontSize: 5.5,
+      cellPadding: 0.9,
+      lineColor: [90, 90, 90],
+      lineWidth: 0.15,
+      textColor: [20, 20, 20],
+      halign: 'center',
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: [226, 232, 240],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      fontSize: 5.5,
+    },
+    columnStyles: {
+      0: { cellWidth: 6.5, halign: 'center' },
+      1: { cellWidth: 68, halign: 'left', fontSize: 5.2 },
+      18: { cellWidth: 16 },
+      19: { cellWidth: 15 },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index >= 2) {
+        const rowDef = MINSANTE_ROWS[data.row.index];
+        const colKey = MINSANTE_COL_KEYS[data.column.index - 2];
+        if (rowDef && colKey && rowDef.shadedCols.includes(colKey)) {
+          data.cell.styles.fillColor = [28, 32, 38];
+          data.cell.styles.textColor = [28, 32, 38];
+        }
+      }
+    },
+  });
+
+  const finalY = (doc as any).lastAutoTable?.finalY || 195;
+  doc.setFontSize(6.5);
+  doc.setFont('helvetica', 'italic');
+  doc.text(
+    '* Maladie à notification immédiate / Immediate notifiable diseases   |   Cellules noires : Aucun remplissage',
+    10,
+    Math.min(finalY + 5, 203)
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `Statut : ${report.status} • Exporté via SmartHosto SIH`,
+    pageW - 10,
+    Math.min(finalY + 5, 203),
+    { align: 'right' }
+  );
+
+  const fileName = `MINSANTE_Semaine_${String(report.week).padStart(2, '0')}_${report.year}.pdf`;
+  doc.save(fileName);
+}
+
+export function exportMinsanteCsv(report: MinsanteWeeklyReport) {
+  const headers = ['N°', 'Maladie / Événement', ...MINSANTE_COL_KEYS];
+  const lines = [headers.join(';')];
+
+  for (const rowDef of MINSANTE_ROWS) {
+    const vals = report.rows[rowDef.num] || createEmptyMinsanteRow();
+    const cells = MINSANTE_COL_KEYS.map((colKey) =>
+      rowDef.shadedCols.includes(colKey) ? 'N/A' : String(vals[colKey] ?? 0)
+    );
+    lines.push([rowDef.num, `"${rowDef.labelFr.replace(/"/g, '""')}"`, ...cells].join(';'));
+  }
+
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `MINSANTE_Semaine_${String(report.week).padStart(2, '0')}_${report.year}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}

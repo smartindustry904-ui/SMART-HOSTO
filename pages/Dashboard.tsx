@@ -24,6 +24,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AdminStudioWorkspace } from '../components/dashboard/AdminStudioWorkspace';
+import { MinsanteSurveillanceBoard } from '../components/dashboard/MinsanteSurveillanceBoard';
 import { HospitalBrandLogo } from '../components/common/HospitalBrandLogo';
 import {
   BarChart,
@@ -160,7 +161,7 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
   });
 
   const [activeModule, setActiveModule] = useState<AdminModuleKey>(prefs.defaultModule || 'overview');
-  const [dashboardMode, setDashboardMode] = useState<'standard' | 'studio'>(() => {
+  const [dashboardMode, setDashboardMode] = useState<'standard' | 'studio' | 'surveillance'>(() => {
     try {
       const saved = localStorage.getItem(`smart_hosto_admin_dash_mode_${user?.id || user?.username || 'default'}`);
       return saved === 'studio' ? 'studio' : 'standard';
@@ -337,6 +338,20 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
             >
               <Sparkles size={12} />
               <span>Mode Studio IA</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDashboardMode('surveillance')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'surveillance'
+                  ? 'bg-teal-600 text-white'
+                  : isDark
+                  ? 'text-teal-400 hover:text-white'
+                  : 'text-teal-700 hover:text-teal-900'
+              }`}
+            >
+              <ShieldAlert size={12} />
+              <span>Surveillance MINSANTE</span>
             </button>
           </div>
         </div>
@@ -519,6 +534,14 @@ const Dashboard: React.FC<{ theme: 'light' | 'dark'; user?: any }> = ({ theme, u
           tenantId={activeTenantId}
           userId={String(user?.id || user?.username || 'admin')}
           hospitalName={establishment?.name || 'Établissement'}
+          isDark={isDark}
+        />
+      ) : dashboardMode === 'surveillance' ? (
+        <MinsanteSurveillanceBoard
+          tenantId={activeTenantId}
+          hospitalName={establishment?.name || 'Établissement'}
+          user={user}
+          establishment={establishment}
           isDark={isDark}
         />
       ) : (
