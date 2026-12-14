@@ -136,20 +136,27 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
         if (cancelled) return;
         if (snap.exists()) {
           const data = snap.data() as Partial<MinsanteWeeklyReport>;
-          const base = createEmptyMinsanteGrid();
-          if (data.rows) {
-            for (const r of MINSANTE_ROWS) {
-              if (data.rows[r.num]) {
-                base[r.num] = { ...base[r.num], ...data.rows[r.num] };
-              }
-            }
-          }
-          setGrid(base);
           if (data.meta) setMeta((prev) => ({ ...prev, ...data.meta }));
           setOtherEventNote(data.otherEventNote || '');
-          setStatus(data.status === 'VALIDE' ? 'VALIDE' : 'BROUILLON');
-          setValidatedBy(data.validatedBy || '');
-          setValidatedAt(data.validatedAt || '');
+          if (data.status === 'VALIDE') {
+            const base = createEmptyMinsanteGrid();
+            if (data.rows) {
+              for (const r of MINSANTE_ROWS) {
+                if (data.rows[r.num]) {
+                  base[r.num] = { ...base[r.num], ...data.rows[r.num] };
+                }
+              }
+            }
+            setGrid(base);
+            setStatus('VALIDE');
+            setValidatedBy(data.validatedBy || '');
+            setValidatedAt(data.validatedAt || '');
+          } else {
+            setStatus('BROUILLON');
+            setValidatedBy('');
+            setValidatedAt('');
+            await runLiveCalculation(true);
+          }
         } else {
           setStatus('BROUILLON');
           setValidatedBy('');
@@ -374,8 +381,9 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
 
           <button
             type="button"
+            disabled={isComputing || isLoading}
             onClick={() => exportMinsantePdf(buildReportPayload(status))}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-900 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-900 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white transition-colors disabled:opacity-50"
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Exporter PDF Officiel</span>

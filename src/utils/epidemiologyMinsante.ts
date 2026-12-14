@@ -491,18 +491,41 @@ function normalizeText(str: any): string {
 }
 
 function extractDateIso(record: any): string {
-  const raw =
-    record?.date_consultation ||
-    record?.date_admission ||
-    record?.date ||
-    record?.created_at ||
-    record?.createdAt ||
-    record?.timestamp ||
-    '';
-  if (!raw) return '';
-  if (typeof raw === 'string') return raw.slice(0, 10);
-  if (typeof raw?.toDate === 'function') return raw.toDate().toISOString().slice(0, 10);
-  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+  const candidates = [
+    record?.date_consultation,
+    record?.date_admission,
+    record?.deliveryDate,
+    record?.date_accouchement,
+    record?.arrivalTimestamp,
+    record?.validatedAt,
+    record?.requestedAt,
+    record?.date,
+    record?.createdAt,
+    record?.created_at,
+    record?.timestamp,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    if (typeof raw === 'number' && raw > 1e10) {
+      return new Date(raw).toISOString().slice(0, 10);
+    }
+    if (typeof raw === 'string') {
+      const s = raw.trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const fr = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (fr) return `${fr[3]}-${fr[2]}-${fr[1]}`;
+    }
+    if (typeof raw?.toDate === 'function') {
+      return raw.toDate().toISOString().slice(0, 10);
+    }
+    const sec = raw?.seconds ?? raw?._seconds;
+    if (typeof sec === 'number') {
+      return new Date(sec * 1000).toISOString().slice(0, 10);
+    }
+    if (raw instanceof Date && !isNaN(raw.getTime())) {
+      return raw.toISOString().slice(0, 10);
+    }
+  }
   return '';
 }
 
@@ -595,17 +618,19 @@ export async function computeMinsanteWeeklyData(
   const [
     patientsSnap,
     consultSnap,
-    emergSnap,
+    emergPatientsSnap,
     inpatientSnap,
-    maternitySnap,
+    maternityDeliveriesSnap,
+    maternityAdmissionsSnap,
     labReqSnap,
     labResSnap,
   ] = await Promise.all([
     getDocs(collection(db, 'patients')),
     getDocs(collection(db, 'consultations')),
-    getDocs(collection(db, 'emergency_admissions')),
+    getDocs(collection(db, 'emergency_patients')),
     getDocs(collection(db, 'inpatient_records')),
-    getDocs(collection(db, 'maternity_records')),
+    getDocs(collection(db, 'maternity_deliveries')),
+    getDocs(collection(db, 'maternity_admissions')),
     getDocs(collection(db, 'lab_requests')),
     getDocs(collection(db, 'lab_results')),
   ]);
@@ -629,17 +654,20 @@ export async function computeMinsanteWeeklyData(
 
   const processClinicalRecord = (rec: any, sourceId: string, isDeathHint = false) => {
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
-    const p = patientMap.get(String(rec.patient_id || rec.patientId || '')) || {};
+    const p = patientMap.get(String(rec.patient_id || rec.patientId || rec.patientIdRaw || '')) || {};
     const age = computePatientAge(p, rec);
     const sex = resolveSex(p, rec);
     const text = [
       rec.diagnostic,
       rec.diagnostic_principal,
       rec.diagnosis,
+      rec.hypotheses?.principal,
       rec.conclusion,
       rec.motif,
+      rec.observation,
       rec.observations,
       rec.notes,
+      rec.triageNote,
       rec.issue,
       rec.statut_sortie,
     ]
@@ -677,17 +705,30 @@ export async function computeMinsanteWeeklyData(
   };
 
   consultSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
-  emergSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
+  emergPatientsSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
   inpatientSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
+  maternityAdmissionsSnap.docs.forEach((d) => processClinicalRecord(d.data(), d.id));
 
   // Maternity deliveries & births & maternal/neonatal deaths
-  maternitySnap.docs.forEach((d) => {
+  maternityDeliveriesSnap.docs.forEach((d) => {
     const rec = d.data();
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
     const p = patientMap.get(String(rec.patient_id || rec.patientId || '')) || {};
     const age = computePatientAge(p, rec);
     const txt = normalizeText(
-      [rec.type_accouchement, rec.mode_accouchement, rec.issue_mere, rec.issue_bebe, rec.statut, rec.diagnostic, rec.notes]
+      [
+        rec.type_accouchement,
+        rec.mode_accouchement,
+        rec.deliveryMode,
+        rec.issue_mere,
+        rec.maternalOutcome,
+        rec.issue_bebe,
+        rec.babyOutcome,
+        rec.statut,
+        rec.status,
+        rec.diagnostic,
+        rec.notes,
+      ]
         .filter(Boolean)
         .join(' ')
     );
@@ -698,7 +739,9 @@ export async function computeMinsanteWeeklyData(
       txt.includes('cesarienne') ||
       txt.includes('eutocique') ||
       txt.includes('dystocique') ||
-      rec.accouchement_assiste === true
+      txt.includes('voie basse') ||
+      rec.accouchement_assiste === true ||
+      Boolean(rec.deliveryMode)
     ) {
       const sCol = resolveSuspectCol(age, 'f');
       if (!MINSANTE_ROWS[26].shadedCols.includes(sCol)) {
@@ -708,8 +751,15 @@ export async function computeMinsanteWeeklyData(
     }
 
     // Row 28: Live birth
-    if (txt.includes('naissance vivante') || txt.includes('vivant') || rec.naissance_vivante === true) {
-      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex).startsWith('f') ? 's_0_14_f' : 's_0_14_m';
+    if (
+      txt.includes('naissance vivante') ||
+      txt.includes('vivant') ||
+      txt.includes('live') ||
+      rec.naissance_vivante === true
+    ) {
+      const babySex = normalizeText(rec.sexe_bebe || rec.baby_sex || rec.babyGender).startsWith('f')
+        ? 's_0_14_f'
+        : 's_0_14_m';
       grid[28][babySex] += 1;
       matchedCount += 1;
     }
@@ -748,7 +798,16 @@ export async function computeMinsanteWeeklyData(
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
     const status = normalizeText(rec.statut || rec.status);
     if (status === 'annule') return;
-    const examName = [rec.examen_nom, rec.nom, rec.test_name, rec.designation, ...(Array.isArray(rec.examens) ? rec.examens.map((e: any) => e.nom || e) : [])]
+    const examName = [
+      rec.examen_nom,
+      rec.examName,
+      rec.nom,
+      rec.test_name,
+      rec.testName,
+      rec.designation,
+      ...(Array.isArray(rec.examens) ? rec.examens.map((e: any) => e.nom || e.name || e) : []),
+      ...(Array.isArray(rec.tests) ? rec.tests.map((e: any) => e.nom || e.name || e) : []),
+    ]
       .filter(Boolean)
       .join(' ');
     const matched = matchDiseaseRows(examName, null);
@@ -764,7 +823,9 @@ export async function computeMinsanteWeeklyData(
   labResSnap.docs.forEach((d) => {
     const rec = d.data();
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
-    const resultStr = normalizeText([rec.conclusion, rec.resultat, rec.interpretation, JSON.stringify(rec.parametres || '')].join(' '));
+    const resultStr = normalizeText(
+      [rec.conclusion, rec.resultat, rec.interpretation, JSON.stringify(rec.parametres || rec.results || '')].join(' ')
+    );
     const isPositive =
       resultStr.includes('positif') ||
       resultStr.includes('positive') ||
@@ -772,7 +833,9 @@ export async function computeMinsanteWeeklyData(
       resultStr.includes('detecte');
     if (!isPositive) return;
 
-    const examName = [rec.examen_nom, rec.nom, rec.test_name, rec.conclusion].filter(Boolean).join(' ');
+    const examName = [rec.examen_nom, rec.examName, rec.nom, rec.test_name, rec.testName, rec.conclusion]
+      .filter(Boolean)
+      .join(' ');
     const matched = matchDiseaseRows(examName, null);
     for (const rNum of matched) {
       const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
@@ -790,53 +853,43 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth(); // 297mm
 
-  // Header Republic of Cameroon
+  // Compact Header Republic of Cameroon
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('REPUBLIQUE DU CAMEROUN', 14, 11);
-  doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text('MINISTERE DE LA SANTE PUBLIQUE', 14, 15);
+  doc.text('REPUBLIQUE DU CAMEROUN  —  MINISTERE DE LA SANTE PUBLIQUE', 7, 8);
+  doc.text('REPUBLIC OF CAMEROON  —  MINISTRY OF PUBLIC HEALTH', pageW - 7, 8, { align: 'right' });
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('REPUBLIC OF CAMEROON', pageW - 14, 11, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text('MINISTRY OF PUBLIC HEALTH', pageW - 14, 15, { align: 'right' });
-
-  // Title Banner
+  // Compact Title Banner
   doc.setFillColor(235, 238, 243);
-  doc.rect(14, 18, pageW - 28, 12, 'F');
+  doc.rect(7, 10, pageW - 14, 9.5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.8);
   doc.text(
     'FICHE DE NOTIFICATION HEBDOMADAIRE DES MALADIES A POTENTIEL EPIDEMIQUE, AFFECTIONS PRIORITAIRES ET AUTRES EVENEMENTS DE SANTE PUBLIQUE',
     pageW / 2,
-    22.5,
+    14,
     { align: 'center' }
   );
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(7.5);
+  doc.setFontSize(6.8);
   doc.text(
     'FORM FOR WEEKLY NOTIFICATION OF SURVEILLANCE OF EPIDEMIC PRONE DISEASES, PRIORITY CONDITIONS AND OTHER PUBLIC HEALTH EVENTS',
     pageW / 2,
-    27,
+    17.8,
     { align: 'center' }
   );
 
-  // Facility Metadata Box Grid
+  // Compact Facility Metadata
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  const metaY = 33;
-  doc.text(`Région / Region: ${report.meta.region || '____________________'}`, 14, metaY + 3);
-  doc.text(`District Santé / Health District: ${report.meta.districtSante || '____________________'}`, 95, metaY + 3);
-  doc.text(`Aire de Santé / Health Area: ${report.meta.aireSante || '____________________'}`, 190, metaY + 3);
+  doc.setFontSize(7);
+  doc.text(`Région / Region: ${report.meta.region || '________________'}`, 7, 23.5);
+  doc.text(`District Santé / Health District: ${report.meta.districtSante || '________________'}`, 85, 23.5);
+  doc.text(`Aire de Santé / Health Area: ${report.meta.aireSante || '________________'}`, 185, 23.5);
 
-  doc.text(`Formation Sanitaire / Health Unit: ${report.meta.formationSanitaire || '______________________________'}`, 14, metaY + 8.5);
-  doc.text(`Année / Year: ${report.year}`, 140, metaY + 8.5);
-  doc.text(`Semaine Épidémiologique: S${String(report.week).padStart(2, '0')}`, 175, metaY + 8.5);
-  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 225, metaY + 8.5);
+  doc.text(`Formation Sanitaire / Health Unit: ${report.meta.formationSanitaire || '___________________________'}`, 7, 27.8);
+  doc.text(`Année / Year: ${report.year}`, 135, 27.8);
+  doc.text(`Semaine Épidémiologique: S${String(report.week).padStart(2, '0')}`, 172, 27.8);
+  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 228, 27.8);
 
   const head = [
     [
@@ -848,13 +901,13 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
       { content: 'CAS CONFIRMES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
     ],
     [
-      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
-      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
-      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '0-14', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64', colSpan: 2, styles: { halign: 'center' } },
       { content: '64+', colSpan: 2, styles: { halign: 'center' } },
-      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
-      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
-      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '0-14', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64', colSpan: 2, styles: { halign: 'center' } },
       { content: '65+', colSpan: 2, styles: { halign: 'center' } },
     ],
     ['M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F'].map((l) => ({
@@ -879,32 +932,55 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     ];
   });
 
+  const numColStyle = { cellWidth: 8, halign: 'center' as const };
+
   autoTable(doc, {
-    startY: 45,
+    startY: 30.5,
     head: head as any,
     body,
     theme: 'grid',
-    margin: { left: 10, right: 10, bottom: 14 },
+    margin: { left: 7, right: 7, bottom: 7 },
+    rowPageBreak: 'avoid',
     styles: {
-      fontSize: 5.5,
-      cellPadding: 0.9,
+      fontSize: 4.8,
+      cellPadding: { top: 0.35, right: 0.45, bottom: 0.35, left: 0.45 },
+      minCellHeight: 3.6,
       lineColor: [90, 90, 90],
-      lineWidth: 0.15,
+      lineWidth: 0.14,
       textColor: [20, 20, 20],
       halign: 'center',
       valign: 'middle',
+      overflow: 'linebreak',
     },
     headStyles: {
       fillColor: [226, 232, 240],
       textColor: [15, 23, 42],
       fontStyle: 'bold',
-      fontSize: 5.5,
+      fontSize: 4.8,
+      cellPadding: { top: 0.35, right: 0.35, bottom: 0.35, left: 0.35 },
+      minCellHeight: 3.3,
     },
     columnStyles: {
-      0: { cellWidth: 6.5, halign: 'center' },
-      1: { cellWidth: 68, halign: 'left', fontSize: 5.2 },
-      18: { cellWidth: 16 },
-      19: { cellWidth: 15 },
+      0: { cellWidth: 6, halign: 'center' },
+      1: { cellWidth: 115, halign: 'left', fontSize: 4.7 },
+      2: numColStyle,
+      3: numColStyle,
+      4: numColStyle,
+      5: numColStyle,
+      6: numColStyle,
+      7: numColStyle,
+      8: numColStyle,
+      9: numColStyle,
+      10: numColStyle,
+      11: numColStyle,
+      12: numColStyle,
+      13: numColStyle,
+      14: numColStyle,
+      15: numColStyle,
+      16: numColStyle,
+      17: numColStyle,
+      18: { cellWidth: 17 },
+      19: { cellWidth: 17 },
     },
     didParseCell: (data) => {
       if (data.section === 'body' && data.column.index >= 2) {
@@ -918,19 +994,20 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 195;
-  doc.setFontSize(6.5);
+  const finalY = (doc as any).lastAutoTable?.finalY || 198;
+  const footerY = Math.min(finalY + 4, 206);
+  doc.setFontSize(6);
   doc.setFont('helvetica', 'italic');
   doc.text(
     '* Maladie à notification immédiate / Immediate notifiable diseases   |   Cellules noires : Aucun remplissage',
-    10,
-    Math.min(finalY + 5, 203)
+    7,
+    footerY
   );
   doc.setFont('helvetica', 'normal');
   doc.text(
     `Statut : ${report.status} • Exporté via SmartHosto SIH`,
-    pageW - 10,
-    Math.min(finalY + 5, 203),
+    pageW - 7,
+    footerY,
     { align: 'right' }
   );
 
