@@ -179,7 +179,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     num: 9,
     code: 'FHV',
     labelFr: 'Fièvre hémorragique virale* (Ebola, Marburg, Vallée du Rift, Lassa, Crimée-Congo)',
-    labelEn: 'Viral hemorrhagic fever*',
+    labelEn: 'Viral hemorrhagic fever* (Ebola, Marburg, Rift Valley, Lassa, Crimean-Congo)',
     immediateNotifiable: true,
     keywords: ['hémorragique', 'hemorragique', 'ebola', 'marburg', 'lassa', 'rift', 'crimee-congo'],
     shadedCols: [],
@@ -886,10 +886,10 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   doc.text(`District Santé / Health District: ${report.meta.districtSante || '________________'}`, 85, 23.5);
   doc.text(`Aire de Santé / Health Area: ${report.meta.aireSante || '________________'}`, 185, 23.5);
 
-  doc.text(`Formation Sanitaire / Health Unit: ${report.meta.formationSanitaire || '___________________________'}`, 7, 27.8);
+  doc.text(`Nom de la Formation Sanitaire / Name of the Health Unit: ${report.meta.formationSanitaire || '____________________'}`, 7, 27.8);
   doc.text(`Année / Year: ${report.year}`, 135, 27.8);
-  doc.text(`Semaine Épidémiologique: S${String(report.week).padStart(2, '0')}`, 172, 27.8);
-  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 228, 27.8);
+  doc.text(`Semaine Épidémiologique / Epidemiological Week: S${String(report.week).padStart(2, '0')}`, 165, 27.8);
+  doc.text(`Du / From: ${formatFrDate(report.startDate)}   Au / To: ${formatFrDate(report.endDate)}`, 238, 27.8);
 
   const head = [
     [
@@ -897,18 +897,18 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
       { content: 'MALADIES / EVENEMENTS', rowSpan: 3, styles: { halign: 'left', valign: 'middle' } },
       { content: 'CAS SUSPECTS / SUSPECT CASES', colSpan: 8, styles: { halign: 'center' } },
       { content: 'DECES / DEATHS', colSpan: 8, styles: { halign: 'center' } },
-      { content: 'ECHANTILLONS PRELEVES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
-      { content: 'CAS CONFIRMES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: "NOMBRE D'ECHANTILLONS PRELEVES /\nNUMBER OF SAMPLES COLLECTED", rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'CAS CONFIRMES /\nCONFIRMED CASES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
     ],
     [
-      { content: '0-14', colSpan: 2, styles: { halign: 'center' } },
-      { content: '15-24', colSpan: 2, styles: { halign: 'center' } },
-      { content: '25-64', colSpan: 2, styles: { halign: 'center' } },
-      { content: '64+', colSpan: 2, styles: { halign: 'center' } },
-      { content: '0-14', colSpan: 2, styles: { halign: 'center' } },
-      { content: '15-24', colSpan: 2, styles: { halign: 'center' } },
-      { content: '25-64', colSpan: 2, styles: { halign: 'center' } },
-      { content: '65+', colSpan: 2, styles: { halign: 'center' } },
+      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '64 et plus', colSpan: 2, styles: { halign: 'center' } },
+      { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '15-24ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '25-64ans', colSpan: 2, styles: { halign: 'center' } },
+      { content: '65 et plus', colSpan: 2, styles: { halign: 'center' } },
     ],
     ['M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F'].map((l) => ({
       content: l,
@@ -999,7 +999,7 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   doc.setFontSize(6);
   doc.setFont('helvetica', 'italic');
   doc.text(
-    '* Maladie à notification immédiate / Immediate notifiable diseases   |   Cellules noires : Aucun remplissage',
+    "* Maladie à notification immédiate / Immediate notifiable diseases   |   Aucun remplissage / Do not fill   |   Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area",
     7,
     footerY
   );

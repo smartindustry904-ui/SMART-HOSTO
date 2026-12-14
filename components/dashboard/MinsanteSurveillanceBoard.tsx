@@ -423,7 +423,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         <div className={`lg:col-span-7 p-3 rounded-xl border ${cardBg} grid grid-cols-2 sm:grid-cols-4 gap-2.5`}>
           <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Région</label>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Région / Region</label>
             <input
               type="text"
               placeholder="ex: Centre"
@@ -433,7 +433,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
             />
           </div>
           <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">District de Santé</label>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">District Santé / Health District</label>
             <input
               type="text"
               placeholder="ex: Mfou"
@@ -516,22 +516,22 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                 <th colSpan={8} className="border border-slate-300 dark:border-white/10 px-1 py-1 text-center font-bold">
                   DÉCÈS / DEATHS
                 </th>
-                <th rowSpan={3} className="border border-slate-300 dark:border-white/10 px-1.5 py-1 text-center w-16">
-                  Échant. Prélevés
+                <th rowSpan={3} className="border border-slate-300 dark:border-white/10 px-1.5 py-1 text-center w-24">
+                  Échantillons Prélevés / Samples Collected
                 </th>
-                <th rowSpan={3} className="border border-slate-300 dark:border-white/10 px-1.5 py-1 text-center w-16">
-                  Cas Confirmés
+                <th rowSpan={3} className="border border-slate-300 dark:border-white/10 px-1.5 py-1 text-center w-20">
+                  Cas Confirmés / Confirmed Cases
                 </th>
               </tr>
               <tr className={isDark ? 'bg-[#1f1f23] text-slate-300' : 'bg-slate-50 text-slate-700'}>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">0-14ans</th>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">15-24ans</th>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">25-64ans</th>
-                <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">64+</th>
+                <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">64 et plus</th>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">0-14ans</th>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">15-24ans</th>
                 <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">25-64ans</th>
-                <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">65+</th>
+                <th colSpan={2} className="border border-slate-300 dark:border-white/10 py-0.5 text-center">65 et plus</th>
               </tr>
               <tr className={isDark ? 'bg-[#1c1c20] text-slate-400' : 'bg-slate-50 text-slate-600'}>
                 {Array.from({ length: 16 }).map((_, idx) => (
@@ -562,11 +562,12 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                       }`}
                     >
                       <div className="font-medium leading-tight">
-                        {rowDef.labelFr}
+                        <span>{rowDef.labelFr}</span>{' '}
+                        <span className="text-slate-400 font-normal">/ {rowDef.labelEn}</span>
                         {rowDef.num === 33 && (
                           <input
                             type="text"
-                            placeholder="Préciser l'événement..."
+                            placeholder="Préciser l'événement / Specify event..."
                             value={otherEventNote}
                             onChange={(e) => setOtherEventNote(e.target.value)}
                             className={`mt-1 w-full px-1.5 py-0.5 rounded border text-[10px] ${
@@ -577,7 +578,6 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                           />
                         )}
                       </div>
-                      <div className="text-[9.5px] text-slate-400 leading-tight">{rowDef.labelEn}</div>
                     </td>
 
                     {MINSANTE_COL_KEYS.map((colKey) => {
@@ -622,7 +622,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
             isDark ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-500'
           }`}
         >
-          <span>* Maladie à notification immédiate • Cellules noires : Aucun remplissage</span>
+          <span>* Maladie à notification immédiate / Immediate notifiable diseases • Aucun remplissage / Do not fill</span>
           {validatedBy && validatedAt && (
             <span>
               Validée par <strong>{validatedBy}</strong> le {new Date(validatedAt).toLocaleString('fr-FR')}
