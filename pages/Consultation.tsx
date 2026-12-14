@@ -289,6 +289,9 @@ const Consultation: React.FC<ConsultationProps> = ({
     observation: '',
     diagnosticPrincipal: '',
     diagnosticDifferentiel: '',
+    examensDemandes: [],
+    prescriptions: [],
+    soinsDemandes: [],
   });
   const [quickClosurePatient, setQuickClosurePatient] = useState<any | null>(null);
   const [quickClosureFromSimplified, setQuickClosureFromSimplified] = useState(false);
@@ -315,6 +318,9 @@ const Consultation: React.FC<ConsultationProps> = ({
       observation: baseObs,
       diagnosticPrincipal: basePrincipal,
       diagnosticDifferentiel: baseDiff,
+      examensDemandes: Array.isArray(activePatient.examensDemandes) ? activePatient.examensDemandes : [],
+      prescriptions: Array.isArray(activePatient.prescriptions) ? activePatient.prescriptions : [],
+      soinsDemandes: [],
     });
 
     const targetPid = activePatient.patientId || activePatient.id;
@@ -349,6 +355,18 @@ const Consultation: React.FC<ConsultationProps> = ({
                 : ''),
             diagnosticDifferentiel:
               prev.diagnosticDifferentiel || matched.diagnostic_differentiel || '',
+            examensDemandes:
+              prev.examensDemandes.length > 0
+                ? prev.examensDemandes
+                : Array.isArray(matched.examensDemandes)
+                ? matched.examensDemandes
+                : [],
+            prescriptions:
+              prev.prescriptions.length > 0
+                ? prev.prescriptions
+                : Array.isArray(matched.prescriptions)
+                ? matched.prescriptions
+                : [],
           }));
           if (!activePatient.consultationId && (matched.id || matched._docId)) {
             setActivePatient((prev: any) =>
@@ -1623,6 +1641,8 @@ const Consultation: React.FC<ConsultationProps> = ({
           '',
         treatment: data.prescriptions?.map((p: any) => p.name).join(', ') || 'Néant',
         exams: data.examensDemandes?.map((e: any) => e.name).join(', ') || 'Néant',
+        prescriptions: Array.isArray(data.prescriptions) ? data.prescriptions : [],
+        examensDemandes: Array.isArray(data.examensDemandes) ? data.examensDemandes : [],
         observation: data.observation || clinicalDraft.observation || '',
         type: data.mode === 'gynecologie' ? 'Consultation Gynécologique' : data.mode === 'obstetrique' ? 'CPN / Maternité' : 'Consultation Générale',
         status: 'draft',
@@ -3524,10 +3544,27 @@ const Consultation: React.FC<ConsultationProps> = ({
                       <SimplifiedConsultationWorkspace
                         patient={activePatient}
                         user={user!}
+                        establishment={establishment}
                         draft={clinicalDraft}
                         onChangeDraft={setClinicalDraft}
                         isSaving={isSavingDraft}
                         isClosing={isClosing}
+                        onSendExamsNow={async (exams) => {
+                          await handleSendExams({
+                            motif: clinicalDraft.motif || activePatient.motif || '',
+                            observation: clinicalDraft.observation || '',
+                            examensDemandes: exams,
+                            prescriptions: clinicalDraft.prescriptions,
+                          });
+                        }}
+                        onSendPrescriptionsNow={async (meds) => {
+                          await handleSendPrescription({
+                            motif: clinicalDraft.motif || activePatient.motif || '',
+                            observation: clinicalDraft.observation || '',
+                            prescriptions: meds,
+                            examensDemandes: clinicalDraft.examensDemandes,
+                          });
+                        }}
                         onSaveEnCours={async () => {
                           await handleSave({
                             motif: clinicalDraft.motif || activePatient.motif || '',
@@ -3537,8 +3574,9 @@ const Consultation: React.FC<ConsultationProps> = ({
                               differentiel: clinicalDraft.diagnosticDifferentiel || '',
                             },
                             diagnostic_differentiel: clinicalDraft.diagnosticDifferentiel || '',
-                            prescriptions: [],
-                            examensDemandes: [],
+                            prescriptions: clinicalDraft.prescriptions,
+                            examensDemandes: clinicalDraft.examensDemandes,
+                            soinsDemandes: clinicalDraft.soinsDemandes || [],
                             mode: 'generale',
                           });
                         }}
@@ -4627,6 +4665,8 @@ const Consultation: React.FC<ConsultationProps> = ({
         user={user!}
         establishment={establishment}
         initialDraft={quickClosureFromSimplified ? clinicalDraft : null}
+        unroutedExams={quickClosureFromSimplified ? clinicalDraft.examensDemandes : []}
+        unroutedMeds={quickClosureFromSimplified ? clinicalDraft.prescriptions : []}
         onClose={() => {
           setQuickClosurePatient(null);
           setQuickClosureFromSimplified(false);

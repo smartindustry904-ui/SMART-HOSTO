@@ -24,6 +24,7 @@ import {
 import { db, sanitizeData, commitFirestoreFast } from '../../src/firebase';
 import { belongsToTenant, getActiveTenantId, stampTenantData } from '../../src/utils/tenant';
 import { offlineDb } from '../../src/offline/offlineDb';
+import { resolvePatientPartnerAndPricing } from '../../src/utils/partenairesEngine';
 import { EstablishmentConfig, User } from '../../types';
 import VoiceDictationButton from '../VoiceDictationButton';
 import { SmartAutocompleteTextarea } from '../common/SmartAutocompleteField';
@@ -134,8 +135,10 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
         initialDraft?.diagnosticDifferentiel || patient.diagnostic_differentiel || ''
       );
 
-      // 2. Seed unrouted lists if passed
-      const initialUnroutedLabs = (unroutedExams || []).filter((e) => e && !e.isTransmitted);
+      // 2. Seed unrouted catalog lists if passed (strictly excluding external/hors-système items from routing)
+      const initialUnroutedLabs = (unroutedExams || []).filter(
+        (e) => e && !e.isTransmitted && !e.est_externe && !e.isExternal
+      );
       const initialUnroutedMeds = (unroutedMeds || []).filter(
         (m) => m && !m.isTransmitted && !m.est_externe && !m.isExternal
       );
@@ -183,6 +186,24 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
             }
             if (!initialDraft?.diagnosticDifferentiel && targetCons.diagnostic_differentiel) {
               setDiagnosticDifferentiel(targetCons.diagnostic_differentiel);
+            }
+            if (initialUnroutedLabs.length === 0 && Array.isArray(targetCons.examensDemandes)) {
+              const savedUnroutedLabs = targetCons.examensDemandes.filter(
+                (e: any) => e && !e.isTransmitted && !e.est_externe && !e.isExternal
+              );
+              if (savedUnroutedLabs.length > 0) {
+                setPendingLabItems(savedUnroutedLabs);
+                setSelectedLabKeys(savedUnroutedLabs.map((e: any, i: number) => String(e.id || e.name || i)));
+              }
+            }
+            if (initialUnroutedMeds.length === 0 && Array.isArray(targetCons.prescriptions)) {
+              const savedUnroutedMeds = targetCons.prescriptions.filter(
+                (m: any) => m && !m.isTransmitted && !m.est_externe && !m.isExternal
+              );
+              if (savedUnroutedMeds.length > 0) {
+                setPendingMedItems(savedUnroutedMeds);
+                setSelectedMedKeys(savedUnroutedMeds.map((m: any, i: number) => String(m.id || m.name || i)));
+              }
             }
           }
         }
@@ -340,7 +361,9 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
     try {
       const batch = writeBatch(db);
 
-      // 1. Commit final consultation document
+      // 1. Commit final consultation document (preserving all exams & meds including External)
+      const allExamsForArchive = initialDraft?.examensDemandes || unroutedExams || [];
+      const allMedsForArchive = initialDraft?.prescriptions || unroutedMeds || [];
       const consPayload = sanitizeData(
         stampTenantData(
           {
@@ -367,6 +390,26 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
             diagnostic_principal: finalPrincipal,
             diagnostic_differentiel: finalDifferentiel,
             observation: finalObservation,
+            ...(allMedsForArchive.length > 0
+              ? {
+                  treatment: allMedsForArchive
+                    .map((m: any) =>
+                      m.est_externe || m.isExternal ? `${m.name} (Externe)` : m.name
+                    )
+                    .join(', '),
+                  prescriptions: allMedsForArchive,
+                }
+              : {}),
+            ...(allExamsForArchive.length > 0
+              ? {
+                  exams: allExamsForArchive
+                    .map((e: any) =>
+                      e.est_externe || e.isExternal ? `${e.name} (Externe)` : e.name
+                    )
+                    .join(', '),
+                  examensDemandes: allExamsForArchive,
+                }
+              : {}),
             type: patient.type || 'Consultation Générale',
             status: 'cloture',
             statut: 'CLOTUREE',
@@ -406,6 +449,8 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
             diagnosis: finalPrincipal,
             diagnostic_principal: finalPrincipal,
             diagnostic_differentiel: finalDifferentiel,
+            ...(allMedsForArchive.length > 0 ? { treatment: allMedsForArchive } : {}),
+            ...(allExamsForArchive.length > 0 ? { exams: allExamsForArchive } : {}),
             observation: finalObservation,
             status: 'cloture',
             statut: 'CLOTUREE',
@@ -420,9 +465,12 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
       );
       batch.set(doc(db, 'patient_history', historyId), historyPayload, { merge: true });
 
-      // 3. Route any checked unrouted Lab Exams
-      const chosenLabs = pendingLabItems.filter((e, i) =>
-        selectedLabKeys.includes(String(e.id || e.name || i))
+      // 3. Route ONLY selectively checked catalog Lab Exams (never external) + create Caisse payment request
+      const chosenLabs = pendingLabItems.filter(
+        (e, i) =>
+          !e.est_externe &&
+          !e.isExternal &&
+          selectedLabKeys.includes(String(e.id || e.name || i))
       );
       if (chosenLabs.length > 0) {
         const labId = `LAB-${targetPid}-${finalConsId}`;
@@ -466,6 +514,71 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
           )
         );
         batch.set(doc(db, 'lab_requests', labId), labPayload, { merge: true });
+
+        if (labTotal > 0) {
+          const labPartnerEval = await resolvePatientPartnerAndPricing({
+            tenantId,
+            patientId: targetPid,
+            visiteId: patient.visite_id || '',
+            patientRecord: patient,
+            moduleCode: 'LABORATOIRE',
+            prixInitial: labTotal,
+          }).catch(() => ({ pricing: null, matricule: '' }));
+          const labPricing = (labPartnerEval as any)?.pricing;
+          const netLabTotal = labPricing ? labPricing.net_a_payer_patient : labTotal;
+          const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
+          batch.set(
+            doc(db, 'payment_requests', invoiceId),
+            sanitizeData(
+              stampTenantData(
+                {
+                  id: invoiceId,
+                  visite_id: patient.visite_id || '',
+                  patientId: targetPid,
+                  patientName: patientFullName,
+                  requestingService: 'Consultation',
+                  sourceModule: 'Consultation',
+                  type: 'LABORATOIRE',
+                  items: chosenLabs.map((e, idx) => ({
+                    id: `item-lab-${invoiceId}-${idx}`,
+                    acte_id: e.acte_id || e.actId || e.id || null,
+                    name: e.name,
+                    quantity: 1,
+                    unitPrice: Number(e.price ?? e.unitPrice ?? 0) || 0,
+                    totalPrice: Number(e.price ?? e.unitPrice ?? 0) || 0,
+                    practitionerId,
+                    practitionerName,
+                  })),
+                  totalAmount: netLabTotal,
+                  amountPaid: 0,
+                  status: netLabTotal <= 0 ? 'PAID' : 'PENDING',
+                  ...(labPricing
+                    ? {
+                        partenaire_id: labPricing.partenaire_id,
+                        partenaire_nom: labPricing.partenaire_nom,
+                        partenaire_code: labPricing.partenaire_code,
+                        partenaire_matricule: (labPartnerEval as any)?.matricule || '',
+                        mode_avantage: labPricing.mode_avantage,
+                        partenaire_module_code: 'LABORATOIRE',
+                        prix_unitaire_initial: labPricing.prix_unitaire_initial,
+                        taux_avantage_applique: labPricing.taux_avantage_applique,
+                        montant_avantage: labPricing.montant_avantage,
+                        net_a_payer_patient: labPricing.net_a_payer_patient,
+                      }
+                    : {}),
+                  createdAt: nowIso,
+                  createdBy: practitionerName,
+                  practitionerId,
+                  practitionerName,
+                  isClotured: true,
+                  cloturedAt: nowIso,
+                },
+                user,
+                establishment || undefined
+              )
+            )
+          );
+        }
       }
 
       // 4. Route any checked unrouted catalog Medications (Consultation -> Pharmacie -> Caisse)
@@ -847,37 +960,57 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
             </div>
           </div>
 
-          {/* 3. Prescriptions & Routage Restant (only shown if unrouted items exist) */}
+          {/* 3. Prescriptions & Routage Restant (Sélectif comme en Mode Structuré) */}
           {(pendingLabItems.length > 0 || pendingMedItems.length > 0) && (
-            <div className="space-y-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+            <div className="space-y-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
               <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                Prescriptions &amp; Routage Restant
+                Routage sélectif vers Laboratoire &amp; Pharmacie
               </h3>
 
               {pendingLabItems.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-black uppercase text-purple-600 flex items-center gap-1">
-                    <TestTube size={11} /> Examens à transmettre au Laboratoire
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-black uppercase text-purple-600 flex items-center gap-1">
+                      <TestTube size={11} /> Examens à envoyer au Laboratoire ({selectedLabKeys.length}/{pendingLabItems.length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedLabKeys((prev) =>
+                          prev.length === pendingLabItems.length
+                            ? []
+                            : pendingLabItems.map((e, i) => String(e.id || e.name || i))
+                        )
+                      }
+                      className="text-[10px] font-black text-purple-700 hover:underline cursor-pointer"
+                    >
+                      {selectedLabKeys.length === pendingLabItems.length ? 'Tout décocher' : 'Tout cocher'}
+                    </button>
+                  </div>
                   {pendingLabItems.map((exam, i) => {
                     const key = String(exam.id || exam.name || i);
                     const checked = selectedLabKeys.includes(key);
                     return (
                       <label
                         key={key}
-                        className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedLabKeys((prev) =>
-                              prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-                            )
-                          }
-                          className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
-                        />
-                        <span>{exam.name}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedLabKeys((prev) =>
+                                prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+                              )
+                            }
+                            className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                          />
+                          <span className="truncate">{exam.name}</span>
+                        </span>
+                        <span className="text-[11px] font-black text-purple-700 dark:text-purple-300 shrink-0">
+                          {Number(exam.price || 0) > 0 ? `${Number(exam.price).toLocaleString('fr-FR')} F` : 'Gratuit'}
+                        </span>
                       </label>
                     );
                   })}
@@ -886,28 +1019,48 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
 
               {pendingMedItems.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <p className="text-[10px] font-black uppercase text-emerald-600 flex items-center gap-1">
-                    <Pill size={11} /> Médicaments catalogue à transmettre à la Pharmacie
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-black uppercase text-emerald-600 flex items-center gap-1">
+                      <Pill size={11} /> Médicaments à envoyer à la Pharmacie ({selectedMedKeys.length}/{pendingMedItems.length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedMedKeys((prev) =>
+                          prev.length === pendingMedItems.length
+                            ? []
+                            : pendingMedItems.map((m, i) => String(m.id || m.name || i))
+                        )
+                      }
+                      className="text-[10px] font-black text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      {selectedMedKeys.length === pendingMedItems.length ? 'Tout décocher' : 'Tout cocher'}
+                    </button>
+                  </div>
                   {pendingMedItems.map((med, i) => {
                     const key = String(med.id || med.name || i);
                     const checked = selectedMedKeys.includes(key);
                     return (
                       <label
                         key={key}
-                        className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedMedKeys((prev) =>
-                              prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-                            )
-                          }
-                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                        />
-                        <span>{med.name}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedMedKeys((prev) =>
+                                prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+                              )
+                            }
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <span className="truncate">{med.name}</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                          Qté {Number(med.quantity) || 1}
+                        </span>
                       </label>
                     );
                   })}
