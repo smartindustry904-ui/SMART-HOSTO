@@ -65,7 +65,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [triageHistory, setTriageHistory] = useState<any[]>([]);
   const [historySearch, setHistorySearch] = useState('');
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState('');
 
   // Vitals form state for active patient
   const [vitals, setVitals] = useState({

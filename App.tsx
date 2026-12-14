@@ -399,9 +399,12 @@ const App: React.FC = () => {
           // STRICT MULTI-TENANT ISOLATION: Exclude queues of other hospital structures
           if (!belongsToTenant(data, activeTenantId)) return;
 
-          // Only show today's patients and those with relevant statuses
-          const isToday = data.createdAt?.startsWith(today);
-          if (isToday && (data.status === 'waiting' || data.status === 'waiting_triage' || data.status === 'in_consultation' || data.status === 'ready_for_discharge' || data.status === 'called')) {
+          // Keep active patients across midnight (e.g. night shift / yesterday evening arrivals still waiting for triage or consultation)
+          const createdTs = data.createdAt ? new Date(data.createdAt).getTime() : 0;
+          const isRecentActive =
+            data.createdAt?.startsWith(today) ||
+            (!Number.isNaN(createdTs) && createdTs >= Date.now() - 7 * 24 * 60 * 60 * 1000);
+          if (isRecentActive && (data.status === 'waiting' || data.status === 'waiting_triage' || data.status === 'in_consultation' || data.status === 'ready_for_discharge' || data.status === 'called')) {
             queueMap.set(docSnap.id, {
               id: data.patientId || docSnap.id,
               queueDocId: docSnap.id,
