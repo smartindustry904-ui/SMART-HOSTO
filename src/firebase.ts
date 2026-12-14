@@ -42,6 +42,45 @@ export const auth = getAuth(app);
 export const storage = getStorage(app);
 
 /**
+ * Optimistic offline-first Firestore write helper.
+ * Firestore's persistentLocalCache writes to IndexedDB in ~5ms BEFORE waiting for the cloud ACK.
+ * Racing the write promise with a short timeout lets UI modals/buttons complete instantly on
+ * slow or offline hospital networks while Firestore's built-in persistent queue syncs in background.
+ */
+export async function commitFirestoreFast(
+  writePromise: Promise<any>,
+  timeoutMs = 350
+): Promise<'synced' | 'queued_local'> {
+  let settled = false;
+  writePromise.catch((err) => {
+    console.warn('[Offline-First Sync] Background Firestore write notice:', err);
+  });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve('queued_local');
+      }
+    }, timeoutMs);
+    writePromise
+      .then(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve('synced');
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve('queued_local');
+        }
+      });
+  });
+}
+
+/**
  * Uploads personnel profile photo to Firebase Storage with resilient fallback
  */
 export async function uploadProfilePhotoToStorage(userId: string, file: File): Promise<string> {

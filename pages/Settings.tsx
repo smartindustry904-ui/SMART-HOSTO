@@ -81,7 +81,7 @@ import Partenaires from './Partenaires';
 import { CANONICAL_MODULES, isModuleActiveAndAvailable } from '../src/config/modules';
 import { useHospitalServices } from '../hooks/useSettings';
 import { useHospitalLicense } from '../hooks/useHospitalLicense';
-import { db, sanitizeData, handleFirestoreError, OperationType } from '../src/firebase';
+import { db, sanitizeData, handleFirestoreError, OperationType, commitFirestoreFast } from '../src/firebase';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, query, orderBy, where, addDoc, updateDoc, getDocs, limit, getDoc } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import { seedCommonReferentials } from '../src/utils/seedReferentials';
@@ -877,7 +877,10 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           delete editObj.password;
         }
         const editPayload = sanitizeData(stampTenantData(editObj, user, establishment));
-        await setDoc(doc(db, 'hospital_users', newUser.id), editPayload, { merge: true });
+        setUsers((prev) =>
+          prev.map((u) => (u.id === newUser.id ? ({ ...u, ...editPayload } as User) : u))
+        );
+        await commitFirestoreFast(setDoc(doc(db, 'hospital_users', newUser.id), editPayload, { merge: true }), 350);
 
         const editedPhone = String((newUser as any).phone || '').trim();
         const editedPass = String(newUser.password || '').trim();
@@ -949,11 +952,11 @@ const Settings: React.FC<SettingsProps> = ({ activeTab, setActiveTab, user, onBa
           )
         );
 
-        // Persist directly to Firestore `hospital_users` (never rely on relative /api/hospital/staff which Firebase Hosting rewrites to index.html)
-        await setDoc(doc(db, 'hospital_users', userId), userRecord);
+        // Optimistic offline-first persist to Firestore `hospital_users` (instant UI even on slow/offline links)
         setUsers((prev) =>
           prev.some((u) => u.id === userId) ? prev : [...prev, userRecord as unknown as User]
         );
+        await commitFirestoreFast(setDoc(doc(db, 'hospital_users', userId), userRecord), 350);
 
         const userWhatsappPhone = String((newUser as any).phone || '').trim();
         if (sendCredentialsWhatsApp && userWhatsappPhone) {

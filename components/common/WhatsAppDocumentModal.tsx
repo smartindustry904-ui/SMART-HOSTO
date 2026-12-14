@@ -224,22 +224,19 @@ export const WhatsAppDocumentModal: React.FC<WhatsAppDocumentModalProps> = ({
     setSending(true);
 
     try {
-      // 1. If requested, persist phone number in Firestore patient record
+      // 1. Persist phone number asynchronously in background (never block WhatsApp send on slow Firestore ACK)
       if (saveToRecord && patientId) {
-        try {
-          await persistPatientPhone(patientId, clean);
-          onPhoneSaved?.(clean);
-        } catch (saveErr) {
+        persistPatientPhone(patientId, clean).catch((saveErr) => {
           console.warn('Failed to persist phone:', saveErr);
-        }
+        });
+        onPhoneSaved?.(clean);
       }
 
-      // 2. Obtain official PDF base64 representation
+      // 2. Obtain official PDF base64 representation locally (instant)
       let pdfBase64: string | undefined;
       try {
         const rawPdf = await getPdfBase64();
         if (rawPdf && typeof rawPdf === 'string') {
-          // Normalize to pure base64 (strip data uri prefixes like data:application/pdf;filename=...;base64,)
           const commaIdx = rawPdf.indexOf(',');
           if (commaIdx !== -1 && rawPdf.slice(0, commaIdx).includes('base64')) {
             pdfBase64 = rawPdf.slice(commaIdx + 1).trim();
@@ -251,53 +248,80 @@ export const WhatsAppDocumentModal: React.FC<WhatsAppDocumentModalProps> = ({
         console.warn('PDF generation in modal failed:', pdfErr);
       }
 
-      // 3. Dispatch to WhatsApp backend with robust error catching
+      // 3. Dispatch to WhatsApp backend in background so slow networks never freeze the user's screen
       const apiUrl = getApiUrl('/api/whatsapp/send-document');
-      const response = await fetch(apiUrl, {
+      const payload = {
+        phone: clean,
+        documentType,
+        patientName,
+        patientId,
+        title: documentTitle,
+        summaryLines,
+        detailsText,
+        totalAmount,
+        currency,
+        pdfBase64,
+        pdfFilename: pdfFilename || `${documentType.toLowerCase()}_${Date.now()}.pdf`,
+        staffName,
+        staffRole,
+        tenantId: tenantId || getActiveTenantId(),
+      };
+
+      window.dispatchEvent(
+        new CustomEvent('app-notification', {
+          detail: { message: `📲 Envoi WhatsApp en cours vers ${clean} (${patientName})...`, type: 'info' },
+        })
+      );
+
+      // Immediately unblock UI & close modal while Meta delivery completes in background
+      onSuccess?.();
+      setSending(false);
+      onClose();
+
+      fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: clean,
-          documentType,
-          patientName,
-          patientId,
-          title: documentTitle,
-          summaryLines,
-          detailsText,
-          totalAmount,
-          currency,
-          pdfBase64,
-          pdfFilename: pdfFilename || `${documentType.toLowerCase()}_${Date.now()}.pdf`,
-          staffName,
-          staffRole,
-          tenantId: tenantId || getActiveTenantId()
+        body: JSON.stringify(payload),
+      })
+        .then(async (response) => {
+          const responseText = await response.text();
+          let resJson: any = {};
+          try {
+            resJson = JSON.parse(responseText);
+          } catch {}
+          if (response.ok && resJson.success) {
+            window.dispatchEvent(
+              new CustomEvent('app-notification', {
+                detail: {
+                  message: `✓ Document WhatsApp transmis avec succès à ${patientName} (${clean}).`,
+                  type: 'success',
+                },
+              })
+            );
+          } else {
+            window.dispatchEvent(
+              new CustomEvent('app-notification', {
+                detail: {
+                  message: `⚠️ Échec envoi WhatsApp (${patientName}) : ${resJson?.message || `HTTP ${response.status}`}`,
+                  type: 'error',
+                },
+              })
+            );
+          }
         })
-      });
-
-      const responseText = await response.text();
-      let resJson: any;
-      try {
-        resJson = JSON.parse(responseText);
-      } catch (jsonErr) {
-        throw new Error(
-          `Le serveur WhatsApp démarre ou a répondu de façon inattendue (Code HTTP ${response.status}). Veuillez patienter 10 secondes et réessayer.`
-        );
-      }
-
-      if (!response.ok || !resJson.success) {
-        throw new Error(resJson?.message || `Erreur serveur HTTP ${response.status}`);
-      }
-
-      // Success
-      setSuccessData({
-        messageId: resJson.metaMessageId || resJson.messageId,
-        phoneSent: clean
-      });
-      onSuccess?.();
+        .catch(() => {
+          window.dispatchEvent(
+            new CustomEvent('app-notification', {
+              detail: {
+                message: `⚠️ Connexion instable : impossible de joindre le serveur WhatsApp pour ${patientName}.`,
+                type: 'error',
+              },
+            })
+          );
+        });
     } catch (err: any) {
       console.error('WhatsApp send error:', err);
-      setErrorMsg(err.message || 'Impossible de joindre le serveur WhatsApp.');
-    } finally {
+      setErrorMsg(err.message || 'Impossible de préparer le document WhatsApp.');
       setSending(false);
     }
   };

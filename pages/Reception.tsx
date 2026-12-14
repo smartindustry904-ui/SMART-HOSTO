@@ -38,6 +38,7 @@ import {
   doc, 
   setDoc, 
   getDocs, 
+  getDocsFromCache,
   query, 
   where,
   orderBy, 
@@ -1322,32 +1323,53 @@ const Reception: React.FC<ReceptionProps> = ({
     };
   }, [activeTenantId]);
 
-  // Reusable Helper to Generate sequential serial Enterprise patient ID
+  // Reusable Helper to Generate sequential serial Enterprise patient ID (0ms offline-first: memory + IndexedDB cache)
   const getNextSequentialIdsAndAssign = async () => {
-    let nextNum = 3; // start from 3 because 1 & 2 are auto-seeded
+    let maxNum = 2; // initial seeds have 1 and 2
+    const checkId = (idStr?: string) => {
+      if (!idStr) return;
+      const parts = String(idStr).split('-');
+      if (parts.length === 3) {
+        const num = parseInt(parts[2], 10);
+        if (!isNaN(num) && num > maxNum) {
+          maxNum = num;
+        }
+      }
+    };
+
+    // 1. Instant scan of in-memory live patients state (0ms)
+    (patients || []).forEach((p: any) => {
+      checkId(p?.id);
+      checkId(p?.patientId);
+      checkId(p?.dmeId);
+    });
+
+    // 2. Also scan local Firestore IndexedDB cache (~5ms, never stalls on slow network)
     try {
-      const snap = await getDocs(collection(db, 'patients'));
-      let maxNum = 2; // initial seeds have 1 and 2
-      snap.forEach(doc => {
-        const data = doc.data();
-        const checkId = (idStr: string) => {
-          if (!idStr) return;
-          const parts = idStr.split('-');
-          if (parts.length === 3) {
-            const num = parseInt(parts[2], 10);
-            if (!isNaN(num) && num > maxNum) {
-              maxNum = num;
-            }
-          }
-        };
+      const cacheSnap = await getDocsFromCache(collection(db, 'patients'));
+      cacheSnap.forEach((docSnap) => {
+        const data = docSnap.data();
         checkId(data.id);
         checkId(data.patientId);
+        checkId(docSnap.id);
       });
-      nextNum = maxNum + 1;
-    } catch (err) {
-      console.error("Error generating sequential patient ID:", err);
-      nextNum = Math.floor(Math.random() * 100000) + 3;
+    } catch {
+      if ((patients || []).length === 0) {
+        try {
+          const snap = await Promise.race([
+            getDocs(collection(db, 'patients')),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+          ]);
+          snap?.forEach((docSnap) => {
+            const data = docSnap.data();
+            checkId(data.id);
+            checkId(data.patientId);
+          });
+        } catch {}
+      }
     }
+
+    const nextNum = maxNum + 1;
     const padded = String(nextNum).padStart(6, '0');
     return {
       patientId: `PAT-2026-${padded}`,
