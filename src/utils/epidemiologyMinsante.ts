@@ -497,6 +497,11 @@ function extractDateIso(record: any): string {
     record?.deliveryDate,
     record?.date_accouchement,
     record?.arrivalTimestamp,
+    record?.dateValidation,
+    record?.dateSaisie,
+    record?.dateDemande,
+    record?.datePrelevement,
+    record?.sampleTime,
     record?.validatedAt,
     record?.requestedAt,
     record?.date,
@@ -793,8 +798,11 @@ export async function computeMinsanteWeeklyData(
   });
 
   // Lab requests (samplesCollected) & lab_results (confirmedCases)
+  const labReqMap = new Map<string, any>();
   labReqSnap.docs.forEach((d) => {
     const rec = d.data();
+    labReqMap.set(d.id, rec);
+    if (rec.id) labReqMap.set(String(rec.id), rec);
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
     const status = normalizeText(rec.statut || rec.status);
     if (status === 'annule') return;
@@ -805,8 +813,9 @@ export async function computeMinsanteWeeklyData(
       rec.test_name,
       rec.testName,
       rec.designation,
-      ...(Array.isArray(rec.examens) ? rec.examens.map((e: any) => e.nom || e.name || e) : []),
-      ...(Array.isArray(rec.tests) ? rec.tests.map((e: any) => e.nom || e.name || e) : []),
+      ...(Array.isArray(rec.examens) ? rec.examens.map((e: any) => e.nom || e.name || e.examName || e) : []),
+      ...(Array.isArray(rec.exams) ? rec.exams.map((e: any) => e.nom || e.name || e.examName || e) : []),
+      ...(Array.isArray(rec.tests) ? rec.tests.map((e: any) => e.nom || e.name || e.examName || e) : []),
     ]
       .filter(Boolean)
       .join(' ');
@@ -820,28 +829,84 @@ export async function computeMinsanteWeeklyData(
     }
   });
 
+  const isPositiveResult = (rawStr: string, hasAnormal = false): boolean => {
+    const s = normalizeText(rawStr);
+    if (
+      s.includes('positif') ||
+      s.includes('positive') ||
+      s.includes('confirme') ||
+      s.includes('detecte') ||
+      s.includes('reactif') ||
+      s.includes('reactive') ||
+      s.includes('present') ||
+      s.includes('trouve') ||
+      /(^|\s)\+{1,4}(\s|$)/.test(s)
+    ) {
+      return true;
+    }
+    return hasAnormal;
+  };
+
   labResSnap.docs.forEach((d) => {
     const rec = d.data();
     if (!belongsToTenant(rec, tenantId) || !inWeek(rec)) return;
-    const resultStr = normalizeText(
-      [rec.conclusion, rec.resultat, rec.interpretation, JSON.stringify(rec.parametres || rec.results || '')].join(' ')
-    );
-    const isPositive =
-      resultStr.includes('positif') ||
-      resultStr.includes('positive') ||
-      resultStr.includes('confirme') ||
-      resultStr.includes('detecte');
-    if (!isPositive) return;
+    if (normalizeText(rec.statut || rec.status) === 'rejete') return;
 
-    const examName = [rec.examen_nom, rec.examName, rec.nom, rec.test_name, rec.testName, rec.conclusion]
+    const linkedReq = labReqMap.get(String(rec.demandeId || '')) || {};
+    const linkedExamNames = [
+      linkedReq.examen_nom,
+      linkedReq.examName,
+      ...(Array.isArray(linkedReq.examens) ? linkedReq.examens.map((e: any) => e.nom || e.name || e.examName || e) : []),
+      ...(Array.isArray(linkedReq.exams) ? linkedReq.exams.map((e: any) => e.nom || e.name || e.examName || e) : []),
+    ]
       .filter(Boolean)
       .join(' ');
-    const matched = matchDiseaseRows(examName, null);
-    for (const rNum of matched) {
-      const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
-      if (rowDef && !rowDef.shadedCols.includes('confirmedCases')) {
-        grid[rNum].confirmedCases += 1;
-        matchedCount += 1;
+
+    if (Array.isArray(rec.lignes) && rec.lignes.length > 0) {
+      for (const ligne of rec.lignes) {
+        const paramVals = Array.isArray(ligne?.parametres)
+          ? ligne.parametres.map((p: any) => `${p.nom || ''} ${p.valeur || ''}`).join(' ')
+          : '';
+        const hasAnormal = Array.isArray(ligne?.parametres)
+          ? ligne.parametres.some((p: any) => p.isAnormal === true)
+          : false;
+        const resultStr = [ligne?.conclusion, paramVals, rec.commentaireGlobal].filter(Boolean).join(' ');
+        if (!isPositiveResult(resultStr, hasAnormal)) continue;
+
+        const examName = [ligne?.examName, ligne?.conclusion, paramVals, linkedExamNames]
+          .filter(Boolean)
+          .join(' ');
+        const matched = matchDiseaseRows(examName, null);
+        for (const rNum of matched) {
+          const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
+          if (rowDef && !rowDef.shadedCols.includes('confirmedCases')) {
+            grid[rNum].confirmedCases += 1;
+            matchedCount += 1;
+          }
+        }
+      }
+    } else {
+      const resultStr = [
+        rec.conclusion,
+        rec.resultat,
+        rec.interpretation,
+        rec.commentaireGlobal,
+        JSON.stringify(rec.parametres || rec.results || ''),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      if (!isPositiveResult(resultStr)) return;
+
+      const examName = [rec.examen_nom, rec.examName, rec.nom, rec.test_name, rec.testName, rec.conclusion, linkedExamNames]
+        .filter(Boolean)
+        .join(' ');
+      const matched = matchDiseaseRows(examName, null);
+      for (const rNum of matched) {
+        const rowDef = MINSANTE_ROWS.find((r) => r.num === rNum);
+        if (rowDef && !rowDef.shadedCols.includes('confirmedCases')) {
+          grid[rNum].confirmedCases += 1;
+          matchedCount += 1;
+        }
       }
     }
   });
