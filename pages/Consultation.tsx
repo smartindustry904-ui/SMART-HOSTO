@@ -4,7 +4,7 @@ import {
   LayoutDashboard, LogOut, ChevronRight, UserCheck,
   Activity, Thermometer, AlertTriangle, Calendar, BedDouble,
   TrendingUp, X, Check, MapPin, Clock, User, Heart, AlertCircle, FileText, RefreshCw, Loader2, Home, ArrowLeft,
-  MoreVertical, Stethoscope, Syringe, Edit3
+  MoreVertical, Stethoscope, Syringe, Edit3, Zap
 } from 'lucide-react';
 import WaitingRoom from './consultation/WaitingRoom';
 import ActiveConsultation from './consultation/ActiveConsultation';
@@ -23,7 +23,7 @@ import { MedicalStatusBadge } from '../components/common/MedicalStatusBadge';
 import { MicroHeader } from '../components/common/MicroHeader';
 import { User as UserType, PaymentRequest } from '../types';
 import { useHospitalServices, useSettings, useMedicalActs, getDefaultMedicalActs } from '../hooks/useSettings';
-import { db, sanitizeData } from '../src/firebase';
+import { db, sanitizeData, commitFirestoreFast } from '../src/firebase';
 import { collection, doc, setDoc, getDocs, query, where, updateDoc, onSnapshot, getDoc, writeBatch } from 'firebase/firestore';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import {
@@ -52,6 +52,11 @@ import {
   subscribeUnifiedActiveHospitalisations,
 } from '../src/utils/patientAtomicity';
 import { TransferConfirmationModal } from '../components/common/TransferConfirmationModal';
+import {
+  SimplifiedConsultationWorkspace,
+  ClinicalSharedDraft,
+} from '../components/consultation/SimplifiedConsultationWorkspace';
+import { QuickClosureDiagnosticModal } from '../components/consultation/QuickClosureDiagnosticModal';
 
 interface ConsultationProps {
   user?: UserType;
@@ -261,6 +266,131 @@ const Consultation: React.FC<ConsultationProps> = ({
   }, [waitingQueue]);
   const [consultationTab, setConsultationTab] = useState<ConsultationTab>('GENERAL');
   const [planningPatient, setPlanningPatient] = useState<any | null>(null);
+
+  // Dual Consultation Mode: 'SIMPLIFIED' (Consultation Simplifiée / Libre) vs 'STRUCTURED' (Consultation Structurée)
+  const modeStorageKey = `smarthosto_consultation_mode_${user?.id || 'default'}`;
+  const [consultationMode, setConsultationMode] = useState<'SIMPLIFIED' | 'STRUCTURED'>(() => {
+    try {
+      const saved = localStorage.getItem(modeStorageKey);
+      if (saved === 'SIMPLIFIED' || saved === 'STRUCTURED') return saved;
+    } catch {}
+    return 'SIMPLIFIED';
+  });
+  const handleSelectConsultationMode = (nextMode: 'SIMPLIFIED' | 'STRUCTURED') => {
+    setConsultationMode(nextMode);
+    try {
+      localStorage.setItem(modeStorageKey, nextMode);
+    } catch {}
+  };
+
+  // Shared clinical draft preserved seamlessly when switching between Simplifiée & Structurée
+  const [clinicalDraft, setClinicalDraft] = useState<ClinicalSharedDraft>({
+    motif: '',
+    observation: '',
+    diagnosticPrincipal: '',
+    diagnosticDifferentiel: '',
+  });
+  const [quickClosurePatient, setQuickClosurePatient] = useState<any | null>(null);
+  const [quickClosureFromSimplified, setQuickClosureFromSimplified] = useState(false);
+  const [labStatusByPatient, setLabStatusByPatient] = useState<
+    Record<string, { validatedCount: number; pendingCount: number }>
+  >({});
+
+  // Hydrate shared clinicalDraft when opening or switching activePatient
+  useEffect(() => {
+    if (!activePatient) return;
+    const baseMotif = activePatient.motifLabel || activePatient.motif || '';
+    const baseObs = activePatient.observation || '';
+    const basePrincipal =
+      activePatient.diagnostic_principal ||
+      (activePatient.diagnosis &&
+      activePatient.diagnosis !== 'Diagnostic non précisé' &&
+      activePatient.diagnosis !== 'Consultation Clinique'
+        ? activePatient.diagnosis
+        : '');
+    const baseDiff = activePatient.diagnostic_differentiel || '';
+
+    setClinicalDraft({
+      motif: baseMotif,
+      observation: baseObs,
+      diagnosticPrincipal: basePrincipal,
+      diagnosticDifferentiel: baseDiff,
+    });
+
+    const targetPid = activePatient.patientId || activePatient.id;
+    if (!targetPid) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'consultations'), where('patientId', '==', targetPid)))
+      .then((snap) => {
+        if (cancelled) return;
+        const docs = snap.docs
+          .map((d) => ({ ...(d.data() as any), _docId: d.id }))
+          .filter((d) => belongsToTenant(d, activeTenantId))
+          .sort((a, b) =>
+            String(b.updatedAt || b.createdAt || '').localeCompare(
+              String(a.updatedAt || a.createdAt || '')
+            )
+          );
+        const matched =
+          (activePatient.consultationId &&
+            docs.find((d) => d.id === activePatient.consultationId || d._docId === activePatient.consultationId)) ||
+          docs.find((d) => d.status === 'draft' || d.statut === 'EN_COURS' || !d.isClotured);
+        if (matched) {
+          setClinicalDraft((prev) => ({
+            motif: prev.motif || matched.motif || '',
+            observation: prev.observation || matched.observation || '',
+            diagnosticPrincipal:
+              prev.diagnosticPrincipal ||
+              matched.diagnostic_principal ||
+              (matched.diagnosis &&
+              matched.diagnosis !== 'Diagnostic non précisé' &&
+              matched.diagnosis !== 'Consultation Clinique'
+                ? matched.diagnosis
+                : ''),
+            diagnosticDifferentiel:
+              prev.diagnosticDifferentiel || matched.diagnostic_differentiel || '',
+          }));
+          if (!activePatient.consultationId && (matched.id || matched._docId)) {
+            setActivePatient((prev: any) =>
+              prev ? { ...prev, consultationId: matched.id || matched._docId } : null
+            );
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatient?.id, activePatient?.consultationId, activeTenantId]);
+
+  // Live Lab status summary per patient for Patients en cours badges
+  useEffect(() => {
+    const unsub = onSnapshot(
+      collection(db, 'lab_requests'),
+      (snap) => {
+        const map: Record<string, { validatedCount: number; pendingCount: number }> = {};
+        const cutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+        snap.docs.forEach((d) => {
+          const r = d.data() as any;
+          if (!belongsToTenant(r, activeTenantId)) return;
+          const created = new Date(r.createdAt || r.date || 0).getTime();
+          if (created && created < cutoffMs) return;
+          const keys = [r.patientId, r.dmeId].filter(Boolean).map(String);
+          const st = String(r.status || '').toLowerCase();
+          const isValidated = ['validé', 'valide', 'terminé', 'termine', 'completed', 'validated', 'published'].includes(st);
+          keys.forEach((k) => {
+            if (!map[k]) map[k] = { validatedCount: 0, pendingCount: 0 };
+            if (isValidated) map[k].validatedCount += 1;
+            else map[k].pendingCount += 1;
+          });
+        });
+        setLabStatusByPatient(map);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [activeTenantId]);
 
   // Popup overlay states
   const [showHospitalizationDialog, setShowHospitalizationDialog] = useState(false);
@@ -1478,18 +1608,32 @@ const Consultation: React.FC<ConsultationProps> = ({
         practitionerName: practitionerName,
         practitionerRole: user?.role || 'MEDECIN',
         doctorEmail: user?.email || '',
-        motif: data.motif || activePatient.motif || '',
+        motif: data.motif || clinicalDraft.motif || activePatient.motif || '',
         diagnosis: (data.hypotheses?.principal && data.hypotheses.principal !== 'Diagnostic non précisé')
           ? data.hypotheses.principal
-          : (data.motif || activePatient.motif || 'Consultation Clinique'),
+          : (clinicalDraft.diagnosticPrincipal || data.motif || clinicalDraft.motif || activePatient.motif || 'Consultation Clinique'),
+        diagnostic_principal: (data.hypotheses?.principal && data.hypotheses.principal !== 'Diagnostic non précisé')
+          ? data.hypotheses.principal
+          : (clinicalDraft.diagnosticPrincipal || ''),
+        diagnostic_differentiel:
+          (Array.isArray(data.hypotheses?.differentiels)
+            ? data.hypotheses.differentiels.filter(Boolean).join(', ')
+            : (data.hypotheses?.differentiel || data.diagnostic_differentiel)) ||
+          clinicalDraft.diagnosticDifferentiel ||
+          '',
         treatment: data.prescriptions?.map((p: any) => p.name).join(', ') || 'Néant',
         exams: data.examensDemandes?.map((e: any) => e.name).join(', ') || 'Néant',
-        observation: data.observation || '',
+        observation: data.observation || clinicalDraft.observation || '',
         type: data.mode === 'gynecologie' ? 'Consultation Gynécologique' : data.mode === 'obstetrique' ? 'CPN / Maternité' : 'Consultation Générale',
         status: 'draft',
+        statut: 'EN_COURS',
+        updatedAt: today.toISOString(),
         createdAt: today.toISOString()
       };
-      await setDoc(consDocRef, sanitizeData(stampTenantData(consultationPayload, user)));
+      await commitFirestoreFast(
+        setDoc(consDocRef, sanitizeData(stampTenantData(consultationPayload, user)), { merge: true }),
+        350
+      );
 
       // Keep consultationId stored inside activePatient so subsequent edits/closures reference the same doc
       setActivePatient((prev: any) => prev ? { ...prev, consultationId } : null);
@@ -1508,16 +1652,26 @@ const Consultation: React.FC<ConsultationProps> = ({
         practitionerId: practitionerId,
         practitionerName: practitionerName,
         practitionerRole: user?.role || 'MEDECIN',
-        motif: data.motif || activePatient.motif || '',
+        motif: data.motif || clinicalDraft.motif || activePatient.motif || '',
         diagnosis: (data.hypotheses?.principal && data.hypotheses.principal !== 'Diagnostic non précisé')
           ? data.hypotheses.principal
-          : (data.motif || activePatient.motif || 'Consultation Clinique'),
+          : (clinicalDraft.diagnosticPrincipal || data.motif || clinicalDraft.motif || activePatient.motif || 'Consultation Clinique'),
+        diagnostic_principal: (data.hypotheses?.principal && data.hypotheses.principal !== 'Diagnostic non précisé')
+          ? data.hypotheses.principal
+          : (clinicalDraft.diagnosticPrincipal || ''),
+        diagnostic_differentiel:
+          (Array.isArray(data.hypotheses?.differentiels)
+            ? data.hypotheses.differentiels.filter(Boolean).join(', ')
+            : (data.hypotheses?.differentiel || data.diagnostic_differentiel)) ||
+          clinicalDraft.diagnosticDifferentiel ||
+          '',
         treatment: data.prescriptions || [],
         exams: data.examensDemandes || [],
-        observation: data.observation || '',
+        observation: data.observation || clinicalDraft.observation || '',
         status: 'draft',
+        statut: 'EN_COURS',
         updatedAt: today.toISOString()
-      }, user)));
+      }, user)), { merge: true });
 
       // 3. Create entry in 'audit_logs'
       await setDoc(doc(collection(db, 'audit_logs')), sanitizeData({
@@ -1627,16 +1781,27 @@ const Consultation: React.FC<ConsultationProps> = ({
         practitionerName: practitionerName,
         practitionerRole: user?.role || 'MEDECIN',
         doctorEmail: user?.email || '',
-        motif: compilationData.motif || activePatient?.motif || '',
+        motif: compilationData.motif || clinicalDraft.motif || activePatient?.motif || '',
         diagnosis: (compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
           ? compilationData.hypotheses.principal
-          : (compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+          : (clinicalDraft.diagnosticPrincipal || compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+        diagnostic_principal: (compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
+          ? compilationData.hypotheses.principal
+          : (clinicalDraft.diagnosticPrincipal || compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+        diagnostic_differentiel:
+          (Array.isArray(compilationData.hypotheses?.differentiels)
+            ? compilationData.hypotheses.differentiels.filter(Boolean).join(', ')
+            : (compilationData.hypotheses?.differentiel || compilationData.diagnostic_differentiel)) ||
+          clinicalDraft.diagnosticDifferentiel ||
+          '',
         treatment: compilationData.prescriptions?.map((p: any) => p.name).join(', ') || 'Néant',
         exams: compilationData.examensDemandes?.map((e: any) => e.name).join(', ') || 'Néant',
-        observation: compilationData.observation,
+        observation: compilationData.observation || clinicalDraft.observation || '',
         type: compilationData.mode === 'gynecologie' ? 'Consultation Gynécologique' : compilationData.mode === 'obstetrique' ? 'CPN / Maternité' : 'Consultation Générale',
         status: 'cloture',
+        statut: 'CLOTUREE',
         isClotured: true,
+        date_cloture: today.toISOString(),
         cloturedAt: today.toISOString(),
         cloturedBy: practitionerName,
         cloturedById: practitionerId,
@@ -1657,15 +1822,26 @@ const Consultation: React.FC<ConsultationProps> = ({
         doctorId: practitionerId,
         practitionerId: practitionerId,
         practitionerName: practitionerName,
-        motif: compilationData.motif || activePatient?.motif || '',
+        motif: compilationData.motif || clinicalDraft.motif || activePatient?.motif || '',
         diagnosis: (compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
           ? compilationData.hypotheses.principal
-          : (compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+          : (clinicalDraft.diagnosticPrincipal || compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+        diagnostic_principal: (compilationData.hypotheses?.principal && compilationData.hypotheses.principal !== 'Diagnostic non précisé')
+          ? compilationData.hypotheses.principal
+          : (clinicalDraft.diagnosticPrincipal || compilationData.motif || activePatient?.motif || 'Consultation Clinique'),
+        diagnostic_differentiel:
+          (Array.isArray(compilationData.hypotheses?.differentiels)
+            ? compilationData.hypotheses.differentiels.filter(Boolean).join(', ')
+            : (compilationData.hypotheses?.differentiel || compilationData.diagnostic_differentiel)) ||
+          clinicalDraft.diagnosticDifferentiel ||
+          '',
         treatment: compilationData.prescriptions || [],
         exams: compilationData.examensDemandes || [],
-        observation: compilationData.observation || '',
+        observation: compilationData.observation || clinicalDraft.observation || '',
         status: 'cloture',
+        statut: 'CLOTUREE',
         isClotured: true,
+        date_cloture: today.toISOString(),
         cloturedAt: today.toISOString(),
         updatedAt: today.toISOString()
       }, user)));
@@ -3016,6 +3192,11 @@ const Consultation: React.FC<ConsultationProps> = ({
                 setConsultationTab('MEDICAL');
                 setActiveMenu('CONSULTATION');
               }}
+              onQuickClose={(p) => {
+                setQuickClosureFromSimplified(false);
+                setQuickClosurePatient(p);
+              }}
+              labStatusByPatient={labStatusByPatient}
               onManageDischarge={(p) => {
                 setActivePatient(p);
                 setConsultationTab('GENERAL');
@@ -3096,8 +3277,38 @@ const Consultation: React.FC<ConsultationProps> = ({
 
                 {/* Full-Width Clinical Workspace */}
                 <div className="w-full flex flex-col flex-1 min-h-0 space-y-3">
-                  {/* Unified Dossier Patient Tab Bar + Single Consolidated Actions Dropdown */}
+                  {/* Unified Dossier Patient Tab Bar + Dual Mode Switcher + Single Consolidated Actions Dropdown */}
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900/90 px-2.5 py-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs shrink-0">
+                    {/* Segmented Dual Consultation Mode Switcher */}
+                    <div
+                      className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shrink-0"
+                      title="Votre mode préféré est mémorisé automatiquement"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectConsultationMode('SIMPLIFIED')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                          consultationMode === 'SIMPLIFIED'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Zap size={12} /> Consultation Simplifiée
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectConsultationMode('STRUCTURED')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                          consultationMode === 'STRUCTURED'
+                            ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <ClipboardList size={12} /> Consultation Structurée
+                      </button>
+                    </div>
+
+                    {consultationMode === 'STRUCTURED' && (
                     <div
                       data-guide-title="Onglets du Dossier Clinique"
                       data-guide-desc="Accède aux volets métier isolés : Vue générale, Notes & Dictée vocale, Ordonnance Pharmacie, Examens Labo, Soins Infirmiers et Historique."
@@ -3125,6 +3336,7 @@ const Consultation: React.FC<ConsultationProps> = ({
                         </button>
                       ))}
                     </div>
+                    )}
 
                     <div className="flex items-center gap-2 shrink-0">
                       {/* Single Consolidated Secondary Actions Dropdown */}
@@ -3306,8 +3518,37 @@ const Consultation: React.FC<ConsultationProps> = ({
                     </div>
                   </div>
 
-                  {/* Tab Content */}
+                  {/* Tab Content / Dual Consultation Mode Content */}
                   <div className="flex-1">
+                    {consultationMode === 'SIMPLIFIED' ? (
+                      <SimplifiedConsultationWorkspace
+                        patient={activePatient}
+                        user={user!}
+                        draft={clinicalDraft}
+                        onChangeDraft={setClinicalDraft}
+                        isSaving={isSavingDraft}
+                        isClosing={isClosing}
+                        onSaveEnCours={async () => {
+                          await handleSave({
+                            motif: clinicalDraft.motif || activePatient.motif || '',
+                            observation: clinicalDraft.observation || '',
+                            hypotheses: {
+                              principal: clinicalDraft.diagnosticPrincipal || '',
+                              differentiel: clinicalDraft.diagnosticDifferentiel || '',
+                            },
+                            diagnostic_differentiel: clinicalDraft.diagnosticDifferentiel || '',
+                            prescriptions: [],
+                            examensDemandes: [],
+                            mode: 'generale',
+                          });
+                        }}
+                        onOpenClosureModal={() => {
+                          setQuickClosureFromSimplified(true);
+                          setQuickClosurePatient(activePatient);
+                        }}
+                      />
+                    ) : (
+                      <>
                     {consultationTab === 'GENERAL' && (
                       <VueGenerale 
                         patient={activePatient} 
@@ -3356,6 +3597,8 @@ const Consultation: React.FC<ConsultationProps> = ({
                       <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-xs animate-in fade-in">
                         <HistoryTab patientId={activePatient.id} />
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -4378,6 +4621,41 @@ const Consultation: React.FC<ConsultationProps> = ({
           </div>
         </div>
       )}
+      <QuickClosureDiagnosticModal
+        isOpen={Boolean(quickClosurePatient)}
+        patient={quickClosurePatient}
+        user={user!}
+        establishment={establishment}
+        initialDraft={quickClosureFromSimplified ? clinicalDraft : null}
+        onClose={() => {
+          setQuickClosurePatient(null);
+          setQuickClosureFromSimplified(false);
+        }}
+        onClosed={({ patientId }) => {
+          const closedPatient = quickClosurePatient;
+          setQuickClosurePatient(null);
+          setQuickClosureFromSimplified(false);
+          if (setWaitingQueue) {
+            setWaitingQueue((prev) =>
+              prev.filter(
+                (q) =>
+                  q.id !== patientId &&
+                  q.patientId !== patientId &&
+                  q.queueDocId !== closedPatient?.queueDocId
+              )
+            );
+          }
+          if (activePatient && (activePatient.id === patientId || activePatient.patientId === patientId)) {
+            setActivePatient(null);
+            setActiveMenu('WAITING_ROOM');
+          }
+          window.dispatchEvent(
+            new CustomEvent('app-notification', {
+              detail: `✓ Consultation clôturée et archivée pour ${closedPatient?.lastName || ''} ${closedPatient?.firstName || ''}`,
+            })
+          );
+        }}
+      />
       <TransferConfirmationModal
         isOpen={Boolean(pendingReorientation)}
         patientName={

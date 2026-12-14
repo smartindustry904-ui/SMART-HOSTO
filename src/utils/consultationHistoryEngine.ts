@@ -88,6 +88,8 @@ export interface ConsultationEpisode {
   service: string;
   motif: string;
   diagnosis: string;
+  diagnosticPrincipal?: string;
+  diagnosticDifferentiel?: string;
   observation: string;
   vitals?: {
     temp?: string | number;
@@ -688,7 +690,9 @@ export function aggregateConsultationEpisodes(
       doctor: String(c.doctor || c.doctorName || 'Dr. Référent'),
       service: String(serviceLabel),
       motif: String(c.motif || c.reason || c.type || 'Consultation médicale').trim(),
-      diagnosis: String(c.diagnosis || c.diagnostic || '').trim(),
+      diagnosis: String(c.diagnostic_principal || c.diagnosis || c.diagnostic || '').trim(),
+      diagnosticPrincipal: String(c.diagnostic_principal || c.diagnosis || c.diagnostic || '').trim() || undefined,
+      diagnosticDifferentiel: String(c.diagnostic_differentiel || '').trim() || undefined,
       observation: String(c.observation || c.notes || c.clinicalNotes || '').trim(),
       vitals: c.vitals
         ? {

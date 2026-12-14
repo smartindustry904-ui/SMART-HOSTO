@@ -14,6 +14,8 @@ interface WaitingRoomProps {
   onCancelPatient?: (patient: any, reason: string) => void;
   onReorientPatient?: (patient: any, targetService: string) => void;
   onResumeConsultation?: (patient: any) => void;
+  onQuickClose?: (patient: any) => void;
+  labStatusByPatient?: Record<string, { validatedCount: number; pendingCount: number }>;
   onManageDischarge?: (patient: any) => void;
 }
 
@@ -30,6 +32,8 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
   onCancelPatient,
   onReorientPatient,
   onResumeConsultation,
+  onQuickClose,
+  labStatusByPatient = {},
   onManageDischarge
 }) => {
   const [activeTab, setActiveTab] = useState<'WAITING' | 'IN_PROGRESS' | 'HOSPITALIZED'>('WAITING');
@@ -427,6 +431,27 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
                       }`}>
                         {p.status === 'ready_for_discharge' ? '✓ Clôturé' : '● En cours de saisie'}
                       </span>
+                      {(() => {
+                        const labInfo =
+                          labStatusByPatient[p.patientId || p.id] ||
+                          labStatusByPatient[p.id] ||
+                          labStatusByPatient[p.dmeId];
+                        if (!labInfo) return null;
+                        return (
+                          <>
+                            {labInfo.validatedCount > 0 && (
+                              <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border bg-emerald-50 border-emerald-200 text-emerald-700 flex items-center gap-1">
+                                <TestTube size={10} /> ✓ Résultats Labo disponibles ({labInfo.validatedCount})
+                              </span>
+                            )}
+                            {labInfo.pendingCount > 0 && (
+                              <span className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border bg-amber-50 border-amber-200 text-amber-700 flex items-center gap-1">
+                                <Clock size={10} /> Examens en attente ({labInfo.pendingCount})
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -455,12 +480,27 @@ const WaitingRoom: React.FC<WaitingRoomProps> = ({
                       <Check size={14} /> Gérer la sortie (Décharge) <ChevronRight size={14} />
                     </button>
                   ) : (
-                    <button 
-                      onClick={() => onResumeConsultation && onResumeConsultation(p)}
-                      className="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-2xl font-black text-xs uppercase tracking-wider shadow-md hover:shadow-blue-600/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Activity size={14} /> Reprendre Consultation <ChevronRight size={14} />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button 
+                        onClick={() => onResumeConsultation && onResumeConsultation(p)}
+                        className="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-3 py-3 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-md hover:shadow-blue-600/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Activity size={13} /> Reprendre
+                      </button>
+                      {onQuickClose && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onQuickClose(p);
+                          }}
+                          title="Confirmer le diagnostic et clôturer directement la consultation"
+                          className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-3 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-md hover:shadow-emerald-600/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Check size={13} className="stroke-[3]" /> Clôturer
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

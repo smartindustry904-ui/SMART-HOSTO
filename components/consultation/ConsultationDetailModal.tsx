@@ -266,13 +266,25 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl border border-slate-200 bg-white">
-                  <p className="text-[10px] font-black uppercase text-slate-400">Motif &amp; Diagnostic Retenu</p>
-                  <p className="font-black text-slate-900 text-sm mt-0.5">
-                    {episode.diagnosis || 'Diagnostic non précisé'}
-                  </p>
-                  {episode.motif && episode.motif !== episode.diagnosis && (
-                    <p className="text-[11px] text-slate-500 mt-0.5">Motif : {episode.motif}</p>
+                <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-emerald-700">Diagnostic Principal Retenu</p>
+                    <p className="font-black text-slate-900 text-sm mt-0.5">
+                      {episode.diagnosticPrincipal || episode.diagnosis || 'Diagnostic non précisé'}
+                    </p>
+                  </div>
+                  {episode.diagnosticDifferentiel && (
+                    <div className="pt-1.5 border-t border-slate-100">
+                      <p className="text-[10px] font-black uppercase text-amber-700">Diagnostic Différentiel</p>
+                      <p className="text-xs font-semibold text-slate-700 mt-0.5 whitespace-pre-line">
+                        {episode.diagnosticDifferentiel}
+                      </p>
+                    </div>
+                  )}
+                  {episode.motif && episode.motif !== (episode.diagnosticPrincipal || episode.diagnosis) && (
+                    <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                      <span className="font-bold">Motif :</span> {episode.motif}
+                    </p>
                   )}
                 </div>
                 <div className="p-3 rounded-xl border border-slate-200 bg-white">
