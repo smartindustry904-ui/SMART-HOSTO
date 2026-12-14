@@ -109,6 +109,51 @@ export interface ConsultationEpisode {
   isOrphanEpisode?: boolean;
 }
 
+const isEmptyClinicalPlaceholder = (val?: any): boolean => {
+  const s = String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[.\-–—_\s]+/g, ' ')
+    .trim();
+  return (
+    !s ||
+    s === 'neant' ||
+    s === 'aucun' ||
+    s === 'aucune' ||
+    s === 'ras' ||
+    s === 'r a s' ||
+    s === 'n/a' ||
+    s === 'na' ||
+    s === 'none' ||
+    s === 'sans' ||
+    s === 'null' ||
+    s === 'undefined'
+  );
+};
+
+const resolveEpisodeAge = (pt?: any, fallbackAge?: any): number | string | undefined => {
+  const rawAge = pt?.age ?? fallbackAge;
+  if (rawAge !== undefined && rawAge !== null && rawAge !== '' && Number(rawAge) > 0) {
+    return rawAge;
+  }
+  const dobRaw = pt?.birthDate || pt?.dateOfBirth || pt?.dateNaissance;
+  if (dobRaw) {
+    const dob = new Date(dobRaw);
+    if (!Number.isNaN(dob.getTime())) {
+      const now = new Date();
+      let years = now.getFullYear() - dob.getFullYear();
+      const m = now.getMonth() - dob.getMonth();
+      if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) years--;
+      if (years >= 1) return years;
+      const months = Math.max(0, (now.getFullYear() - dob.getFullYear()) * 12 + (now.getMonth() - dob.getMonth()));
+      return months > 0 ? `${months} mois` : 0;
+    }
+  }
+  if (rawAge === 0) return 0;
+  return undefined;
+};
+
 export function canonicalizePatientId(raw?: string | null): string {
   const s = String(raw || '').trim();
   if (!s) return '';
@@ -180,7 +225,7 @@ function buildMedicationRows(rxDoc: any): EpisodeMedication[] {
 
   if (items.length === 0) {
     const text = String(rxDoc.treatment || rxDoc.prescription || rxDoc.name || '').trim();
-    if (!text) return [];
+    if (isEmptyClinicalPlaceholder(text)) return [];
     return [
       {
         id: `${rxDoc.id}-0`,
@@ -604,7 +649,7 @@ export function aggregateConsultationEpisodes(
 
     const rawStatus = String(c.status || '').toLowerCase();
     const statusLabel: ConsultationEpisode['statusLabel'] =
-      rawStatus === 'en_cours' || rawStatus === 'in_progress'
+      rawStatus === 'en_cours' || rawStatus === 'in_progress' || rawStatus === 'draft' || rawStatus === 'brouillon'
         ? 'En cours'
         : rawStatus === 'archived' || rawStatus === 'archivée'
         ? 'Archivée'
@@ -634,7 +679,7 @@ export function aggregateConsultationEpisodes(
         age: c.age || 30,
         gender: c.gender || 'M',
       },
-      age: pt?.age ?? c.age,
+      age: resolveEpisodeAge(pt, c.age),
       gender: pt?.gender ?? c.gender,
       timestamp: parsed.ms,
       dateFormatted: parsed.dateFormatted,
@@ -668,7 +713,8 @@ export function aggregateConsultationEpisodes(
     };
 
     // If the consultation itself carried inline treatment/exams strings without child docs, keep them ready as fallback
-    if (c.treatment && typeof c.treatment === 'string' && c.treatment.trim()) {
+    // Exclude placeholder values like "Néant", "Aucun", "RAS", "-"
+    if (c.treatment && typeof c.treatment === 'string' && !isEmptyClinicalPlaceholder(c.treatment)) {
       ep.medications.push({
         id: `${c.id}-inline-rx`,
         name: c.treatment.trim(),
@@ -756,7 +802,7 @@ export function aggregateConsultationEpisodes(
         age: child.patientAge || 30,
         gender: child.patientGender || 'M',
       },
-      age: pt?.age ?? child.patientAge,
+      age: resolveEpisodeAge(pt, child.patientAge),
       gender: pt?.gender ?? child.patientGender,
       timestamp: parsed.ms,
       dateFormatted: parsed.dateFormatted,

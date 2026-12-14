@@ -210,7 +210,11 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                     <span className="font-mono text-blue-700 font-bold">#{episode.dmeNumber}</span>
                   </p>
                   <p className="text-[11px] text-slate-500 font-semibold">
-                    {episode.age ? `${episode.age} ans` : 'Âge N/R'} •{' '}
+                    {episode.age !== undefined && episode.age !== null && episode.age !== ''
+                      ? (typeof episode.age === 'string' && /mois|an|jour/i.test(episode.age)
+                          ? episode.age
+                          : `${episode.age} ans`)
+                      : 'Âge N/R'} •{' '}
                     {episode.gender === 'F' ? 'Féminin' : 'Masculin'}
                   </p>
                 </div>

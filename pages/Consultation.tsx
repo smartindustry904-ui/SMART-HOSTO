@@ -2879,9 +2879,21 @@ const Consultation: React.FC<ConsultationProps> = ({
 
   const uniqueInProgressMap = new Map<string, any>();
   [...rawInProgress, ...inProgressAppointmentPatients].forEach(p => {
-    const key = p.queueDocId || p.appointmentId || p.id;
-    if (key && !uniqueInProgressMap.has(key)) {
+    const rawPid = String(p.patientId || p.dmeId || p.id || '').trim();
+    const key = rawPid
+      ? rawPid.replace(/^(PAT|DME)-/i, 'CANON-').toUpperCase()
+      : (p.queueDocId || p.appointmentId || '');
+    if (!key) return;
+    const existing = uniqueInProgressMap.get(key);
+    if (!existing) {
       uniqueInProgressMap.set(key, p);
+    } else {
+      // Prefer the entry with recorded vitals & a valid non-zero age
+      const existingScore = (existing.vitals ? 2 : 0) + (Number(existing.age) > 0 ? 1 : 0);
+      const candidateScore = (p.vitals ? 2 : 0) + (Number(p.age) > 0 ? 1 : 0);
+      if (candidateScore > existingScore) {
+        uniqueInProgressMap.set(key, p);
+      }
     }
   });
   const consultationInProgressQueue = Array.from(uniqueInProgressMap.values());
