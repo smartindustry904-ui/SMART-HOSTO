@@ -1752,7 +1752,7 @@ const Consultation: React.FC<ConsultationProps> = ({
       .filter(({ p }) => !p.isTransmitted && !p.est_externe && !p.isExternal);
     const untransmittedLabItems = (validatedData.examensDemandes || [])
       .map((e: any, idx: number) => ({ e, key: getClosureItemKey(e, idx) }))
-      .filter(({ e }) => !e.isTransmitted);
+      .filter(({ e }) => !e.isTransmitted && !e.est_externe && !e.isExternal);
 
     setCompilationData(validatedData);
     setSelectedClosurePharmaKeys(untransmittedMeds.map((x) => x.key));
@@ -1916,7 +1916,7 @@ const Consultation: React.FC<ConsultationProps> = ({
       // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY for selectively checked lab exams
       const untransmittedExams = dispatchToLab
         ? (compilationData.examensDemandes || []).filter((e: any, idx: number) => {
-            if (e.isTransmitted) return false;
+            if (e.isTransmitted || e.est_externe || e.isExternal) return false;
             return selectedClosureLabKeys.includes(getClosureKey(e, idx));
           })
         : [];
@@ -3306,7 +3306,10 @@ const Consultation: React.FC<ConsultationProps> = ({
                     >
                       <button
                         type="button"
-                        onClick={() => handleSelectConsultationMode('SIMPLIFIED')}
+                        onClick={() => {
+                          handleSelectConsultationMode('SIMPLIFIED');
+                          setConsultationTab('MEDICAL');
+                        }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                           consultationMode === 'SIMPLIFIED'
                             ? 'bg-blue-600 text-white shadow-xs'
@@ -3317,7 +3320,10 @@ const Consultation: React.FC<ConsultationProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleSelectConsultationMode('STRUCTURED')}
+                        onClick={() => {
+                          handleSelectConsultationMode('STRUCTURED');
+                          setConsultationTab('MEDICAL');
+                        }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                           consultationMode === 'STRUCTURED'
                             ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-xs'
@@ -3328,7 +3334,6 @@ const Consultation: React.FC<ConsultationProps> = ({
                       </button>
                     </div>
 
-                    {consultationMode === 'STRUCTURED' && (
                     <div
                       data-guide-title="Onglets du Dossier Clinique"
                       data-guide-desc="Accède aux volets métier isolés : Vue générale, Notes & Dictée vocale, Ordonnance Pharmacie, Examens Labo, Soins Infirmiers et Historique."
@@ -3356,7 +3361,6 @@ const Consultation: React.FC<ConsultationProps> = ({
                         </button>
                       ))}
                     </div>
-                    )}
 
                     <div className="flex items-center gap-2 shrink-0">
                       {/* Single Consolidated Secondary Actions Dropdown */}
@@ -3538,55 +3542,8 @@ const Consultation: React.FC<ConsultationProps> = ({
                     </div>
                   </div>
 
-                  {/* Tab Content / Dual Consultation Mode Content */}
+                  {/* Tab Content */}
                   <div className="flex-1">
-                    {consultationMode === 'SIMPLIFIED' ? (
-                      <SimplifiedConsultationWorkspace
-                        patient={activePatient}
-                        user={user!}
-                        establishment={establishment}
-                        draft={clinicalDraft}
-                        onChangeDraft={setClinicalDraft}
-                        isSaving={isSavingDraft}
-                        isClosing={isClosing}
-                        onSendExamsNow={async (exams) => {
-                          await handleSendExams({
-                            motif: clinicalDraft.motif || activePatient.motif || '',
-                            observation: clinicalDraft.observation || '',
-                            examensDemandes: exams,
-                            prescriptions: clinicalDraft.prescriptions,
-                          });
-                        }}
-                        onSendPrescriptionsNow={async (meds) => {
-                          await handleSendPrescription({
-                            motif: clinicalDraft.motif || activePatient.motif || '',
-                            observation: clinicalDraft.observation || '',
-                            prescriptions: meds,
-                            examensDemandes: clinicalDraft.examensDemandes,
-                          });
-                        }}
-                        onSaveEnCours={async () => {
-                          await handleSave({
-                            motif: clinicalDraft.motif || activePatient.motif || '',
-                            observation: clinicalDraft.observation || '',
-                            hypotheses: {
-                              principal: clinicalDraft.diagnosticPrincipal || '',
-                              differentiel: clinicalDraft.diagnosticDifferentiel || '',
-                            },
-                            diagnostic_differentiel: clinicalDraft.diagnosticDifferentiel || '',
-                            prescriptions: clinicalDraft.prescriptions,
-                            examensDemandes: clinicalDraft.examensDemandes,
-                            soinsDemandes: clinicalDraft.soinsDemandes || [],
-                            mode: 'generale',
-                          });
-                        }}
-                        onOpenClosureModal={() => {
-                          setQuickClosureFromSimplified(true);
-                          setQuickClosurePatient(activePatient);
-                        }}
-                      />
-                    ) : (
-                      <>
                     {consultationTab === 'GENERAL' && (
                       <VueGenerale 
                         patient={activePatient} 
@@ -3615,6 +3572,10 @@ const Consultation: React.FC<ConsultationProps> = ({
                         onSendExams={handleSendExams}
                         onHospitalize={handleHospitalize}
                         isCurrentlyHospitalized={isCurrentlyHospitalized || activePatient?.hospitalizationStatus === 'en_cours' || activePatient?.status === 'hospitalise'}
+                        simplifiedMode={consultationMode === 'SIMPLIFIED'}
+                        onChangeSimplifiedMode={(isSimp) =>
+                          handleSelectConsultationMode(isSimp ? 'SIMPLIFIED' : 'STRUCTURED')
+                        }
                         onClose={() => setConsultationTab('GENERAL')}
                       />
                     )}
@@ -3635,8 +3596,6 @@ const Consultation: React.FC<ConsultationProps> = ({
                       <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-xs animate-in fade-in">
                         <HistoryTab patientId={activePatient.id} />
                       </div>
-                    )}
-                      </>
                     )}
                   </div>
                 </div>

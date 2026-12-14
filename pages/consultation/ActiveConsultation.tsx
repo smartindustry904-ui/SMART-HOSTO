@@ -16,6 +16,9 @@ interface ActiveConsultationProps {
   onHospitalize: () => void;
   onClose: () => void;
   isSaving?: boolean;
+  isCurrentlyHospitalized?: boolean;
+  simplifiedMode?: boolean;
+  onChangeSimplifiedMode?: (next: boolean) => void;
 }
 
 const ActiveConsultation: React.FC<ActiveConsultationProps> = ({ 
@@ -30,7 +33,10 @@ const ActiveConsultation: React.FC<ActiveConsultationProps> = ({
   onSendExams, 
   onHospitalize,
   onClose,
-  isSaving
+  isSaving,
+  isCurrentlyHospitalized,
+  simplifiedMode = false,
+  onChangeSimplifiedMode,
 }) => {
   return (
     <div className="flex flex-col h-full animate-in fade-in duration-300">
@@ -47,8 +53,11 @@ const ActiveConsultation: React.FC<ActiveConsultationProps> = ({
             onSendExams={onSendExams}
             onHospitalize={onHospitalize}
             onClose={onClose}
+            isCurrentlyHospitalized={isCurrentlyHospitalized}
             paymentRequests={paymentRequests}
             setPaymentRequests={setPaymentRequests}
+            simplifiedMode={simplifiedMode}
+            onChangeSimplifiedMode={onChangeSimplifiedMode}
           />
         </div>
       </div>

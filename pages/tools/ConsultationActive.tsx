@@ -5,7 +5,7 @@ import {
   ChevronRight, ChevronLeft, Printer, Download, Mic, Trash2, Check,
   Heart, Thermometer, Calendar, MapPin, Scissors, Baby, Search, Hospital,
   Lock, Unlock, ShieldCheck, AlertTriangle, Plus, Clock, UserCheck, Sparkles, RefreshCw, Send, Syringe,
-  Eye, Loader2
+  Eye, Loader2, Zap
 } from 'lucide-react';
 import { User, PaymentRequest, ConsultationAddendum } from '../../types';
 import { db, sanitizeData } from '../../src/firebase';
@@ -98,6 +98,8 @@ interface ConsultationActiveProps {
   isCurrentlyHospitalized?: boolean;
   paymentRequests: PaymentRequest[];
   setPaymentRequests: React.Dispatch<React.SetStateAction<PaymentRequest[]>>;
+  simplifiedMode?: boolean;
+  onChangeSimplifiedMode?: (next: boolean) => void;
 }
 
 type ConsultationMode = 'pediatrie' | 'gynecologie' | 'obstetrique' | 'medecine_generale' | 'chirurgie' | 'traumatologie';
@@ -115,7 +117,9 @@ export default function ConsultationActive({
   onHospitalize,
   isCurrentlyHospitalized,
   paymentRequests,
-  setPaymentRequests
+  setPaymentRequests,
+  simplifiedMode = false,
+  onChangeSimplifiedMode,
 }: ConsultationActiveProps) {
   const { establishment } = useSettings();
   const activeTenantId = getActiveTenantId(user, establishment);
@@ -292,7 +296,7 @@ export default function ConsultationActive({
     principal: '', differentiels: []
   });
 
-  const [examensDemandes, setExamensDemandes] = useState<{id?: string, acte_id?: string | null, name: string, urgent: boolean, price?: number, status?: 'demandé' | 'payé' | 'prélevé' | 'validé', isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [examensDemandes, setExamensDemandes] = useState<{id?: string, acte_id?: string | null, est_externe?: boolean, isExternal?: boolean, name: string, urgent: boolean, price?: number, status?: 'demandé' | 'payé' | 'prélevé' | 'validé', isTransmitted?: boolean, fromProtocol?: string}[]>([]);
   const [prescriptions, setPrescriptions] = useState<{id?: string, produit_id?: string | null, est_externe?: boolean, isExternal?: boolean, name: string, posologie: string, price?: number, quantity?: number, conditionnement?: string, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
   const [soinsDemandes, setSoinsDemandes] = useState<{id: string, acte_id?: string | null, name: string, instructions?: string, quantity: number, price: number, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
   const [dbSoinsActs, setDbSoinsActs] = useState<any[]>([]);
@@ -1235,18 +1239,31 @@ export default function ConsultationActive({
     });
   };
 
-  const tabs: {id: TabId, label: string, icon: any}[] = [
-    { id: 'motif', label: 'Motif', icon: ClipboardList },
+  const allTabs: {id: TabId, label: string, icon: any}[] = [
+    { id: 'motif', label: simplifiedMode ? 'Motif & Observations' : 'Motif', icon: ClipboardList },
     { id: 'histoire', label: 'Histoire', icon: History },
     { id: 'antecedents', label: 'Antécédents', icon: FileText },
     { id: 'systemes', label: 'Systèmes', icon: Activity },
     { id: 'examen', label: 'Examen', icon: Stethoscope },
-    { id: 'raisonnement', label: 'Raisonnement', icon: ClipboardList },
-    { id: 'examens', label: 'Examens', icon: Beaker },
-    { id: 'prise_en_charge', label: 'Prise en charge', icon: Pill },
+    { id: 'raisonnement', label: simplifiedMode ? 'Diagnostic' : 'Raisonnement', icon: ClipboardList },
+    { id: 'examens', label: simplifiedMode ? 'Examens Labo' : 'Examens', icon: Beaker },
+    { id: 'prise_en_charge', label: simplifiedMode ? 'Ordonnance' : 'Prise en charge', icon: Pill },
     { id: 'observation', label: 'Observation', icon: FileText },
     { id: 'addenda', label: `Addenda (${addenda.length})`, icon: ShieldCheck }
   ];
+
+  const tabs: {id: TabId, label: string, icon: any}[] = simplifiedMode
+    ? allTabs.filter((t) =>
+        ['motif', 'raisonnement', 'examens', 'prise_en_charge'].includes(t.id) ||
+        (t.id === 'addenda' && (isReadOnly || addenda.length > 0))
+      )
+    : allTabs;
+
+  useEffect(() => {
+    if (simplifiedMode && !tabs.some((t) => t.id === activeTab)) {
+      setActiveTab('motif');
+    }
+  }, [simplifiedMode, activeTab]);
 
   const generateObservation = () => {
     const obs = `
@@ -1575,8 +1592,8 @@ Orientation: ${orientation}
       }
     }
 
-    // 2. Transmit Lab Exams if not sent
-    const unsentExams = examensDemandes.filter(e => !e.isTransmitted);
+    // 2. Transmit Lab Exams if not sent (strictly excluding external/hors-labo exams)
+    const unsentExams = examensDemandes.filter(e => !e.isTransmitted && !e.est_externe && !e.isExternal);
     if (unsentExams.length > 0) {
       try {
         const uniqueExams = Array.from(
@@ -1923,6 +1940,32 @@ Orientation: ${orientation}
               <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
                 <Activity size={18} className="text-blue-600" /> Consultation Médicale
               </h2>
+              {onChangeSimplifiedMode && (
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-200/80 border border-slate-300/70">
+                  <button
+                    type="button"
+                    onClick={() => onChangeSimplifiedMode(true)}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      simplifiedMode
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Zap size={11} /> Simplifiée
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSimplifiedMode(false)}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      !simplifiedMode
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ClipboardList size={11} /> Structurée
+                  </button>
+                </div>
+              )}
               {isReadOnly ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100/80 text-amber-900 text-[10px] font-black uppercase tracking-wider rounded-md border border-amber-300">
                   <Lock size={11} className="text-amber-700" /> Dossier Clôturé & Scellé
@@ -1970,8 +2013,17 @@ Orientation: ${orientation}
             <div>
               <div className="px-2 py-1.5 mb-2.5 border-b border-slate-200/60 flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
-                  <Lock size={12} className="text-blue-600" />
-                  <span>Parcours Séquentiel</span>
+                  {simplifiedMode ? (
+                    <>
+                      <Zap size={12} className="text-blue-600" />
+                      <span>Mode Simplifié</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock size={12} className="text-blue-600" />
+                      <span>Parcours Séquentiel</span>
+                    </>
+                  )}
                 </div>
                 <span className="text-[10px] font-black text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded-md">
                   {tabs.findIndex(t => t.id === activeTab) + 1}/{tabs.length}
@@ -1987,11 +2039,20 @@ Orientation: ${orientation}
                   return (
                     <div
                       key={tab.id}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all pointer-events-none cursor-default select-none ${
+                      onClick={() => {
+                        if (simplifiedMode) setActiveTab(tab.id);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all select-none ${
+                        simplifiedMode
+                          ? 'cursor-pointer hover:bg-blue-50/80'
+                          : 'pointer-events-none cursor-default'
+                      } ${
                         isCurrent
                           ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20 ring-2 ring-blue-400/40'
                           : isPast
                           ? 'bg-emerald-50/90 text-emerald-900 border border-emerald-200/70'
+                          : simplifiedMode
+                          ? 'text-slate-700 bg-white border border-slate-200/80'
                           : 'text-slate-400 bg-white/70 border border-slate-150/70 opacity-60'
                       }`}
                       title={`Étape ${idx + 1}: ${tab.label}`}
@@ -2013,6 +2074,8 @@ Orientation: ${orientation}
                         <Check size={13} className="text-emerald-600 shrink-0 stroke-[3]" />
                       ) : isCurrent ? (
                         <ChevronRight size={13} className="text-white shrink-0 animate-pulse" />
+                      ) : simplifiedMode ? (
+                        <ChevronRight size={12} className="text-slate-400 shrink-0" />
                       ) : (
                         <Lock size={11} className="text-slate-300 shrink-0" />
                       )}
@@ -2024,17 +2087,73 @@ Orientation: ${orientation}
 
             <div className="p-2.5 bg-blue-50/70 border border-blue-100 rounded-xl mt-3">
               <p className="text-[10px] font-black uppercase tracking-wider text-blue-900 flex items-center gap-1">
-                <ShieldCheck size={12} className="text-blue-600" /> Flux Séquentiel
+                {simplifiedMode ? <Zap size={12} className="text-blue-600" /> : <ShieldCheck size={12} className="text-blue-600" />}
+                {simplifiedMode ? 'Navigation Libre' : 'Flux Séquentiel'}
               </p>
               <p className="text-[10px] text-blue-800/80 font-medium mt-0.5 leading-snug">
-                Progressez étape par étape avec les boutons « Précédent » et « Suivant » ci-dessous.
+                {simplifiedMode
+                  ? 'Accès direct aux 4 étapes essentielles (Motif & Observations, Diagnostic, Examens, Ordonnance).'
+                  : 'Progressez étape par étape avec les boutons « Précédent » et « Suivant » ci-dessous.'}
               </p>
             </div>
           </div>
 
           {/* Tab Content */}
           <div className="flex-1 overflow-y-auto p-8 bg-white">
-            {activeTab === 'motif' && (
+            {activeTab === 'motif' && simplifiedMode && (
+              <div className="space-y-6 animate-in fade-in">
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                    <h3 className="text-lg font-black text-slate-800">1. Motif de consultation</h3>
+                    <VoiceDictationButton
+                      currentValue={motif}
+                      fieldLabel="Motif de consultation"
+                      onTranscript={(text) => setMotif(text)}
+                    />
+                  </div>
+                  <SmartAutocompleteInput
+                    domain="motif"
+                    hospitalId={activeTenantId}
+                    value={motif}
+                    onValueChange={(val) => setMotif(val)}
+                    placeholder="Saisissez ou dictez le motif de consultation (Tab pour autocompléter)..."
+                    className="w-full p-3.5 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all font-semibold bg-white text-sm"
+                  />
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                    <h3 className="text-lg font-black text-slate-800">2. Observations cliniques</h3>
+                    <VoiceDictationButton
+                      currentValue={observation}
+                      fieldLabel="Observations cliniques"
+                      onTranscript={(text) => setObservation(text)}
+                    />
+                  </div>
+                  <SmartAutocompleteTextarea
+                    domain="observation"
+                    hospitalId={activeTenantId}
+                    value={observation}
+                    onValueChange={(val) => setObservation(val)}
+                    rows={8}
+                    placeholder="Saisissez ou dictez librement l'anamnèse, l'examen clinique et vos observations..."
+                    className="w-full p-3.5 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all font-medium bg-white text-sm leading-relaxed resize-y min-h-[180px]"
+                  />
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('raisonnement')}
+                    className="px-6 py-3 bg-blue-600 text-white hover:bg-blue-700 rounded-xl font-bold flex items-center gap-2 shadow-lg hover:shadow-blue-500/25 transition-all cursor-pointer"
+                  >
+                    Continuer vers Diagnostic <ChevronRight size={18} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'motif' && !simplifiedMode && (
               <div className="space-y-8 animate-in fade-in">
                 <div>
                   <h3 className="text-lg font-black text-slate-800 border-b pb-2 mb-4">A. Sélection de symptômes</h3>
@@ -3140,7 +3259,7 @@ Orientation: ${orientation}
               // Catalog of exams (Strictly from real database referential)
               const EXAMS_CATALOG = dbExams;
 
-              const handleAddCustomExam = () => {
+              const handleAddCustomExam = (forceExternal = false) => {
                 if (!customExamName.trim()) return;
                 const clean = customExamName.trim();
                 if (examensDemandes.some(e => e.name.trim().toLowerCase() === clean.toLowerCase())) {
@@ -3148,18 +3267,28 @@ Orientation: ${orientation}
                   return;
                 }
                 const foundInDb = EXAMS_CATALOG.find(e => e.name.trim().toLowerCase() === clean.toLowerCase());
-                const finalPrice = customExamPrice || foundInDb?.price || 0;
+                const isExternal = forceExternal || !foundInDb;
+                const finalPrice = isExternal ? 0 : (customExamPrice || foundInDb?.price || 0);
                 setExamensDemandes(prev => [
                   ...prev,
                   {
-                    id: `exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                    id: isExternal
+                      ? `ext-exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+                      : (foundInDb?.id || `exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`),
+                    acte_id: isExternal ? null : (foundInDb?.id || null),
+                    est_externe: isExternal,
+                    isExternal,
                     name: clean,
                     urgent: false,
                     price: finalPrice,
                     status: 'demandé'
                   }
                 ]);
-                window.dispatchEvent(new CustomEvent('app-notification', { detail: `✓ Examen « ${clean} » ajouté au bulletin.` }));
+                window.dispatchEvent(new CustomEvent('app-notification', {
+                  detail: isExternal
+                    ? `✓ « ${clean} » ajouté en Examen Externe (hors laboratoire, non facturé).`
+                    : `✓ Examen « ${clean} » ajouté au bulletin.`
+                }));
                 setCustomExamName('');
                 setCustomExamPrice(0);
               };
@@ -3233,14 +3362,25 @@ Orientation: ${orientation}
                         />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleAddCustomExam}
-                      disabled={!customExamName.trim()}
-                      className="w-full sm:w-auto px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-purple-600/20 shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus size={15} /> Ajouter au Bulletin
-                    </button>
+                    <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleAddCustomExam(false)}
+                        disabled={!customExamName.trim()}
+                        className="flex-1 sm:flex-none px-4 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-purple-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus size={15} /> Ajouter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddCustomExam(true)}
+                        disabled={!customExamName.trim()}
+                        title="Ajouter un examen non disponible au laboratoire de l'hôpital (Externe, non facturé)"
+                        className="flex-1 sm:flex-none px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Plus size={14} /> Hors labo
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start border-t pt-4">
@@ -3393,7 +3533,11 @@ Orientation: ${orientation}
                               <div>
                                 <div className="flex items-center gap-2 mb-1 flex-wrap">
                                   <span className="font-bold text-slate-800 text-sm block">{e.name}</span>
-                                  {(() => {
+                                  {(e.est_externe || e.isExternal) ? (
+                                    <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
+                                      Hors labo / Externe • Non facturé
+                                    </span>
+                                  ) : (() => {
                                     const matchedPr = livePaymentRequests.find(pr =>
                                       (e as any).paymentRequestId ? pr.id === (e as any).paymentRequestId :
                                       (pr.type === 'LABORATOIRE' && (pr.items || []).some(it => (it.name || '').toLowerCase().includes((e.name || '').toLowerCase())))
@@ -3413,7 +3557,9 @@ Orientation: ${orientation}
                                   {e.urgent && <span className="bg-rose-100 text-rose-700 text-[8px] font-black uppercase px-1.5 py-0.5 rounded-md">Urgent</span>}
                                 </div>
                                 <div className="flex items-center gap-3">
-                                  <span className="text-[10px] font-black text-slate-400 uppercase">Tarif : {e.price || 2500} FCFA</span>
+                                  <span className="text-[10px] font-black text-slate-400 uppercase">
+                                    {(e.est_externe || e.isExternal) ? 'Tarif : Externe (0 FCFA)' : `Tarif : ${e.price || 2500} FCFA`}
+                                  </span>
                                   
                                   {/* Status badge and manual selector */}
                                   <div className="flex items-center gap-1">
@@ -3484,7 +3630,9 @@ Orientation: ${orientation}
                           {examensDemandes.map((ex, idx) => (
                             <div key={idx} className="flex justify-between pt-2">
                               <span className="text-slate-450 truncate max-w-[150px]">{ex.name}</span>
-                              <span className="text-slate-350">{ex.price || 2500} FCFA</span>
+                              <span className={(ex.est_externe || ex.isExternal) ? 'text-amber-400' : 'text-slate-350'}>
+                                {(ex.est_externe || ex.isExternal) ? 'Externe' : `${ex.price || 2500} FCFA`}
+                              </span>
                             </div>
                           ))}
                           {examensDemandes.length === 0 && (
@@ -3492,12 +3640,16 @@ Orientation: ${orientation}
                           )}
                           <div className="flex justify-between pt-3 font-black text-blue-400 text-sm border-t border-slate-800">
                             <span>Total Estimations</span>
-                            <span>{examensDemandes.reduce((sum, e) => sum + (e.price || 2500), 0)} FCFA</span>
+                            <span>
+                              {examensDemandes
+                                .filter((e) => !e.est_externe && !e.isExternal)
+                                .reduce((sum, e) => sum + (e.price || 2500), 0)} FCFA
+                            </span>
                           </div>
                         </div>
                       </div>
 
-                      {examensDemandes.length > 0 && (
+                      {examensDemandes.some((e) => !e.est_externe && !e.isExternal) && (
                         <button
                           type="button"
                           disabled={isExamsTransmitted}
