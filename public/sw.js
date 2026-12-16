@@ -1,5 +1,5 @@
 // SmartHosto SIH Service Worker — True Offline-First Full-Module Precache + SPA Shell + Web Push
-const CACHE_NAME = 'smarthosto-offline-v5';
+const CACHE_NAME = 'smarthosto-offline-v6';
 const OFFLINE_URL = '/offline.html';
 const CORE_SHELL_ASSETS = [
   '/',
@@ -80,26 +80,30 @@ self.addEventListener('fetch', (event) => {
   // Never intercept cross-origin APIs (Firestore, Google Auth, Cloud Run, CDNs)
   if (url.origin !== self.location.origin) return;
 
-  // 1. SPA Client-Side Route Navigation: Network-first with instant cached index.html fallback
+  // 1. SPA Client-Side Route Navigation: Fast network-first (3s timeout) with instant cached index.html fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3000);
+        try {
+          const response = await fetch(request, { signal: controller.signal });
+          clearTimeout(timeoutId);
           if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)).catch(() => {});
+            cache.put('/index.html', response.clone()).catch(() => {});
           }
           return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
+        } catch {
+          clearTimeout(timeoutId);
           return (
             (await cache.match(request)) ||
             (await cache.match('/index.html')) ||
             (await cache.match('/')) ||
             (await cache.match(OFFLINE_URL))
           );
-        })
+        }
+      })()
     );
     return;
   }

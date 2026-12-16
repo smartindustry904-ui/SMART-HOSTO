@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 :root {
   --theme-50: #f0f9ff;
   --theme-100: #e0f2fe;
