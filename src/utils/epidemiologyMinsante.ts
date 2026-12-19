@@ -958,45 +958,75 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   doc.setFontSize(5.9);
   doc.text("(Fiche niveau de la Formation Sanitaire / Health Unit's Form)", pageW / 2, 21.0, { align: 'center' });
 
-  // Facility Metadata with bordered boxes (matching original form)
+  // Facility Metadata: label ON TOP of each compact box + blue ballpoint pen ink for filled values
+  const PEN_BLUE: [number, number, number] = [16, 62, 168];
+  const FORM_INK: [number, number, number] = [20, 20, 20];
+
   doc.setDrawColor(90, 90, 90);
   doc.setLineWidth(0.15);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.2);
 
-  // Row 1: Region | District | Aire de Santé
-  doc.text('Région / Region', marginX, 25.3);
-  doc.rect(marginX + 20, 23.1, 52, 3.2);
-  doc.text(report.meta.region || '', marginX + 21.5, 25.3);
+  const drawHeaderField = (
+    label: string,
+    value: string,
+    x: number,
+    labelY: number,
+    boxW: number,
+    alignValue: 'left' | 'center' = 'left'
+  ) => {
+    const boxY = labelY + 0.8;
+    const boxH = 3.4;
+    // Printed label on top of the box (black form ink)
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.5);
+    doc.setTextColor(...FORM_INK);
+    doc.text(label, x, labelY);
 
-  doc.text('District Santé / Health District', marginX + 76, 25.3);
-  doc.rect(marginX + 111, 23.1, 58, 3.2);
-  doc.text(report.meta.districtSante || '', marginX + 112.5, 25.3);
+    // Compact bordered box sized to expected text
+    doc.rect(x, boxY, boxW, boxH);
 
-  doc.text('Aire de Santé / Health Area', marginX + 173, 25.3);
-  doc.rect(marginX + 205, 23.1, 64, 3.2);
-  doc.text(report.meta.aireSante || '', marginX + 206.5, 25.3);
+    // Filled value in blue ballpoint pen ink
+    if (value) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.2);
+      doc.setTextColor(...PEN_BLUE);
+      const maxTextW = boxW - 2.4;
+      let displayVal = value;
+      while (displayVal.length > 1 && doc.getTextWidth(displayVal) > maxTextW) {
+        displayVal = displayVal.slice(0, -1);
+      }
+      if (alignValue === 'center') {
+        doc.text(displayVal, x + boxW / 2, boxY + 2.45, { align: 'center' });
+      } else {
+        doc.text(displayVal, x + 1.2, boxY + 2.45);
+      }
+    }
+    doc.setTextColor(...FORM_INK);
+  };
 
-  // Row 2: Formation Sanitaire | Année | Semaine | Du | Au
-  doc.text('Nom de la Formation Sanitaire / Name of the Health Unit', marginX, 29.4);
-  doc.rect(marginX + 61, 27.2, 65, 3.2);
-  doc.text(report.meta.formationSanitaire || '', marginX + 62.5, 29.4);
+  // Row 1: Région | District Santé | Aire de Santé
+  drawHeaderField('Région / Region', report.meta.region || '', marginX, 24.3, 40);
+  drawHeaderField('District Santé / Health District', report.meta.districtSante || '', marginX + 52, 24.3, 48);
+  drawHeaderField('Aire de Santé / Health Area', report.meta.aireSante || '', marginX + 112, 24.3, 48);
 
-  doc.text('Année / Year', marginX + 129, 29.4);
-  doc.rect(marginX + 144, 27.2, 14, 3.2);
-  doc.text(String(report.year), marginX + 146, 29.4);
-
-  doc.text('Semaine Épidémiologique / Epi Week', marginX + 161, 29.4);
-  doc.rect(marginX + 201, 27.2, 12, 3.2);
-  doc.text(`S${String(report.week).padStart(2, '0')}`, marginX + 203, 29.4);
-
-  doc.text('De / From', marginX + 215, 29.4);
-  doc.rect(marginX + 226, 27.2, 18, 3.2);
-  doc.text(formatFrDate(report.startDate), marginX + 227, 29.4);
-
-  doc.text('Au / To', marginX + 245.5, 29.4);
-  doc.rect(marginX + 254, 27.2, 15, 3.2);
-  doc.text(formatFrDate(report.endDate), marginX + 254.8, 29.4);
+  // Row 2: Nom de la Formation Sanitaire | Année | Semaine Épidémiologique | De | Au
+  drawHeaderField(
+    'Nom de la Formation Sanitaire / Name of the Health Unit',
+    report.meta.formationSanitaire || '',
+    marginX,
+    30.5,
+    78
+  );
+  drawHeaderField('Année / Year', String(report.year), marginX + 86, 30.5, 16, 'center');
+  drawHeaderField(
+    'Semaine Épidémiologique / Epi Week',
+    `S${String(report.week).padStart(2, '0')}`,
+    marginX + 110,
+    30.5,
+    16,
+    'center'
+  );
+  drawHeaderField('De / From', formatFrDate(report.startDate), marginX + 154, 30.5, 22, 'center');
+  drawHeaderField('Au / To', formatFrDate(report.endDate), marginX + 184, 30.5, 22, 'center');
 
   const head = [
     [
@@ -1042,7 +1072,7 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   const numColStyle = { cellWidth: 9.0, halign: 'center' as const };
 
   autoTable(doc, {
-    startY: 32,
+    startY: 36,
     head: head as any,
     body,
     theme: 'grid',
@@ -1050,8 +1080,8 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     rowPageBreak: 'avoid',
     styles: {
       fontSize: 4.5,
-      cellPadding: { top: 0.28, right: 0.35, bottom: 0.28, left: 0.35 },
-      minCellHeight: 3.25,
+      cellPadding: { top: 0.25, right: 0.35, bottom: 0.25, left: 0.35 },
+      minCellHeight: 3.12,
       lineColor: [90, 90, 90],
       lineWidth: 0.14,
       textColor: [20, 20, 20],
@@ -1096,6 +1126,8 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
         if (rowDef && colKey && rowDef.shadedCols.includes(colKey)) {
           data.cell.styles.fillColor = [28, 32, 38];
           data.cell.styles.textColor = [28, 32, 38];
+        } else {
+          data.cell.styles.textColor = PEN_BLUE;
         }
       }
     },
@@ -1103,6 +1135,7 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
 
   const finalY = (doc as any).lastAutoTable?.finalY || 186;
   const fy = Math.min(finalY + 3, 189);
+  doc.setTextColor(...FORM_INK);
 
   doc.setFontSize(5.7);
   doc.setFont('helvetica', 'bolditalic');
