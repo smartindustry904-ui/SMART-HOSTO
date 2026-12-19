@@ -3,6 +3,28 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { db } from '../firebase';
 import { belongsToTenant } from './tenant';
+import minsanteLogoUrl from '../assets/minsante-logo.jpg';
+
+let cachedMinsanteLogoDataUrl: string | null = null;
+if (typeof window !== 'undefined') {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        cachedMinsanteLogoDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      }
+    } catch {
+      // ignore canvas errors
+    }
+  };
+  img.src = minsanteLogoUrl;
+}
 
 export type MinsanteColKey =
   | 's_0_14_m'
@@ -946,14 +968,18 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
   doc.text('REPUBLIQUE DU CAMEROUN', marginX + 24, 9.5, { align: 'center' });
   doc.text('MINISTERE DE LA SANTE PUBLIQUE', marginX + 24, 12.3, { align: 'center' });
 
-  // Stylized Cameroon Coat-of-Arms / Map Emblem in center
+  // Official MINSANTE Logo in center (with vector fallback if still loading)
   const cx = pageW / 2;
-  doc.setFillColor(0, 122, 94); // green
-  doc.triangle(cx - 3.8, 12.8, cx + 0.5, 6.2, cx + 2.6, 12.8, 'F');
-  doc.setFillColor(206, 17, 38); // red
-  doc.circle(cx - 0.3, 10.4, 1.4, 'F');
-  doc.setFillColor(252, 209, 22); // yellow star
-  doc.circle(cx - 0.3, 10.4, 0.55, 'F');
+  if (cachedMinsanteLogoDataUrl) {
+    doc.addImage(cachedMinsanteLogoDataUrl, 'JPEG', cx - 4.8, 5.2, 9.6, 9.2);
+  } else {
+    doc.setFillColor(0, 122, 94); // green
+    doc.triangle(cx - 3.8, 12.8, cx + 0.5, 6.2, cx + 2.6, 12.8, 'F');
+    doc.setFillColor(206, 17, 38); // red
+    doc.circle(cx - 0.3, 10.4, 1.4, 'F');
+    doc.setFillColor(252, 209, 22); // yellow star
+    doc.circle(cx - 0.3, 10.4, 0.55, 'F');
+  }
 
   doc.setTextColor(...FORM_INK);
   doc.setFont('helvetica', 'normal');
