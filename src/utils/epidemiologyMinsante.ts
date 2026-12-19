@@ -55,6 +55,7 @@ export interface MinsanteRowDef {
   immediateNotifiable?: boolean;
   keywords: string[];
   shadedCols: MinsanteColKey[];
+  dsReservedCols?: MinsanteColKey[];
 }
 
 export interface MinsanteFacilityMeta {
@@ -113,6 +114,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['chikungunya'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 2,
@@ -122,6 +124,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['cholera', 'choléra', 'vibrio'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 3,
@@ -131,6 +134,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['dengue'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 4,
@@ -138,7 +142,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelFr: 'Diarrhée avec déshydratation chez les enfants de moins de cinq ans',
     labelEn: 'Diarrhea with dehydration in children under five years of age',
     keywords: ['diarrhée avec déshydratation', 'diarrhee avec deshydratation', 'deshydratation', 'déshydratation', 'gastro-enterite deshydratation'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 5,
@@ -156,6 +160,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['dracunculose', 'ver de guinee', 'ver de guinée', 'dracunculus'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 7,
@@ -165,15 +170,17 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['diphtérie', 'diphterie', 'diphtheria'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 8,
     code: 'ANTHRAX',
     labelFr: 'Fièvre Charbonneuse* (Anthrax)',
-    labelEn: 'Anthrax*',
+    labelEn: '(Anthrax)Anthrax*',
     immediateNotifiable: true,
     keywords: ['charbonneuse', 'anthrax', 'charbon'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 9,
@@ -183,6 +190,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['hémorragique', 'hemorragique', 'ebola', 'marburg', 'lassa', 'rift', 'crimee-congo'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 10,
@@ -192,6 +200,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['fièvre jaune', 'fievre jaune', 'yellow fever', 'amaril'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 11,
@@ -215,7 +224,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelFr: 'Morsure de chien',
     labelEn: 'Dog bite',
     keywords: ['morsure de chien', 'morsure chien', 'dog bite'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 14,
@@ -224,7 +233,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelEn: 'Rabies*',
     immediateNotifiable: true,
     keywords: ['rage', 'rabies'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 15,
@@ -232,7 +241,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelFr: 'Morsure de serpent',
     labelEn: 'Snake bite',
     keywords: ['morsure de serpent', 'morsure serpent', 'serpent', 'snake bite'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 16,
@@ -240,7 +249,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelFr: 'Envenimation',
     labelEn: 'Envenimation',
     keywords: ['envenimation', 'venin', 'piqûre scorpion', 'piqure scorpion'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 17,
@@ -258,6 +267,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['paralysie flasque', 'pfa', 'polio', 'poliomyélite', 'poliomyelite'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 19,
@@ -267,6 +277,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['peste', 'plague', 'yersinia pestis'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 20,
@@ -276,6 +287,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['rougeole', 'measles', 'morbille'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 21,
@@ -285,6 +297,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['sras', 'iras', 'sars', 'sari', 'détresse respiratoire aiguë sévère'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 22,
@@ -302,6 +315,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelEn: 'Flu-like syndrome/ARI (Acute Respiratory Infection)',
     keywords: ['syndrome grippal', 'grippe', 'ira', 'infection respiratoire', 'rhinopharyngite', 'bronchite aiguë', 'pneumopathie'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 24,
@@ -310,16 +324,17 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelEn: 'Neonatal Tetanus* (NNT)',
     immediateNotifiable: true,
     keywords: ['tétanos néonatal', 'tetanos neonatal', 'tnn', 'nnt'],
-    shadedCols: [],
+    shadedCols: ['confirmedCases'],
   },
   {
     num: 25,
     code: 'MPOX',
-    labelFr: 'Variole du Singe* / Mpox*',
-    labelEn: 'Monkey Pox*',
+    labelFr: 'Variole du Singe*',
+    labelEn: 'Mpox* (Monkey Pox)',
     immediateNotifiable: true,
     keywords: ['variole du singe', 'mpox', 'monkeypox', 'monkey pox'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 26,
@@ -329,6 +344,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     immediateNotifiable: true,
     keywords: ['variole', 'smallpox'],
     shadedCols: [],
+    dsReservedCols: ['confirmedCases'],
   },
   {
     num: 27,
@@ -359,9 +375,9 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     num: 29,
     code: 'DECES_MATERNEL',
     labelFr: 'Décès maternel',
-    labelEn: 'Maternal death',
+    labelEn: 'Maternel death',
     keywords: ['décès maternel', 'deces maternel', 'maternal death'],
-    shadedCols: [...ALL_SUSPECT_COLS, 'd_0_14_m', 'd_15_24_m', 'd_25_64_m', 'd_65p_m', ...LAB_COLS],
+    shadedCols: [...ALL_SUSPECT_COLS, ...LAB_COLS],
   },
   {
     num: 30,
@@ -418,9 +434,9 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     num: 33,
     code: 'AUTRES_EVENEMENTS',
     labelFr: 'Autres événements (spécifier)',
-    labelEn: 'Other events (specify)',
+    labelEn: 'Other events (specify):',
     keywords: [],
-    shadedCols: [...ALL_SUSPECT_COLS, 'd_0_14_m', 'd_0_14_f', 'd_15_24_m', 'd_15_24_f', 'd_25_64_m', 'd_25_64_f', 'd_65p_m', 'd_65p_f', 'samplesCollected'],
+    shadedCols: [],
   },
 ];
 
@@ -915,76 +931,97 @@ export async function computeMinsanteWeeklyData(
 }
 
 export function exportMinsantePdf(report: MinsanteWeeklyReport) {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const pageW = doc.internal.pageSize.getWidth(); // 297mm
-  const marginX = 14;
-  const contentW = pageW - marginX * 2; // 269mm
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth(); // 210mm
+  const marginX = 7;
+  const contentW = pageW - marginX * 2; // 196mm
 
-  // Official Republic of Cameroon Header (centered blocks on left and right)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
-  doc.text('REPUBLIQUE DU CAMEROUN', marginX + 30, 7, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.4);
-  doc.text('MINISTERE DE LA SANTE PUBLIQUE', marginX + 30, 10.2, { align: 'center' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
-  doc.text('REPUBLIC OF CAMEROON', pageW - marginX - 30, 7, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.4);
-  doc.text('MINISTRY OF PUBLIC HEALTH', pageW - marginX - 30, 10.2, { align: 'center' });
-
-  // Title Banner (matching official grey banner with 3 lines inside)
-  doc.setFillColor(228, 232, 238);
-  doc.rect(marginX, 11.8, contentW, 10.4, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.1);
-  doc.text(
-    'FICHE DE NOTIFICATION HEBDOMADAIRE DES MALADIES A POTENTIEL EPIDEMIQUE, AFFECTIONS PRIORITAIRES ET AUTRES EVENEMENTS DE SANTE PUBLIQUE',
-    pageW / 2,
-    15.1,
-    { align: 'center' }
-  );
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.2);
-  doc.text(
-    'FORM FOR WEEKLY NOTIFICATION OF SURVEILLANCE OF EPIDEMIC PRONE DISEASES, PRIORITY CONDITIONS AND OTHER PUBLIC HEALTH EVENTS',
-    pageW / 2,
-    18.1,
-    { align: 'center' }
-  );
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(5.9);
-  doc.text("(Fiche niveau de la Formation Sanitaire / Health Unit's Form)", pageW / 2, 21.0, { align: 'center' });
-
-  // Facility Metadata: label ON TOP of each compact box + blue ballpoint pen ink for filled values
   const PEN_BLUE: [number, number, number] = [16, 62, 168];
   const FORM_INK: [number, number, number] = [20, 20, 20];
 
-  doc.setDrawColor(90, 90, 90);
-  doc.setLineWidth(0.15);
+  // Official Republic of Cameroon Header (Left + Center Emblem + Right)
+  doc.setTextColor(...FORM_INK);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.2);
+  doc.text('REPUBLIQUE DU CAMEROUN', marginX + 24, 9.5, { align: 'center' });
+  doc.text('MINISTERE DE LA SANTE PUBLIQUE', marginX + 24, 12.3, { align: 'center' });
 
-  const drawHeaderField = (
+  // Stylized Cameroon Coat-of-Arms / Map Emblem in center
+  const cx = pageW / 2;
+  doc.setFillColor(0, 122, 94); // green
+  doc.triangle(cx - 3.8, 12.8, cx + 0.5, 6.2, cx + 2.6, 12.8, 'F');
+  doc.setFillColor(206, 17, 38); // red
+  doc.circle(cx - 0.3, 10.4, 1.4, 'F');
+  doc.setFillColor(252, 209, 22); // yellow star
+  doc.circle(cx - 0.3, 10.4, 0.55, 'F');
+
+  doc.setTextColor(...FORM_INK);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.2);
+  doc.text('REPUBLIQUE OF CAMEROON', pageW - marginX - 24, 9.5, { align: 'center' });
+  doc.text('MINISTRY OF PUBLIC HEALTH', pageW - marginX - 24, 12.3, { align: 'center' });
+
+  // 3-Band Colored Title Banner (Blue / Peach / Green matching official form)
+  doc.setFillColor(189, 215, 238); // Light Blue
+  doc.rect(marginX, 15.2, contentW, 4.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.45);
+  doc.text(
+    'FICHE DE NOTIFICATION HEBDOMADAIRE DES MALADIES A POTENTIEL EPIDEMIQUE, AFFECTIONS PRIORITAIRES ET AUTRES EVENEMENTS DE SANTE PUBLIQUE',
+    pageW / 2,
+    17.9,
+    { align: 'center' }
+  );
+
+  doc.setFillColor(248, 203, 173); // Light Peach
+  doc.rect(marginX, 19.4, contentW, 4.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.45);
+  doc.text(
+    'FORM FOR WEEKLY NOTIFICATION OF SURVEILLANCE OF EPIDEMIC PRONE DISEASES, PRIORITY CONDITIONS AND OTHER PUBLIC HEALTH EVENTS',
+    pageW / 2,
+    22.1,
+    { align: 'center' }
+  );
+
+  doc.setFillColor(198, 224, 180); // Light Green
+  doc.rect(marginX, 23.6, contentW, 3.6, 'F');
+  doc.setFont('helvetica', 'bolditalic');
+  doc.setFontSize(5.2);
+  doc.text("(Fiche niveau de la Formation Sanitaire/ Health Unit's Form)", pageW / 2, 26.0, { align: 'center' });
+
+  // Facility Metadata: 3 rows of light-green (#E2EFDA) bordered boxes
+  const BOX_FILL: [number, number, number] = [226, 239, 218];
+  doc.setDrawColor(60, 60, 60);
+  doc.setLineWidth(0.2);
+
+  const drawGreenBoxField = (
     label: string,
     value: string,
     x: number,
-    labelY: number,
+    y: number,
     boxW: number,
+    labelPos: 'top' | 'left' = 'top',
     alignValue: 'left' | 'center' = 'left'
   ) => {
-    const boxY = labelY + 0.8;
-    const boxH = 3.4;
-    // Printed label on top of the box (black form ink)
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(5.5);
+    const boxH = 4.2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.2);
     doc.setTextColor(...FORM_INK);
-    doc.text(label, x, labelY);
 
-    // Compact bordered box sized to expected text
-    doc.rect(x, boxY, boxW, boxH);
+    let boxX = x;
+    let boxY = y;
+    if (labelPos === 'top') {
+      doc.text(label, x + boxW / 2, y, { align: 'center' });
+      boxY = y + 1.0;
+    } else {
+      doc.text(label, x, y + 3.0);
+      boxX = x + doc.getTextWidth(label) + 2.5;
+    }
 
-    // Filled value in blue ballpoint pen ink
+    doc.setFillColor(...BOX_FILL);
+    doc.rect(boxX, boxY, boxW, boxH, 'FD');
+
     if (value) {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(6.2);
@@ -995,47 +1032,51 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
         displayVal = displayVal.slice(0, -1);
       }
       if (alignValue === 'center') {
-        doc.text(displayVal, x + boxW / 2, boxY + 2.45, { align: 'center' });
+        doc.text(displayVal, boxX + boxW / 2, boxY + 2.9, { align: 'center' });
       } else {
-        doc.text(displayVal, x + 1.2, boxY + 2.45);
+        doc.text(displayVal, boxX + 1.5, boxY + 2.9);
       }
     }
     doc.setTextColor(...FORM_INK);
   };
 
   // Row 1: Région | District Santé | Aire de Santé
-  drawHeaderField('Région / Region', report.meta.region || '', marginX, 24.3, 40);
-  drawHeaderField('District Santé / Health District', report.meta.districtSante || '', marginX + 52, 24.3, 48);
-  drawHeaderField('Aire de Santé / Health Area', report.meta.aireSante || '', marginX + 112, 24.3, 48);
+  drawGreenBoxField('Région / Region', report.meta.region || '', marginX + 2, 30.2, 38, 'top');
+  drawGreenBoxField('District Santé/ Health District', report.meta.districtSante || '', marginX + 58, 30.2, 52, 'top');
+  drawGreenBoxField('Aire de Santé / Health Area', report.meta.aireSante || '', marginX + 140, 30.2, 54, 'top');
 
-  // Row 2: Nom de la Formation Sanitaire | Année | Semaine Épidémiologique | De | Au
-  drawHeaderField(
+  // Row 2: Nom de la Formation Sanitaire | Année
+  drawGreenBoxField(
     'Nom de la Formation Sanitaire / Name of the Health Unit',
     report.meta.formationSanitaire || '',
-    marginX,
-    30.5,
-    78
+    marginX + 52,
+    37.5,
+    66,
+    'top'
   );
-  drawHeaderField('Année / Year', String(report.year), marginX + 86, 30.5, 16, 'center');
-  drawHeaderField(
-    'Semaine Épidémiologique / Epi Week',
+  drawGreenBoxField('Année / Year', String(report.year), marginX + 160, 37.5, 20, 'top', 'center');
+
+  // Row 3: Semaine Épidémiologique | De / From | Au / To
+  drawGreenBoxField(
+    'Semaine Épidémiologique / Epidemiological Week',
     `S${String(report.week).padStart(2, '0')}`,
-    marginX + 110,
-    30.5,
-    16,
+    marginX + 2,
+    45.2,
+    38,
+    'top',
     'center'
   );
-  drawHeaderField('De / From', formatFrDate(report.startDate), marginX + 154, 30.5, 22, 'center');
-  drawHeaderField('Au / To', formatFrDate(report.endDate), marginX + 184, 30.5, 22, 'center');
+  drawGreenBoxField('De / From', formatFrDate(report.startDate), marginX + 70, 46.2, 32, 'left', 'center');
+  drawGreenBoxField('Au / To', formatFrDate(report.endDate), marginX + 152, 46.2, 22, 'left', 'center');
 
   const head = [
     [
       { content: 'N°', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
-      { content: 'MALADIES / EVENEMENTS', rowSpan: 3, styles: { halign: 'left', valign: 'middle' } },
-      { content: 'CAS SUSPECTS / SUSPECT CASES', colSpan: 8, styles: { halign: 'center' } },
-      { content: 'DECES / DEATHS', colSpan: 8, styles: { halign: 'center' } },
-      { content: "NOMBRE D'ECHANTILLONS PRELEVES /\nNUMBER OF SAMPLES COLLECTED", rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
-      { content: 'CAS CONFIRMES /\nCONFIRMED CASES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'MALADIES / EVENEMENTS', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'CAS SUSPECT/ SUSPECT CASES', colSpan: 8, styles: { halign: 'center' } },
+      { content: 'DECES/ DEATHS', colSpan: 8, styles: { halign: 'center' } },
+      { content: "NOMBRE\nD'ECHANTILLONS\nPRELEVES/ NUMBER\nOF SAMPLES\nCOLLECTED", rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
+      { content: 'CAS CONFIRMES/\nCONFIRMED CASES', rowSpan: 3, styles: { halign: 'center', valign: 'middle' } },
     ],
     [
       { content: '0-14ans', colSpan: 2, styles: { halign: 'center' } },
@@ -1057,49 +1098,52 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     const vals = report.rows[rowDef.num] || createEmptyMinsanteRow();
     const label =
       rowDef.num === 33 && report.otherEventNote
-        ? `${rowDef.labelFr} (${report.otherEventNote})`
+        ? `${rowDef.labelFr} / ${rowDef.labelEn} ${report.otherEventNote}`
         : `${rowDef.labelFr} / ${rowDef.labelEn}`;
     return [
       String(rowDef.num),
       label,
       ...MINSANTE_COL_KEYS.map((colKey) => {
         if (rowDef.shadedCols.includes(colKey)) return '';
+        if (rowDef.dsReservedCols?.includes(colKey) && !(vals[colKey] > 0)) return '';
         return String(vals[colKey] ?? 0);
       }),
     ];
   });
 
-  const numColStyle = { cellWidth: 9.0, halign: 'center' as const };
+  const numColStyle = { cellWidth: 6.25, halign: 'center' as const };
 
   autoTable(doc, {
-    startY: 36,
+    startY: 53.5,
     head: head as any,
     body,
     theme: 'grid',
-    margin: { left: marginX, right: marginX, bottom: 16 },
+    margin: { left: marginX, right: marginX, bottom: 26 },
     rowPageBreak: 'avoid',
     styles: {
       fontSize: 4.5,
-      cellPadding: { top: 0.25, right: 0.35, bottom: 0.25, left: 0.35 },
-      minCellHeight: 3.12,
-      lineColor: [90, 90, 90],
-      lineWidth: 0.14,
+      cellPadding: { top: 0.45, right: 0.35, bottom: 0.45, left: 0.35 },
+      minCellHeight: 4.1,
+      lineColor: [40, 40, 40],
+      lineWidth: 0.16,
       textColor: [20, 20, 20],
       halign: 'center',
       valign: 'middle',
       overflow: 'linebreak',
     },
     headStyles: {
-      fillColor: [226, 232, 240],
-      textColor: [15, 23, 42],
+      fillColor: [248, 203, 173], // Official Peach Header
+      textColor: [15, 15, 15],
       fontStyle: 'bold',
-      fontSize: 4.55,
-      cellPadding: { top: 0.3, right: 0.3, bottom: 0.3, left: 0.3 },
-      minCellHeight: 3.1,
+      fontSize: 4.4,
+      cellPadding: { top: 0.5, right: 0.25, bottom: 0.5, left: 0.25 },
+      minCellHeight: 3.8,
+      lineColor: [40, 40, 40],
+      lineWidth: 0.18,
     },
     columnStyles: {
-      0: { cellWidth: 6, halign: 'center' },
-      1: { cellWidth: 78, halign: 'left', fontSize: 4.4 },
+      0: { cellWidth: 5.5, halign: 'center' },
+      1: { cellWidth: 49.5, halign: 'left', fontSize: 4.35 },
       2: numColStyle,
       3: numColStyle,
       4: numColStyle,
@@ -1124,8 +1168,11 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
         const rowDef = MINSANTE_ROWS[data.row.index];
         const colKey = MINSANTE_COL_KEYS[data.column.index - 2];
         if (rowDef && colKey && rowDef.shadedCols.includes(colKey)) {
-          data.cell.styles.fillColor = [28, 32, 38];
-          data.cell.styles.textColor = [28, 32, 38];
+          data.cell.styles.fillColor = [0, 0, 0];
+          data.cell.styles.textColor = [0, 0, 0];
+        } else if (rowDef && colKey && rowDef.dsReservedCols?.includes(colKey)) {
+          data.cell.styles.fillColor = [191, 191, 191];
+          data.cell.styles.textColor = PEN_BLUE;
         } else {
           data.cell.styles.textColor = PEN_BLUE;
         }
@@ -1133,53 +1180,50 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
     },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 186;
-  const fy = Math.min(finalY + 3, 189);
+  const finalY = (doc as any).lastAutoTable?.finalY || 245;
+  const fy = Math.min(finalY + 3.5, 265);
   doc.setTextColor(...FORM_INK);
 
-  doc.setFontSize(5.7);
-  doc.setFont('helvetica', 'bolditalic');
-  doc.text('* Maladie à notification immédiate / Immediate notifiable diseases', marginX, fy);
-
-  // Vertically stacked left block: Dates
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.7);
-  doc.text(
-    "Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area : ___________________",
-    marginX,
-    fy + 4.5
-  );
-  doc.text(
-    'Date de Réception / Date of Reception : ___________________',
-    marginX,
-    fy + 9.5
-  );
-
-  // Vertically stacked 3-row legend (matching original form)
-  const legX = marginX + 125;
-  const legY = fy + 2.5;
-  doc.setDrawColor(60, 60, 60);
-  doc.setLineWidth(0.15);
-  doc.setFont('helvetica', 'normal');
+  // Line 1: Immediate notifiable footnote
   doc.setFontSize(5.5);
+  doc.setFont('helvetica', 'bolditalic');
+  doc.text('* Maladie à notification immédiate / Immediate notifiable diseases', marginX + 2, fy);
 
-  doc.setFillColor(200, 205, 212);
-  doc.rect(legX, legY, 7, 2.7, 'FD');
-  doc.text('Zone réservée au DS', legX + 9, legY + 2.1);
+  // Line 2: Submission date | Reception date | Name, Signature and Round Stamp
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.3);
+  doc.text(
+    "Date d'envoi à l'Aire de Santé / Date of Submission to the Health Area: .......................",
+    marginX + 2,
+    fy + 5.5
+  );
+  doc.text('Date de Réception / Date of Reception: .......................', marginX + 78, fy + 5.5);
+  doc.setFont('helvetica', 'bolditalic');
+  doc.text('Nom, Signature et cachet / Name, Signature and Round Stamp', pageW - marginX - 2, fy + 5.5, {
+    align: 'right',
+  });
+
+  // Line 3: 3-row stacked legend table (Zone réservée au D S | Zone réservée à la FOSA | Aucun remplissage)
+  const legX = marginX + 2;
+  const legY = fy + 9.0;
+  const boxW = 34;
+  const rowH = 2.8;
+  doc.setDrawColor(40, 40, 40);
+  doc.setLineWidth(0.18);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(5.2);
+
+  doc.setFillColor(191, 191, 191);
+  doc.rect(legX, legY, boxW, rowH, 'FD');
+  doc.text('Zone réservée au D S', legX + boxW + 1.5, legY + 2.1);
 
   doc.setFillColor(255, 255, 255);
-  doc.rect(legX, legY + 3.4, 7, 2.7, 'FD');
-  doc.text('Zone réservée à la FOSA', legX + 9, legY + 5.5);
+  doc.rect(legX, legY + rowH, boxW, rowH, 'FD');
+  doc.text('Zone réservée à la FOSA', legX + boxW + 1.5, legY + rowH + 2.1);
 
-  doc.setFillColor(28, 32, 38);
-  doc.rect(legX, legY + 6.8, 7, 2.7, 'FD');
-  doc.text('Aucun remplissage', legX + 9, legY + 8.9);
-
-  // Far-right signature & stamp block
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(5.8);
-  doc.text('Nom, Signature et Cachet /', pageW - marginX, fy + 4.5, { align: 'right' });
-  doc.text('Name, Signature and Stamp', pageW - marginX, fy + 7.8, { align: 'right' });
+  doc.setFillColor(0, 0, 0);
+  doc.rect(legX, legY + rowH * 2, boxW, rowH, 'FD');
+  doc.text('Aucun remplissage', legX + boxW + 1.5, legY + rowH * 2 + 2.1);
 
   const fileName = `MINSANTE_Semaine_${String(report.week).padStart(2, '0')}_${report.year}.pdf`;
   doc.save(fileName);

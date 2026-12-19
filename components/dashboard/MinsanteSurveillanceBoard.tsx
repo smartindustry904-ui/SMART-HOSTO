@@ -582,6 +582,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
 
                     {MINSANTE_COL_KEYS.map((colKey) => {
                       const isShaded = rowDef.shadedCols.includes(colKey);
+                      const isDsReserved = Boolean(rowDef.dsReservedCols?.includes(colKey));
                       if (isShaded) {
                         return (
                           <td
@@ -593,7 +594,13 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                       }
                       const val = rowVals[colKey] ?? 0;
                       return (
-                        <td key={colKey} className="border border-slate-300 dark:border-white/10 p-0">
+                        <td
+                          key={colKey}
+                          title={isDsReserved ? 'Zone réservée au DS' : undefined}
+                          className={`border border-slate-300 dark:border-white/10 p-0 ${
+                            isDsReserved ? 'bg-slate-200/80 dark:bg-slate-700/60' : ''
+                          }`}
+                        >
                           <input
                             type="number"
                             min={0}
