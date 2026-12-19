@@ -6193,7 +6193,11 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
           }
 
           let interactiveId = '';
-          if (msg.type === 'interactive') {
+          if (msg.type === 'button') {
+            // Meta sends template Quick Reply clicks ("Oui, recevoir" / "Non, merci") as type === 'button'
+            interactiveId = String(msg.button?.payload || msg.button?.text || '').trim();
+            textBody = String(msg.button?.text || msg.button?.payload || '').trim();
+          } else if (msg.type === 'interactive') {
             if (msg.interactive?.type === 'button_reply') {
               interactiveId = msg.interactive.button_reply?.id || '';
               textBody = msg.interactive.button_reply?.title || '';
@@ -6227,11 +6231,37 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
           const cleanFrom = normalizePhone(fromPhone);
 
           // Auto-flush any queued PDF documents waiting for this user's reply to open the 24h window
+          // (Skip flush if user explicitly tapped "Non, merci" on smarthosto_doc_confirm)
+          const normalizedReply = String(textBody || interactiveId || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+          const declinedDocConfirm =
+            msg.type === 'button' && (normalizedReply.startsWith('non') || normalizedReply.includes('non, merci'));
+
           let flushedPendingDocs = 0;
           try {
             const pendSnap = await getDocs(
               query(collection(db, 'whatsapp_pending_deliveries'), where('phone', '==', cleanFrom), limit(10))
             );
+            if (declinedDocConfirm) {
+              for (const pDoc of pendSnap.docs) {
+                const pData = pDoc.data() as any;
+                if (pData.status !== 'PENDING') continue;
+                if (activeTenantId && pData.tenantId && pData.tenantId !== activeTenantId) continue;
+                await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
+                  status: 'DECLINED',
+                  declinedAt: new Date().toISOString(),
+                }).catch(() => {});
+              }
+              await sendMetaWhatsAppMessage(
+                cleanFrom,
+                'Bien noté, votre document ne sera pas envoyé. N’hésitez pas à nous écrire si besoin. Bonne journée.',
+                config
+              );
+              continue;
+            }
             for (const pDoc of pendSnap.docs) {
               const pData = pDoc.data() as any;
               if (pData.status !== 'PENDING') continue;
@@ -8748,7 +8778,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       message: docRes?.sent
         ? `[DOCUMENT PDF ENVOYÉ: ${cleanFilename}]\n${msg}`
         : queuedForReply
-        ? `[INVITATION WHATSAPP ENVOYÉE • PDF EN ATTENTE DE RÉPONSE: ${cleanFilename}]\n${msg}`
+        ? `[INVITATION WHATSAPP ENVOYÉE • PDF EN ATTENTE DE RÉPONSE: ${cleanFilename}]\nBonjour ${patientName || 'Patient'}, votre document (${title || typeLabel}) de ${hospBrand} est disponible. Souhaitez-vous recevoir votre document ici sur WhatsApp ? [Oui, recevoir / Non, merci]`
         : msg,
       source: 'DOCUMENT_DISPATCH',
       metaMessageId: primaryMetaMessageId,
