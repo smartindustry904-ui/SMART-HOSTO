@@ -1720,7 +1720,7 @@ const Cashier: React.FC<CashierProps> = ({
             label: activeTab === 'dashboard' ? 'Tableau de Bord' :
                    activeTab === 'facturation' ? 'Facturation' : 
                    activeTab === 'pending' ? 'En Attente' : 
-                   activeTab === 'dettes' ? 'Gestion des Dettes' : 'Journal',
+                   activeTab === 'dettes' ? 'Gestion des Dettes' : 'Historique Transactions',
             active: true
           }
         ]}
@@ -1736,7 +1736,7 @@ const Cashier: React.FC<CashierProps> = ({
                 { id: 'facturation', label: 'Facturation', guideTitle: 'Facturation Directe & Actes', guideDesc: 'Crée et encaisse directement une facture pour consultations, soins, labo ou prestations.' },
                 { id: 'pending', label: `Attente (${pendingRequestsSorted.length})`, guideTitle: 'Factures en Attente d’Encaissement', guideDesc: 'Dossiers transmis par l’Accueil, les Consultations, le Labo et la Pharmacie en attente de règlement.' },
                 { id: 'dettes', label: `Dettes (${activeDebtsCount})`, guideTitle: 'Gestion des Dettes & Impayés', guideDesc: 'Suivi des soldes restants dus par les patients avec encaissement partiel ou total.' },
-                { id: 'daily', label: 'Journal', guideTitle: 'Journal de Caisse & Reçus', guideDesc: 'Historique complet des transactions encaissées avec réimpression des reçus et arrêtés.' }
+                { id: 'daily', label: 'Historique Transactions', guideTitle: 'Historique des Transactions & Reçus', guideDesc: 'Historique complet des transactions encaissées avec réimpression des reçus et arrêtés.' }
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -2034,14 +2034,14 @@ const Cashier: React.FC<CashierProps> = ({
           <div className="bg-white rounded-[32px] border border-slate-200/60 shadow-sm overflow-hidden">
             <div className="p-8 border-b border-slate-100 flex justify-between items-center">
               <div>
-                <h3 className="text-xl font-black text-slate-900">Dernières Transactions du Jour</h3>
-                <p className="text-sm text-slate-500 font-medium">Flux financier en temps réel (Top 5)</p>
+                <h3 className="text-xl font-black text-slate-900">5 Dernières Transactions</h3>
+                <p className="text-sm text-slate-500 font-medium">Flux financier récent (5 dernières opérations)</p>
               </div>
               <button 
                 onClick={() => setActiveTab('daily')}
                 className="px-4 py-2 bg-slate-900 text-white rounded-xl hover:bg-emerald-600 transition-colors text-xs font-bold uppercase tracking-wider flex items-center gap-2"
               >
-                Voir tout le journal <ArrowUpRight size={14} />
+                Voir l'historique <ArrowUpRight size={14} />
               </button>
             </div>
             <div className="overflow-x-auto">
