@@ -1504,6 +1504,16 @@ export function normalizePhone(phone: string): string {
   return String(phone || '').replace(/[^0-9]/g, '');
 }
 
+export function canonicalizePhoneForThread(phone: string): string {
+  const n = normalizePhone(phone);
+  // Canonicalize legacy 8-digit Cameroon WhatsApp IDs (237XXXXXXXX) to 9-digit mobile (2376XXXXXXXX)
+  // so inbound & outbound messages always stay grouped in a single conversation thread.
+  if (/^237[56789]\d{7}$/.test(n)) {
+    return `2376${n.slice(3)}`;
+  }
+  return n;
+}
+
 /**
  * Returns equivalent phone variants for Firestore lookups, specifically handling
  * Cameroon legacy 8-digit WhatsApp IDs (237XXXXXXXX) vs modern 9-digit mobile numbers (2376XXXXXXXX).
@@ -1872,7 +1882,7 @@ async function logWhatsAppMessage(entry: {
   const cleanLogItem: any = {
     id: `wa_log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     direction: entry.direction,
-    phone: entry.phone || '',
+    phone: canonicalizePhoneForThread(entry.phone || '') || entry.phone || '',
     message: entry.message || '',
     source: entry.source,
     createdAt: new Date().toISOString()
