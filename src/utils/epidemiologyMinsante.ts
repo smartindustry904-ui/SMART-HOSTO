@@ -399,7 +399,7 @@ export const MINSANTE_ROWS: MinsanteRowDef[] = [
     labelFr: 'Décès maternel',
     labelEn: 'Maternel death',
     keywords: ['décès maternel', 'deces maternel', 'maternal death'],
-    shadedCols: [...ALL_SUSPECT_COLS, ...LAB_COLS],
+    shadedCols: [...ALL_SUSPECT_COLS, 'confirmedCases'],
   },
   {
     num: 30,
@@ -1126,6 +1126,20 @@ export function exportMinsantePdf(report: MinsanteWeeklyReport) {
       rowDef.num === 33 && report.otherEventNote
         ? `${rowDef.labelFr} / ${rowDef.labelEn} ${report.otherEventNote}`
         : `${rowDef.labelFr} / ${rowDef.labelEn}`;
+    if (rowDef.num === 33) {
+      const mergedTotal = MINSANTE_COL_KEYS.slice(0, 16).reduce((sum, k) => sum + Number(vals[k] || 0), 0);
+      return [
+        String(rowDef.num),
+        label,
+        {
+          content: String(mergedTotal),
+          colSpan: 16,
+          styles: { halign: 'center' as const },
+        },
+        String(vals.samplesCollected ?? 0),
+        String(vals.confirmedCases ?? 0),
+      ];
+    }
     return [
       String(rowDef.num),
       label,

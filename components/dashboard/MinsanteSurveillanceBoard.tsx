@@ -580,34 +580,19 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                       </div>
                     </td>
 
-                    {MINSANTE_COL_KEYS.map((colKey) => {
-                      const isShaded = rowDef.shadedCols.includes(colKey);
-                      const isDsReserved = Boolean(rowDef.dsReservedCols?.includes(colKey));
-                      if (isShaded) {
-                        return (
-                          <td
-                            key={colKey}
-                            title="Aucun remplissage"
-                            className="border border-slate-400 dark:border-white/10 bg-slate-900 dark:bg-black/90"
-                          />
-                        );
-                      }
-                      const val = rowVals[colKey] ?? 0;
-                      return (
-                        <td
-                          key={colKey}
-                          title={isDsReserved ? 'Zone réservée au DS' : undefined}
-                          className={`border border-slate-300 dark:border-white/10 p-0 ${
-                            isDsReserved ? 'bg-slate-200/80 dark:bg-slate-700/60' : ''
-                          }`}
-                        >
+                    {rowDef.num === 33 ? (
+                      <>
+                        <td colSpan={16} className="border border-slate-300 dark:border-white/10 p-0">
                           <input
                             type="number"
                             min={0}
-                            value={val}
-                            onChange={(e) => handleCellChange(rowDef.num, colKey, e.target.value)}
+                            value={MINSANTE_COL_KEYS.slice(0, 16).reduce(
+                              (sum, k) => sum + Number(rowVals[k] || 0),
+                              0
+                            )}
+                            onChange={(e) => handleCellChange(33, 's_0_14_m', e.target.value)}
                             className={`w-full h-7 text-center text-[11px] bg-transparent outline-none focus:bg-teal-500/15 ${
-                              val > 0
+                              MINSANTE_COL_KEYS.slice(0, 16).some((k) => Number(rowVals[k] || 0) > 0)
                                 ? 'font-bold text-teal-600 dark:text-teal-400'
                                 : isDark
                                 ? 'text-slate-400'
@@ -615,8 +600,66 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
                             }`}
                           />
                         </td>
-                      );
-                    })}
+                        {(['samplesCollected', 'confirmedCases'] as MinsanteColKey[]).map((colKey) => {
+                          const val = rowVals[colKey] ?? 0;
+                          return (
+                            <td key={colKey} className="border border-slate-300 dark:border-white/10 p-0">
+                              <input
+                                type="number"
+                                min={0}
+                                value={val}
+                                onChange={(e) => handleCellChange(33, colKey, e.target.value)}
+                                className={`w-full h-7 text-center text-[11px] bg-transparent outline-none focus:bg-teal-500/15 ${
+                                  val > 0
+                                    ? 'font-bold text-teal-600 dark:text-teal-400'
+                                    : isDark
+                                    ? 'text-slate-400'
+                                    : 'text-slate-500'
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+                      </>
+                    ) : (
+                      MINSANTE_COL_KEYS.map((colKey) => {
+                        const isShaded = rowDef.shadedCols.includes(colKey);
+                        const isDsReserved = Boolean(rowDef.dsReservedCols?.includes(colKey));
+                        if (isShaded) {
+                          return (
+                            <td
+                              key={colKey}
+                              title="Aucun remplissage"
+                              className="border border-slate-400 dark:border-white/10 bg-slate-900 dark:bg-black/90"
+                            />
+                          );
+                        }
+                        const val = rowVals[colKey] ?? 0;
+                        return (
+                          <td
+                            key={colKey}
+                            title={isDsReserved ? 'Zone réservée au DS' : undefined}
+                            className={`border border-slate-300 dark:border-white/10 p-0 ${
+                              isDsReserved ? 'bg-slate-200/80 dark:bg-slate-700/60' : ''
+                            }`}
+                          >
+                            <input
+                              type="number"
+                              min={0}
+                              value={val}
+                              onChange={(e) => handleCellChange(rowDef.num, colKey, e.target.value)}
+                              className={`w-full h-7 text-center text-[11px] bg-transparent outline-none focus:bg-teal-500/15 ${
+                                val > 0
+                                  ? 'font-bold text-teal-600 dark:text-teal-400'
+                                  : isDark
+                                  ? 'text-slate-400'
+                                  : 'text-slate-500'
+                              }`}
+                            />
+                          </td>
+                        );
+                      })
+                    )}
                   </tr>
                 );
               })}
