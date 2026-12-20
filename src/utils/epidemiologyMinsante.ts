@@ -87,6 +87,37 @@ export interface MinsanteFacilityMeta {
   formationSanitaire: string;
 }
 
+export function resolveDefaultMinsanteMeta(
+  tenantId: string,
+  hospitalName?: string,
+  establishment?: any
+): MinsanteFacilityMeta {
+  const signature = [
+    tenantId,
+    hospitalName,
+    establishment?.name,
+    establishment?.shortName,
+    establishment?.address,
+    establishment?.ville,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  const isMarieEvang =
+    (signature.includes('marie') && signature.includes('evang')) ||
+    signature.includes('cmmemns') ||
+    signature.includes('nsimalen') ||
+    signature.includes('mbeloa');
+
+  return {
+    region: establishment?.region || (isMarieEvang ? 'Centre' : ''),
+    districtSante: establishment?.districtSante || establishment?.healthDistrict || (isMarieEvang ? 'Mfou' : ''),
+    aireSante: establishment?.aireSante || establishment?.healthArea || (isMarieEvang ? 'Nsimalen' : ''),
+    formationSanitaire: hospitalName || establishment?.name || (isMarieEvang ? 'CM Marie Evang' : ''),
+  };
+}
+
 export interface MinsanteWeeklyReport {
   id: string;
   hospital_id: string;

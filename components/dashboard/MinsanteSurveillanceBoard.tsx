@@ -27,6 +27,7 @@ import {
   formatFrDate,
   getEpiWeekBounds,
   getIsoWeekNumber,
+  resolveDefaultMinsanteMeta,
 } from '../../src/utils/epidemiologyMinsante';
 
 interface MinsanteSurveillanceBoardProps {
@@ -50,12 +51,12 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
 
   const bounds = useMemo(() => getEpiWeekBounds(year, week), [year, week]);
 
-  const [meta, setMeta] = useState<MinsanteFacilityMeta>({
-    region: '',
-    districtSante: '',
-    aireSante: '',
-    formationSanitaire: hospitalName || '',
-  });
+  const defaultMeta = useMemo(
+    () => resolveDefaultMinsanteMeta(tenantId, hospitalName, establishment),
+    [tenantId, hospitalName, establishment]
+  );
+
+  const [meta, setMeta] = useState<MinsanteFacilityMeta>(defaultMeta);
 
   const [grid, setGrid] = useState<Record<number, MinsanteRowValues>>(() => createEmptyMinsanteGrid());
   const [otherEventNote, setOtherEventNote] = useState<string>('');
@@ -71,7 +72,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
   const reportDocId = `${tenantId}_${year}_W${String(week).padStart(2, '0')}`;
   const configDocId = `${tenantId}_minsante_meta`;
 
-  // Load saved facility MINSANTE metadata once per tenant
+  // Load saved facility MINSANTE metadata once per tenant (with tenant defaults fallback)
   useEffect(() => {
     if (!tenantId) return;
     let cancelled = false;
@@ -81,13 +82,18 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
         if (!cancelled && snap.exists()) {
           const data = snap.data() as Partial<MinsanteFacilityMeta>;
           setMeta({
-            region: data.region || '',
-            districtSante: data.districtSante || '',
-            aireSante: data.aireSante || '',
-            formationSanitaire: data.formationSanitaire || hospitalName || '',
+            region: data.region || defaultMeta.region,
+            districtSante: data.districtSante || defaultMeta.districtSante,
+            aireSante: data.aireSante || defaultMeta.aireSante,
+            formationSanitaire: data.formationSanitaire || defaultMeta.formationSanitaire,
           });
         } else if (!cancelled) {
-          setMeta((prev) => ({ ...prev, formationSanitaire: prev.formationSanitaire || hospitalName || '' }));
+          setMeta((prev) => ({
+            region: prev.region || defaultMeta.region,
+            districtSante: prev.districtSante || defaultMeta.districtSante,
+            aireSante: prev.aireSante || defaultMeta.aireSante,
+            formationSanitaire: prev.formationSanitaire || defaultMeta.formationSanitaire,
+          }));
         }
       } catch (e) {
         console.warn('Unable to load MINSANTE metadata:', e);
@@ -96,7 +102,7 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
     return () => {
       cancelled = true;
     };
-  }, [tenantId, configDocId, hospitalName]);
+  }, [tenantId, configDocId, defaultMeta]);
 
   const runLiveCalculation = useCallback(
     async (silent = false) => {
@@ -136,7 +142,14 @@ export const MinsanteSurveillanceBoard: React.FC<MinsanteSurveillanceBoardProps>
         if (cancelled) return;
         if (snap.exists()) {
           const data = snap.data() as Partial<MinsanteWeeklyReport>;
-          if (data.meta) setMeta((prev) => ({ ...prev, ...data.meta }));
+          if (data.meta) {
+            setMeta((prev) => ({
+              region: data.meta?.region || prev.region || defaultMeta.region,
+              districtSante: data.meta?.districtSante || prev.districtSante || defaultMeta.districtSante,
+              aireSante: data.meta?.aireSante || prev.aireSante || defaultMeta.aireSante,
+              formationSanitaire: data.meta?.formationSanitaire || prev.formationSanitaire || defaultMeta.formationSanitaire,
+            }));
+          }
           setOtherEventNote(data.otherEventNote || '');
           if (data.status === 'VALIDE') {
             const base = createEmptyMinsanteGrid();
