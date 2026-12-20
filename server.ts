@@ -1504,15 +1504,36 @@ export function normalizePhone(phone: string): string {
   return String(phone || '').replace(/[^0-9]/g, '');
 }
 
+/**
+ * Returns equivalent phone variants for Firestore lookups, specifically handling
+ * Cameroon legacy 8-digit WhatsApp IDs (237XXXXXXXX) vs modern 9-digit mobile numbers (2376XXXXXXXX).
+ */
+export function getPhoneVariants(phone: string): string[] {
+  const n = normalizePhone(phone);
+  if (!n) return [];
+  const set = new Set<string>([n]);
+  // Legacy 8-digit Cameroon WhatsApp ID: 237 + 8 digits (e.g. 23797602634 -> 237697602634)
+  if (/^237[56789]\d{7}$/.test(n)) {
+    set.add(`2376${n.slice(3)}`);
+  }
+  // Modern 9-digit Cameroon mobile number: 2376 + 8 digits (e.g. 237697602634 -> 23797602634)
+  if (/^2376\d{8}$/.test(n)) {
+    set.add(`237${n.slice(4)}`);
+  }
+  return Array.from(set);
+}
+
 export function phonesMatch(p1: string, p2: string): boolean {
   const n1 = normalizePhone(p1);
   const n2 = normalizePhone(p2);
   if (!n1 || !n2) return false;
   if (n1 === n2) return true;
-  // Match last 8 or 9 digits to handle local vs international prefix (+237, +225, +221, etc.)
+  const v1 = getPhoneVariants(n1);
+  const v2 = new Set(getPhoneVariants(n2));
+  if (v1.some((v) => v2.has(v))) return true;
+  // Match last 8 digits to handle local vs international prefix (+237, +225, +221, etc.)
   if (n1.length >= 8 && n2.length >= 8) {
-    const tailLen = Math.min(9, Math.min(n1.length, n2.length));
-    return n1.slice(-tailLen) === n2.slice(-tailLen);
+    return n1.slice(-8) === n2.slice(-8);
   }
   return false;
 }
@@ -6242,8 +6263,13 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
 
           let flushedPendingDocs = 0;
           try {
+            const phoneVariants = getPhoneVariants(cleanFrom);
             const pendSnap = await getDocs(
-              query(collection(db, 'whatsapp_pending_deliveries'), where('phone', '==', cleanFrom), limit(10))
+              query(
+                collection(db, 'whatsapp_pending_deliveries'),
+                where('phone', 'in', phoneVariants.length > 0 ? phoneVariants.slice(0, 10) : [cleanFrom]),
+                limit(15)
+              )
             );
             if (declinedDocConfirm) {
               for (const pDoc of pendSnap.docs) {
@@ -6262,6 +6288,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               );
               continue;
             }
+            const deliveredFilenames = new Set<string>();
             for (const pDoc of pendSnap.docs) {
               const pData = pDoc.data() as any;
               if (pData.status !== 'PENDING') continue;
@@ -6292,6 +6319,25 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               }
               if (!pUrl) continue;
 
+              const cleanFileKey = String(pData.filename || pUrl).trim().toLowerCase();
+              if (deliveredFilenames.has(cleanFileKey)) {
+                await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
+                  status: 'DELIVERED',
+                  deliveredAt: new Date().toISOString(),
+                }).catch(() => {});
+                continue;
+              }
+
+              // If pending for > 24h, send a polite apology message before attaching the document
+              const createdMs = pData.createdAt ? new Date(pData.createdAt).getTime() : 0;
+              const isPast24h = createdMs > 0 && Date.now() - createdMs > 24 * 60 * 60 * 1000;
+              if (isPast24h) {
+                const patientLabel = pData.patientName || contactName || 'Madame/Monsieur';
+                const docTitle = pData.title || pData.filename || 'Document Médical';
+                const apologyMsg = `Bonjour ${patientLabel}, nous sommes sincèrement désolés pour le retard dans l'envoi de votre document suite à un souci technique. Veuillez trouver ci-joint votre document officiel (${docTitle}). Merci pour votre patience et votre compréhension.`;
+                await sendMetaWhatsAppMessage(cleanFrom, apologyMsg, config).catch(() => {});
+              }
+
               const dRes = await sendMetaWhatsAppDocument(
                 cleanFrom,
                 pUrl,
@@ -6300,6 +6346,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                 config
               );
               if (dRes.sent) {
+                deliveredFilenames.add(cleanFileKey);
                 flushedPendingDocs++;
                 await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
                   status: 'DELIVERED',
