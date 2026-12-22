@@ -327,15 +327,10 @@ export function useTicketsPharmacie(tenantId: string) {
 
 export function buildPrintableReceiptFromPharmacyTicket(
   ticket: TicketPharmacie,
-  caisseOperatorName: string
+  _caisseOperatorName?: string
 ): PrintableReceiptData {
   const created = ticket.createdAt ? new Date(ticket.createdAt) : new Date();
   const validCreated = isNaN(created.getTime()) ? new Date() : created;
-  const printNow = new Date();
-  const printedAtStr = `${printNow.toLocaleDateString('fr-FR')} à ${printNow.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })}`;
 
   const discountLabel =
     (ticket.partnerAdvantage || 0) > 0
@@ -345,27 +340,18 @@ export function buildPrintableReceiptFromPharmacyTicket(
       : undefined;
 
   return {
-    id: ticket.id,
+    id: ticket.paymentRequestId || ticket.id,
     date: validCreated.toLocaleDateString('fr-FR'),
     time: validCreated.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-    type: 'TICKET_PHARMACIE_CAISSE',
-    title: 'TICKET PHARMACIE — DÉLIVRANCE',
-    pharmacySourceTag:
-      ticket.sourceType === 'VENTE_DIRECTE' ? 'PHARMACIE — VENTE DIRECTE' : 'PHARMACIE — ORDONNANCE',
-    pharmacyPaymentStatusText:
-      ticket.statut_paiement === 'PAYE_PHARMACIE'
-        ? 'STATUT : RÉGLÉ À LA PHARMACIE'
-        : 'STATUT : ENCAISSÉ À LA CAISSE',
-    pharmacistName: ticket.pharmacist_name || 'Pharmacien(ne)',
-    printedByCaisseName: caisseOperatorName || ticket.printed_by_caisse_user_name || 'Agent de Caisse',
-    printedAtText: printedAtStr,
+    type: 'VENTE_PHARMACIE',
+    title: ticket.sourceType === 'VENTE_DIRECTE' ? 'TICKET VENTE DIRECTE PHARMACIE' : 'REÇU DISPENSATION PHARMACIE',
     patientName: ticket.patientName || 'Client Comptant (Pharmacie)',
     patientId: ticket.patientId && ticket.patientId !== 'PATIENT-COMPTANT' ? ticket.patientId : undefined,
     dmeId: ticket.patientId && ticket.patientId !== 'PATIENT-COMPTANT' ? ticket.patientId : undefined,
     patientPhone: ticket.patientPhone,
     operatorName: ticket.pharmacist_name || 'Pharmacien(ne)',
     operatorRole: 'Pharmacien(e)',
-    staffRoleLabel: 'Préparé / Délivré par (Pharmacie)',
+    staffRoleLabel: 'Pharmacien(e)',
     department: 'Pharmacie / Officine',
     doctorName: ticket.doctorName,
     paymentMethod: ticket.paymentMethod || 'Espèces',
@@ -375,7 +361,7 @@ export function buildPrintableReceiptFromPharmacyTicket(
       const baseLbl = it.baseUnitLabel || 'unité';
       const qty = Math.max(1, Number(it.quantity || 1));
       const subParts: string[] = [];
-      if (unitLbl) subParts.push(`${qty} ${unitLbl}`);
+      if (unitLbl) subParts.push(`Cond.: ${unitLbl}`);
       if (baseUnits > 0) subParts.push(`${baseUnits} ${baseLbl}${baseUnits > 1 && !baseLbl.endsWith('s') ? 's' : ''}`);
       return {
         id: it.id || `ph-item-${idx}`,
