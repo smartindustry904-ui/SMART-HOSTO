@@ -47,6 +47,12 @@ import { ProductPackagingSelectModal, ConfiguredCartLine } from '../components/p
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
 import {
+  dispatchPharmacyTicket,
+  generatePharmacyTicketId,
+  resendPharmacyTicketToPrintQueue,
+  useTicketsPharmacie,
+} from '../src/utils/ticketsPharmacie';
+import {
   calculateDispensationLine,
   getProductBaseStock,
   getProductBaseUnitLabel,
@@ -118,6 +124,7 @@ const Pharmacy: React.FC<PharmacyProps> = ({
   const [dettesPatient, setDettesPatient] = useState<DettePatient[]>([]);
   const [activePartners, setActivePartners] = useState<Partenaire[]>([]);
   const [partnerRules, setPartnerRules] = useState<PartenaireAvantageRule[]>([]);
+  const { tickets: pharmacyPrintTickets } = useTicketsPharmacie(activeTenantId);
 
   useEffect(() => {
     const unsubP = onSnapshot(
@@ -881,8 +888,55 @@ const Pharmacy: React.FC<PharmacyProps> = ({
 
       // Non-blocking toast confirmation (no freezing window.alert!)
       window.dispatchEvent(new CustomEvent('app-notification', {
-        detail: `✓ Vente validée (${(totalAmount || 0).toLocaleString('fr-FR')} ${establishment.currency}) — stock mis à jour et ticket 80mm prêt.`
+        detail: `✓ Vente validée (${(totalAmount || 0).toLocaleString('fr-FR')} ${establishment.currency}) — stock mis à jour et ticket 80mm envoyé à la Caisse.`
       }));
+
+      // Emit decoupled Ticket Pharmacie for Caisse 80mm printer queue (zero Caisse cash drawer overlap)
+      const ticketId = generatePharmacyTicketId();
+      const matchedPatientObj = patients.find((pt) => pt.id === paymentRecord.patientId);
+      const grossSum = paymentRecord.items.reduce((s: number, it: any) => s + Number(it.grossTotal ?? it.totalPrice ?? 0), 0);
+      dispatchPharmacyTicket(
+        {
+          id: ticketId,
+          hospital_id: activeTenantId,
+          paymentRequestId: reqId,
+          sourceType: saleType === 'VENTE_DIRECTE' ? 'VENTE_DIRECTE' : 'ORDONNANCE',
+          patientId: paymentRecord.patientId,
+          patientName: paymentRecord.patientName,
+          patientPhone: matchedPatientObj?.phone,
+          doctorName: paymentRecord.prescriberName,
+          items: paymentRecord.items.map((it: any) => ({
+            id: it.id,
+            name: it.name,
+            formattedLineLabel: it.formattedLineLabel || it.name,
+            quantity: Number(it.quantity || 1),
+            unitPrice: Number(it.unitPrice || 0),
+            grossTotal: Number(it.grossTotal || it.totalPrice || 0),
+            partnerRate: it.partnerRate,
+            partnerAdvantage: it.partnerAdvantage,
+            netTotal: Number(it.netTotal ?? it.totalPrice ?? 0),
+            selectedUnitLabel: it.selectedUnitLabel,
+            quantiteUniteBase: it.quantiteUniteBase,
+            totalBaseUnits: it.totalBaseUnits,
+            baseUnitLabel: it.baseUnitLabel,
+          })),
+          grossTotal: Number(paymentRecord.prix_unitaire_initial || grossSum || totalAmount),
+          partnerName: paymentRecord.partenaire_nom,
+          partnerMode: paymentRecord.mode_avantage,
+          partnerRate: paymentRecord.taux_avantage_applique,
+          partnerAdvantage: paymentRecord.montant_avantage,
+          totalAmount: Number(totalAmount || 0),
+          amountPaid: Number(paymentRecord.amountPaid ?? totalAmount ?? 0),
+          changeGiven: Number(paymentRecord.changeGiven || 0),
+          paymentMethod: effectiveMethod,
+          statut_paiement: 'PAYE_PHARMACIE',
+          pharmacist_id: String(user?.id || 'PHARM-01'),
+          pharmacist_name: String(user?.name || 'Pharmacien'),
+          createdAt: paymentRecord.createdAt,
+        },
+        user,
+        establishment
+      ).catch(() => {});
 
       // ASYNCHRONOUS BACKGROUND BACKEND SYNC + OFFLINE OUTBOX FALLBACK
       const enqueueSaleFallback = async () => {
@@ -1568,9 +1622,16 @@ const Pharmacy: React.FC<PharmacyProps> = ({
             <PharmacyHistoryTable 
               sales={pharmacySales}
               currency={establishment.currency}
+              tickets={pharmacyPrintTickets}
               onSelectReceipt={(receipt) => {
                 setSelectedReceipt(receipt);
                 setShowReceiptModal(true);
+              }}
+              onResendToCaissePrint={async (ticket) => {
+                await resendPharmacyTicketToPrintQueue(ticket, user, activeTenantId);
+                window.dispatchEvent(new CustomEvent('app-notification', {
+                  detail: `🔁 Ticket #${ticket.id} renvoyé dans la file d'impression Caisse.`
+                }));
               }}
             />
           )}

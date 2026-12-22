@@ -83,6 +83,7 @@ export class SmartHostoOfflineDB extends Dexie {
   user_permissions!: Table<OfflineEntityRow, string>;
   hospital_branding!: Table<OfflineHospitalBrandingRow, string>;
   clinical_phrases!: Table<OfflineClinicalPhraseRow, string>;
+  tickets_pharmacie!: Table<OfflineEntityRow, string>;
   offline_outbox!: Table<OfflineOutboxRecord, number>;
   sync_meta!: Table<OfflineSyncMeta, string>;
 
@@ -111,6 +112,9 @@ export class SmartHostoOfflineDB extends Dexie {
     this.version(3).stores({
       clinical_phrases: '&id, hospital_id, domain, lowerText, usageCount, updated_at',
     });
+    this.version(4).stores({
+      tickets_pharmacie: '&pk, id, hospital_id, source_collection, updated_at',
+    });
   }
 }
 
@@ -129,7 +133,8 @@ export type OfflineTableName =
   | 'lignes_facture'
   | 'soins_planning'
   | 'labo_demandes'
-  | 'user_permissions';
+  | 'user_permissions'
+  | 'tickets_pharmacie';
 
 export const COLLECTION_TO_OFFLINE_TABLE: Record<string, OfflineTableName> = {
   patients: 'patients',
@@ -153,4 +158,5 @@ export const COLLECTION_TO_OFFLINE_TABLE: Record<string, OfflineTableName> = {
   lab_requests: 'labo_demandes',
   hospital_users: 'user_permissions',
   custom_roles: 'user_permissions',
+  tickets_pharmacie: 'tickets_pharmacie',
 };

@@ -220,7 +220,7 @@ export type NurseSubMenu = 'dashboard' | 'triage' | 'soins' | 'soins_hosp' | 'hi
 
 export type ReceptionSubMenu = 'dashboard' | 'admissions' | 'triage' | 'registre' | 'historique' | 'sorties' | 'demandes' | 'profil';
 
-export type CashierSubMenu = 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes';
+export type CashierSubMenu = 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes' | 'pharmacy_tickets';
 
 export type LabSubMenu = 'dashboard' | 'demandes' | 'encours' | 'resultats' | 'validations' | 'rapports';
 

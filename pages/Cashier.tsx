@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CreditCard, DollarSign, ArrowUpRight, Printer, Search, Calendar, Landmark, CheckCircle2, Edit3, X, Calculator, Wallet, Clock, FileText, Home, Loader2, Check, ArrowLeft, Lock, Unlock, ShieldAlert, Award, AlertCircle, Smartphone, Banknote, TestTube, Stethoscope, Syringe, Activity, RotateCcw } from 'lucide-react';
 import { PaymentRequest, CashierTransaction, PaymentStatus, TransactionFacturation, AvoirPatient, DettePatient, ParametresCaisse, CashierSession, Patient, Role } from '../types';
 import { formatPatientFullName } from '../src/patientUtils';
@@ -15,8 +15,16 @@ import { useSettings } from '../hooks/useSettings';
 import { PrintReceiptModal, PrintableReceiptData } from '../components/common/PrintReceiptModal';
 import { LambdaConversionModal } from '../components/common/LambdaConversionModal';
 import { AdminInvoiceAdjustmentModal, AdminAdjustmentTarget } from '../components/cashier/AdminInvoiceAdjustmentModal';
+import { TicketsPharmacieQueue } from '../components/cashier/TicketsPharmacieQueue';
 import { printElementDirectly } from '../src/utils/print';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from '../src/utils/tenant';
+import {
+  buildPrintableReceiptFromPharmacyTicket,
+  markPharmacyTicketPrinted,
+  PHARMACIE_TICKET_READY_EVENT,
+  TicketPharmacie,
+  useTicketsPharmacie,
+} from '../src/utils/ticketsPharmacie';
 import { syncInpatientProRataBilling } from '../src/utils/hospitalisation';
 import {
   logPartnerReceivableIfApplicable,
@@ -37,8 +45,8 @@ interface CashierProps {
   dettesPatient: DettePatient[];
   setDettesPatient: React.Dispatch<React.SetStateAction<DettePatient[]>>;
   parametresCaisse: ParametresCaisse;
-  activeTab: 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes';
-  setActiveTab: (tab: 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes') => void;
+  activeTab: 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes' | 'pharmacy_tickets';
+  setActiveTab: (tab: 'dashboard' | 'facturation' | 'pending' | 'daily' | 'dettes' | 'pharmacy_tickets') => void;
   onBackToDashboard: () => void;
   theme?: 'light' | 'dark';
 }
@@ -114,6 +122,38 @@ const Cashier: React.FC<CashierProps> = ({
   }, [user, establishment]);
 
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const { tickets: pharmacyTickets, unprintedCount: unprintedPharmacyCount } = useTicketsPharmacie(activeTenantId);
+  const [activePharmacyTicket, setActivePharmacyTicket] = useState<TicketPharmacie | null>(null);
+  const [incomingPharmacyBanner, setIncomingPharmacyBanner] = useState<TicketPharmacie | null>(null);
+  const seenPharmacyTicketIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (seenPharmacyTicketIdsRef.current === null) {
+      if (pharmacyTickets.length > 0) {
+        seenPharmacyTicketIdsRef.current = new Set(pharmacyTickets.map((t) => `${t.id}:${t.statut_impression}`));
+      }
+      return;
+    }
+    const newlyReady = pharmacyTickets.find(
+      (t) => t.statut_impression === 'A_IMPRIMER' && !seenPharmacyTicketIdsRef.current!.has(`${t.id}:${t.statut_impression}`)
+    );
+    seenPharmacyTicketIdsRef.current = new Set(pharmacyTickets.map((t) => `${t.id}:${t.statut_impression}`));
+    if (newlyReady) {
+      setIncomingPharmacyBanner(newlyReady);
+    }
+  }, [pharmacyTickets]);
+
+  useEffect(() => {
+    const onTicketReady = (e: Event) => {
+      const ticket = (e as CustomEvent<TicketPharmacie>).detail;
+      if (!ticket || !belongsToTenant(ticket, activeTenantId)) return;
+      if (ticket.statut_impression === 'A_IMPRIMER') {
+        setIncomingPharmacyBanner(ticket);
+      }
+    };
+    window.addEventListener(PHARMACIE_TICKET_READY_EVENT, onTicketReady);
+    return () => window.removeEventListener(PHARMACIE_TICKET_READY_EVENT, onTicketReady);
+  }, [activeTenantId]);
   const [selectedRequest, setSelectedRequest] = useState<PaymentRequest | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK'>('CASH');
@@ -1720,6 +1760,7 @@ const Cashier: React.FC<CashierProps> = ({
             label: activeTab === 'dashboard' ? 'Tableau de Bord' :
                    activeTab === 'facturation' ? 'Facturation' : 
                    activeTab === 'pending' ? 'En Attente' : 
+                   activeTab === 'pharmacy_tickets' ? 'Tickets Pharmacie' :
                    activeTab === 'dettes' ? 'Gestion des Dettes' : 'Historique Transactions',
             active: true
           }
@@ -1735,6 +1776,7 @@ const Cashier: React.FC<CashierProps> = ({
                 { id: 'dashboard', label: 'Dashboard', guideTitle: 'Tableau de Bord Caisse', guideDesc: 'État du shift actif, recettes du jour, factures en attente et dettes patients.' },
                 { id: 'facturation', label: 'Facturation', guideTitle: 'Facturation Directe & Actes', guideDesc: 'Crée et encaisse directement une facture pour consultations, soins, labo ou prestations.' },
                 { id: 'pending', label: `Attente (${pendingRequestsSorted.length})`, guideTitle: 'Factures en Attente d’Encaissement', guideDesc: 'Dossiers transmis par l’Accueil, les Consultations, le Labo et la Pharmacie en attente de règlement.' },
+                { id: 'pharmacy_tickets', label: `🖨️ Tickets Pharmacie (${unprintedPharmacyCount})`, guideTitle: 'File d’Impression Tickets Pharmacie', guideDesc: 'Tickets 80mm des ventes et délivrances Pharmacie à imprimer sur l’imprimante de Caisse.' },
                 { id: 'dettes', label: `Dettes (${activeDebtsCount})`, guideTitle: 'Gestion des Dettes & Impayés', guideDesc: 'Suivi des soldes restants dus par les patients avec encaissement partiel ou total.' },
                 { id: 'daily', label: 'Historique Transactions', guideTitle: 'Historique des Transactions & Reçus', guideDesc: 'Historique complet des transactions encaissées avec réimpression des reçus et arrêtés.' }
               ].map(tab => (
@@ -2393,6 +2435,49 @@ const Cashier: React.FC<CashierProps> = ({
         </div>
       )}
 
+      {/* Non-intrusive incoming Pharmacy Ticket banner */}
+      {incomingPharmacyBanner && (
+        <div className="mb-3 px-4 py-2.5 rounded-2xl bg-teal-50 border border-teal-200 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span className="px-2 py-0.5 rounded-full bg-teal-600 text-white font-black uppercase text-[10px]">
+              Nouveau Ticket Pharmacie
+            </span>
+            <span className="font-mono font-black text-slate-900">#{incomingPharmacyBanner.id}</span>
+            <span className="font-semibold text-slate-700">
+              — {incomingPharmacyBanner.patientName || 'Vente Directe'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActivePharmacyTicket(incomingPharmacyBanner);
+                setIncomingPharmacyBanner(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer"
+            >
+              <Printer size={13} />
+              <span>Imprimer (80mm)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncomingPharmacyBanner(null)}
+              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'pharmacy_tickets' && (
+        <TicketsPharmacieQueue
+          tickets={pharmacyTickets}
+          currency={establishment.currency || 'FCFA'}
+          onPrintTicket={(ticket) => setActivePharmacyTicket(ticket)}
+        />
+      )}
+
       {activeTab === 'daily' && (
         <div className="bg-white rounded-[32px] border border-slate-200/60 shadow-sm overflow-hidden">
           <div className="p-8 border-b border-slate-100 bg-slate-50/50 flex flex-col gap-6">
@@ -2588,6 +2673,22 @@ const Cashier: React.FC<CashierProps> = ({
             theme={theme}
           />
         </div>
+      )}
+
+      {/* Isolated 80mm Ticket Pharmacie Print Modal (zero Caisse accounting impact) */}
+      {activePharmacyTicket && (
+        <PrintReceiptModal
+          receipt={buildPrintableReceiptFromPharmacyTicket(
+            activePharmacyTicket,
+            user?.name || user?.username || 'Agent de Caisse'
+          )}
+          establishment={establishment}
+          initialFormat="THERMAL_80MM"
+          onClose={() => setActivePharmacyTicket(null)}
+          onAfterPrint={() => {
+            markPharmacyTicketPrinted(activePharmacyTicket, user, activeTenantId).catch(() => {});
+          }}
+        />
       )}
 
       {/* Transaction Details Modal (Dual format: Supermarché 80mm & A4 Standard) */}

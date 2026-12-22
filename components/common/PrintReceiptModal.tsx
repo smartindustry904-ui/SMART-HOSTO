@@ -251,8 +251,13 @@ export interface PrintableReceiptData {
   id: string;
   date: string;
   time?: string;
-  type?: 'TICKET_ADMISSION' | 'RECU_ENCAISSEMENT' | 'VENTE_PHARMACIE' | 'FACTURE';
+  type?: 'TICKET_ADMISSION' | 'RECU_ENCAISSEMENT' | 'VENTE_PHARMACIE' | 'FACTURE' | 'TICKET_PHARMACIE_CAISSE';
   title?: string;
+  pharmacySourceTag?: 'PHARMACIE — VENTE DIRECTE' | 'PHARMACIE — ORDONNANCE';
+  pharmacyPaymentStatusText?: string;
+  pharmacistName?: string;
+  printedByCaisseName?: string;
+  printedAtText?: string;
   patientName: string;
   patientId?: string;
   dmeId?: string;
@@ -288,6 +293,7 @@ interface PrintReceiptModalProps {
   initialFormat?: 'THERMAL_80MM' | 'A4';
   onClose: () => void;
   onAdminAdjust?: () => void;
+  onAfterPrint?: () => void;
 }
 
 export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
@@ -295,7 +301,8 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   establishment,
   initialFormat,
   onClose,
-  onAdminAdjust
+  onAdminAdjust,
+  onAfterPrint
 }) => {
   const defaultFormat = initialFormat || establishment.receiptFormat || 'THERMAL_80MM';
   const [selectedFormat, setSelectedFormat] = useState<'THERMAL_80MM' | 'A4'>(defaultFormat);
@@ -328,6 +335,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   const handlePrint = () => {
     // Triggers standard native browser print with zero background bleed
     window.print();
+    onAfterPrint?.();
   };
 
   const [showWaModal, setShowWaModal] = useState(false);
@@ -608,18 +616,32 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               <PrintableHeader branding={branding} variant="THERMAL_80MM" />
 
               {/* Receipt Title */}
-              <div
-                className="text-center py-1.5 bg-slate-50 border-y border-dashed"
-                style={{ borderColor: branding.printAccentColor || '#0f172a' }}
-              >
-                <p
-                  className="font-black text-xs uppercase tracking-wider"
-                  style={{ color: branding.printAccentColor || '#0f172a' }}
+              {receipt.type === 'TICKET_PHARMACIE_CAISSE' ? (
+                <div className="my-2 border-2 border-slate-900 text-center overflow-hidden">
+                  <div className="bg-slate-900 text-white py-1 px-1.5 font-black text-[10.5px] uppercase tracking-wider">
+                    TICKET PHARMACIE — DÉLIVRANCE
+                  </div>
+                  <div className="py-1 px-1.5 bg-slate-100 text-[9px] font-black uppercase tracking-wide text-slate-900 border-t border-slate-900">
+                    [{receipt.pharmacySourceTag || 'PHARMACIE — VENTE DIRECTE'}]
+                  </div>
+                  <div className="py-0.5 text-[9.5px] font-bold text-slate-800 border-t border-dashed border-slate-400">
+                    N° {receipt.id}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="text-center py-1.5 bg-slate-50 border-y border-dashed"
+                  style={{ borderColor: branding.printAccentColor || '#0f172a' }}
                 >
-                  {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'TICKET D\'ADMISSION' : 'REÇU DE PAIEMENT — CAISSE')}
-                </p>
-                <p className="text-[9.5px] font-bold text-slate-600">N° {receipt.id}</p>
-              </div>
+                  <p
+                    className="font-black text-xs uppercase tracking-wider"
+                    style={{ color: branding.printAccentColor || '#0f172a' }}
+                  >
+                    {receipt.title || (receipt.type === 'TICKET_ADMISSION' ? 'TICKET D\'ADMISSION' : 'REÇU DE PAIEMENT — CAISSE')}
+                  </p>
+                  <p className="text-[9.5px] font-bold text-slate-600">N° {receipt.id}</p>
+                </div>
+              )}
 
               {/* Patient & Date Meta */}
               <div className="text-[10px] space-y-1 pb-2 border-b border-dashed border-slate-300">
@@ -779,13 +801,35 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               </div>
 
               {/* Footer */}
-              <div className="text-center text-[9px] text-slate-500 space-y-1 pt-1 font-sans">
-                <p className="font-bold uppercase tracking-wider text-slate-700">
-                  {receipt.isPaid !== false ? '✓ ACQUITTÉ & CERTIFIÉ' : 'EN ATTENTE DE RÈGLEMENT'}
-                </p>
-                <p>{receipt.footer || branding.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}</p>
-                <p className="text-[8px] text-slate-400 font-mono">Imprimé via SmartHosto SIH • {new Date().toLocaleTimeString('fr-FR')}</p>
-              </div>
+              {receipt.type === 'TICKET_PHARMACIE_CAISSE' ? (
+                <div className="space-y-1.5 pt-1 font-sans">
+                  <div className="border-2 border-slate-900 py-1 px-1.5 text-center font-black text-[9.5px] uppercase tracking-wide text-slate-900 bg-slate-50">
+                    {receipt.pharmacyPaymentStatusText || 'STATUT : RÉGLÉ À LA PHARMACIE'}
+                  </div>
+                  <div className="text-[8.5px] text-slate-800 space-y-0.5 pt-1 border-t border-dashed border-slate-300 leading-snug">
+                    <div>
+                      <span className="font-semibold text-slate-600">Préparé / Délivré par (Pharmacie) : </span>
+                      <span className="font-black">{receipt.pharmacistName || receipt.operatorName || 'Pharmacien(ne)'}</span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-600">Imprimé à la Caisse par : </span>
+                      <span className="font-black">{receipt.printedByCaisseName || 'Agent de Caisse'}</span>
+                      <span> — {receipt.printedAtText || new Date().toLocaleString('fr-FR')}</span>
+                    </div>
+                  </div>
+                  <p className="text-center text-[8.5px] text-slate-500 pt-0.5">
+                    {receipt.footer || branding.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="text-center text-[9px] text-slate-500 space-y-1 pt-1 font-sans">
+                  <p className="font-bold uppercase tracking-wider text-slate-700">
+                    {receipt.isPaid !== false ? '✓ ACQUITTÉ & CERTIFIÉ' : 'EN ATTENTE DE RÈGLEMENT'}
+                  </p>
+                  <p>{receipt.footer || branding.invoiceFooter || 'Merci pour votre confiance — Prompt rétablissement.'}</p>
+                  <p className="text-[8px] text-slate-400 font-mono">Imprimé via SmartHosto SIH • {new Date().toLocaleTimeString('fr-FR')}</p>
+                </div>
+              )}
             </div>
           )}
 

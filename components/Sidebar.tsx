@@ -254,6 +254,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'facturation', label: 'Facturation', icon: Calculator },
     { id: 'pending', label: 'Demandes en attente', icon: Clock },
     { id: 'dettes', label: 'Gestion des Dettes', icon: AlertCircle },
+    { id: 'pharmacy_tickets', label: 'Tickets Pharmacie', icon: Printer },
     { id: 'daily', label: 'Historique Transactions', icon: Landmark },
   ];
 

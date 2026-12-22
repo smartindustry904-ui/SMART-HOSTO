@@ -16,19 +16,24 @@ import {
   UserCheck
 } from 'lucide-react';
 import { PaymentRequest } from '../../types';
+import { TicketPharmacie } from '../../src/utils/ticketsPharmacie';
 import { PharmacyFilterToolbar, PharmacyFilters } from './PharmacyFilterToolbar';
 import { EmptyFilterState } from '../common/EmptyFilterState';
 
 interface PharmacyHistoryTableProps {
   sales: PaymentRequest[];
   currency?: string;
+  tickets?: TicketPharmacie[];
   onSelectReceipt: (receipt: PaymentRequest) => void;
+  onResendToCaissePrint?: (ticket: TicketPharmacie) => Promise<void> | void;
 }
 
 export const PharmacyHistoryTable: React.FC<PharmacyHistoryTableProps> = ({
   sales,
   currency = 'FCFA',
-  onSelectReceipt
+  tickets = [],
+  onSelectReceipt,
+  onResendToCaissePrint
 }) => {
   // Advanced Filter State
   const [filters, setFilters] = useState<PharmacyFilters>({
@@ -40,6 +45,15 @@ export const PharmacyHistoryTable: React.FC<PharmacyHistoryTableProps> = ({
   });
 
   const [activeKpiKey, setActiveKpiKey] = useState<string | null>(null);
+
+  const ticketByPaymentRequestId = useMemo(() => {
+    const map = new Map<string, TicketPharmacie>();
+    tickets.forEach((t) => {
+      if (t.paymentRequestId) map.set(t.paymentRequestId, t);
+      map.set(t.id, t);
+    });
+    return map;
+  }, [tickets]);
 
   // 1. Strict Chronological Descending Sort (Most Recent First)
   const sortedSales = useMemo(() => {
@@ -320,6 +334,7 @@ export const PharmacyHistoryTable: React.FC<PharmacyHistoryTableProps> = ({
                 <th className="py-3 px-4">Règlement</th>
                 <th className="py-3 px-4 text-right">Total Net</th>
                 <th className="py-3 px-4 text-center">Statut</th>
+                <th className="py-3 px-4 text-center">Impression Caisse</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -426,15 +441,57 @@ export const PharmacyHistoryTable: React.FC<PharmacyHistoryTableProps> = ({
                       </span>
                     </td>
 
+                    {/* Impression Caisse */}
+                    <td className="py-3 px-4 text-center">
+                      {(() => {
+                        const linkedTicket = ticketByPaymentRequestId.get(sale.id);
+                        if (!linkedTicket) {
+                          return <span className="text-[10px] text-slate-400 font-medium">—</span>;
+                        }
+                        const isPrinted = linkedTicket.statut_impression === 'IMPRIME';
+                        return (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                              isPrinted
+                                ? 'bg-teal-100 text-teal-800 border border-teal-200'
+                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                            }`}>
+                              {isPrinted
+                                ? `Imprimé à la Caisse${linkedTicket.print_count > 1 ? ` (${linkedTicket.print_count}x)` : ''}`
+                                : "En attente d'impression Caisse"}
+                            </span>
+                            <span className="text-[9px] font-mono text-slate-400">#{linkedTicket.id}</span>
+                          </div>
+                        );
+                      })()}
+                    </td>
+
                     {/* Actions */}
                     <td className="py-3 px-4 text-right">
-                      <button 
-                        onClick={() => onSelectReceipt(sale)}
-                        className="p-2 bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-600 rounded-xl transition-all cursor-pointer shadow-sm border border-slate-200 inline-flex items-center justify-center"
-                        title="Voir le reçu officiel & Imprimer"
-                      >
-                        <Printer size={15} />
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {(() => {
+                          const linkedTicket = ticketByPaymentRequestId.get(sale.id);
+                          if (!linkedTicket || !onResendToCaissePrint) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onResendToCaissePrint(linkedTicket)}
+                              className="px-2 py-1.5 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-700 rounded-xl transition-all cursor-pointer border border-amber-200 text-[10px] font-black inline-flex items-center gap-1"
+                              title="Renvoyer ce ticket dans la file d'impression Caisse"
+                            >
+                              <RotateCcw size={12} />
+                              <span>Renvoyer à l'impression Caisse</span>
+                            </button>
+                          );
+                        })()}
+                        <button 
+                          onClick={() => onSelectReceipt(sale)}
+                          className="p-2 bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-600 rounded-xl transition-all cursor-pointer shadow-sm border border-slate-200 inline-flex items-center justify-center"
+                          title="Voir le reçu officiel & Imprimer"
+                        >
+                          <Printer size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
