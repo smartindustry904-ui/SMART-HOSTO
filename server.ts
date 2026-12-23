@@ -6056,6 +6056,19 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
       for (const change of changes) {
         const value = change?.value;
         const incomingPhoneNumberId = String(value?.metadata?.phone_number_id || '').trim();
+        const smartAgroWebhookUrl =
+          process.env.SMARTAGRO_WEBHOOK_URL ||
+          'https://smart-agro-agent-1081487033814.europe-west1.run.app/api/whatsapp/webhook';
+        const smartAgroPhoneId = process.env.SMARTAGRO_PHONE_NUMBER_ID || '1172475902608668';
+        if (incomingPhoneNumberId === smartAgroPhoneId && smartAgroWebhookUrl) {
+          console.log(`[WhatsApp Router] Forwarding phone_number_id=${incomingPhoneNumberId} -> SmartAgro Agent`);
+          fetch(smartAgroWebhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }).catch((e) => console.warn('[WhatsApp Router] SmartAgro forward warning:', e?.message));
+          continue;
+        }
         const config = await getWhatsAppConfigByPhoneNumberId(incomingPhoneNumberId);
         if (!config.enabled) continue;
         const activeTenantId = normalizeTenantIdParam(config.tenantId);
