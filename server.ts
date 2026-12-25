@@ -6340,6 +6340,48 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                 }
                 continue;
               }
+              if (pData.type === 'IMAGE' && (pData.imageUrl || pData.mediaId)) {
+                let imgRes: { sent: boolean; metaMessageId?: string } = { sent: false };
+                try {
+                  const tok = config.accessToken || '';
+                  if (tok && config.phoneNumberId) {
+                    const r = await fetch(`https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`, {
+                      method: 'POST',
+                      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        messaging_product: 'whatsapp',
+                        to: cleanFrom,
+                        type: 'image',
+                        image: pData.mediaId
+                          ? { id: String(pData.mediaId), caption: String(pData.caption || '').slice(0, 1024) }
+                          : { link: String(pData.imageUrl), caption: String(pData.caption || '').slice(0, 1024) },
+                      }),
+                    });
+                    const b = await r.json().catch(() => ({}));
+                    imgRes = { sent: r.ok, metaMessageId: b?.messages?.[0]?.id };
+                  }
+                } catch {}
+                if (imgRes.sent) {
+                  flushedPendingDocs++;
+                  await updateDoc(doc(db, 'whatsapp_pending_deliveries', pDoc.id), {
+                    status: 'DELIVERED',
+                    deliveredAt: new Date().toISOString(),
+                    metaMessageId: imgRes.metaMessageId || null,
+                  }).catch(() => {});
+                  await logWhatsAppMessage({
+                    direction: 'OUTBOUND',
+                    staffName: pData.patientName || contactName || 'Patient',
+                    staffRole: 'PATIENT',
+                    phone: cleanFrom,
+                    message: `[IMAGE ENVOYÉE: ${pData.filename || 'Carte_Voeux.jpg'}]\n${pData.caption || ''}`,
+                    source: 'CAMPAIGN',
+                    metaMessageId: imgRes.metaMessageId,
+                    tenantId: activeTenantId || pData.tenantId || config.tenantId,
+                    phoneNumberId: config.phoneNumberId,
+                  });
+                }
+                continue;
+              }
               if (!pUrl) continue;
 
               const cleanFileKey = String(pData.filename || pUrl).trim().toLowerCase();
