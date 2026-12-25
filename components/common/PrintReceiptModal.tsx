@@ -17,6 +17,32 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 const autoSentReceiptIds = new Set<string>();
+const WA_AUTO_SENT_STORAGE_KEY = 'smarthosto_wa_auto_sent_receipts_v1';
+
+function hasAutoSentReceipt(key: string): boolean {
+  if (autoSentReceiptIds.has(key)) return true;
+  try {
+    const raw = localStorage.getItem(WA_AUTO_SENT_STORAGE_KEY);
+    if (!raw) return false;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) && arr.includes(key);
+  } catch {
+    return false;
+  }
+}
+
+function markAutoSentReceipt(key: string): void {
+  autoSentReceiptIds.add(key);
+  try {
+    const raw = localStorage.getItem(WA_AUTO_SENT_STORAGE_KEY);
+    const arr: string[] = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(arr) ? arr.filter((k) => k !== key) : [];
+    next.push(key);
+    localStorage.setItem(WA_AUTO_SENT_STORAGE_KEY, JSON.stringify(next.slice(-300)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const buildReceiptPdfDoc = (
   receipt: PrintableReceiptData,
@@ -294,6 +320,7 @@ interface PrintReceiptModalProps {
   onClose: () => void;
   onAdminAdjust?: () => void;
   onAfterPrint?: () => void;
+  disableAutoWhatsApp?: boolean;
 }
 
 export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
@@ -302,7 +329,8 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   initialFormat,
   onClose,
   onAdminAdjust,
-  onAfterPrint
+  onAfterPrint,
+  disableAutoWhatsApp = false
 }) => {
   const defaultFormat = initialFormat || establishment.receiptFormat || 'THERMAL_80MM';
   const [selectedFormat, setSelectedFormat] = useState<'THERMAL_80MM' | 'A4'>(defaultFormat);
@@ -344,15 +372,18 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
 
   // Automatic WhatsApp send for Caisse Receipts & Invoices when enabled in Paramètres
   useEffect(() => {
+    if (disableAutoWhatsApp) return;
     if (branding.whatsappReceiptMode !== 'AUTO') return;
     if (receipt.isPaid === false || receipt.type === 'TICKET_ADMISSION') return;
-    if (!receipt.id || autoSentReceiptIds.has(receipt.id)) return;
+    const tenantId = getActiveTenantId(null, establishment);
+    const dedupKey = `${tenantId}::${receipt.id}`;
+    if (!receipt.id || hasAutoSentReceipt(dedupKey)) return;
 
     const rawPhone = String(receipt.patientPhone || '').replace(/[\s\-\(\)\.]/g, '').trim();
     if (!rawPhone || rawPhone.length < 8) return;
     const cleanPhone = /^[26][0-9]{8}$/.test(rawPhone) ? `237${rawPhone}` : rawPhone.replace(/^\+/, '');
 
-    autoSentReceiptIds.add(receipt.id);
+    markAutoSentReceipt(dedupKey);
     (async () => {
       try {
         const pdfDoc = buildReceiptPdfDoc(receipt, establishment, currency);

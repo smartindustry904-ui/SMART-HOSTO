@@ -2684,6 +2684,7 @@ const Cashier: React.FC<CashierProps> = ({
           )}
           establishment={establishment}
           initialFormat="THERMAL_80MM"
+          disableAutoWhatsApp
           onClose={() => setActivePharmacyTicket(null)}
           onAfterPrint={() => {
             markPharmacyTicketPrinted(activePharmacyTicket, user, activeTenantId).catch(() => {});
