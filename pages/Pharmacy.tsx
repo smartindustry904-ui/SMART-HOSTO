@@ -564,13 +564,18 @@ const Pharmacy: React.FC<PharmacyProps> = ({
 
       // 2. Record Cashier Transaction Tagged to Pharmacy Session (multi-tenant stamped)
       const txId = `TX-PHARM-${Math.floor(Math.random() * 1000000)}`;
+      const nowIso = new Date().toISOString();
       batch.set(doc(db, 'cashier_transactions', txId), sanitizeData(stampTenantData({
         id: txId,
         paymentRequestId: reqId,
         patientId: paymentRecord.patientId,
         patientName: paymentRecord.patientName,
         amountPaid: (financialOptions?.cashRemis !== undefined) ? financialOptions.cashRemis : (receivedAmt || totalAmount),
+        montantPaye: totalAmount,
+        totalDu: totalAmount,
         totalAmount,
+        amount: totalAmount,
+        items: paymentRecord.items || [],
         paymentMethod: effectiveMethod,
         sourceModule: 'Pharmacie',
         sessionId: activeSession.id,
@@ -582,7 +587,8 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         cashierId: user?.id || 'PHARM-01',
         cashierName: user?.name || 'Pharmacien',
         status: 'VALIDATED',
-        createdAt: new Date().toISOString()
+        date: nowIso,
+        createdAt: nowIso
       }, user, establishment)));
 
       // 3. Deduct from Patient's Avoirs if applicable

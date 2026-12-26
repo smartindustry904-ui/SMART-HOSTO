@@ -1570,7 +1570,10 @@ const Cashier: React.FC<CashierProps> = ({
 
   const getTxAmount = (tx: any) => {
     // Total amount credited to the invoice
-    return (tx.montantPaye || 0) - (tx.surplusGenere || 0) - (tx.monnaieRendue || 0) + (tx.avoirUtilise || 0);
+    if (tx.montantPaye !== undefined && tx.montantPaye !== null) {
+      return (tx.montantPaye || 0) - (tx.surplusGenere || 0) - (tx.monnaieRendue || 0) + (tx.avoirUtilise || 0);
+    }
+    return Number(tx.totalAmount ?? tx.netAPayer ?? tx.amountPaid ?? tx.amount ?? 0);
   };
 
   const getTxPatientName = (tx: any) => {
@@ -1589,7 +1592,8 @@ const Cashier: React.FC<CashierProps> = ({
   };
 
   const formatCashierReceipt = (tx: any): PrintableReceiptData => {
-    const d = tx.date ? new Date(tx.date) : new Date();
+    const rawDate = tx.date || (tx as any).createdAt;
+    const d = rawDate ? new Date(rawDate) : new Date();
     const dateStr = !isNaN(d.getTime()) ? d.toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR');
     const timeStr = !isNaN(d.getTime()) ? d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -2108,7 +2112,7 @@ const Cashier: React.FC<CashierProps> = ({
                         <span className="font-mono text-xs font-bold text-slate-400 group-hover:text-emerald-600 transition-colors">{tx.id}</span>
                       </td>
                       <td className="px-8 py-4">
-                        <span className="text-sm font-bold text-slate-700 font-mono">{formatDateTime(tx.date)}</span>
+                        <span className="text-sm font-bold text-slate-700 font-mono">{formatDateTime(tx.date || (tx as any).createdAt)}</span>
                       </td>
                       <td className="px-8 py-4">
                         <span className="text-sm font-black text-slate-900">{getTxPatientName(tx)}</span>
