@@ -5793,6 +5793,27 @@ export async function handlePatientInteractiveBookingStep(
   // Unregistered users / patients in IDLE state:
   // Be genuinely conversational! Only show the rigid Accueil / Prendre RDV buttons on greetings or explicit menu/RDV requests.
   if (!staffDoc) {
+    // Compute real Cameroon local time (Africa/Douala, UTC+1) so greetings ALWAYS match time of day
+    const nowCameroon = new Date(Date.now() + 60 * 60 * 1000);
+    const localHour = nowCameroon.getUTCHours();
+    const localMin = String(nowCameroon.getUTCMinutes()).padStart(2, '0');
+    const localTimeStr = `${String(localHour).padStart(2, '0')}:${localMin}`;
+    const momentLabel =
+      localHour >= 5 && localHour < 12
+        ? 'matin'
+        : localHour >= 12 && localHour < 18
+        ? 'après-midi'
+        : localHour >= 18 && localHour < 22
+        ? 'soir'
+        : 'nuit';
+    const salutationWord = localHour >= 17 || localHour < 5 ? 'Bonsoir' : 'Bonjour';
+    const naturalGreetingWish =
+      localHour >= 5 && localHour < 17
+        ? 'bonne journée'
+        : localHour >= 17 && localHour < 22
+        ? 'bonne soirée'
+        : 'bonne nuit';
+
     const displayName = existingPatient
       ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
       : contactName !== 'Personnel' ? contactName : '';
@@ -5803,7 +5824,7 @@ export async function handlePatientInteractiveBookingStep(
 
     if (isGreetingOrMenu) {
       const portalText =
-        (displayName ? `Bonjour *${displayName}* !\n` : `Bonjour !\n`) +
+        (displayName ? `${salutationWord} *${displayName}* !\n` : `${salutationWord} !\n`) +
         `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nPosez-moi vos questions sur nos services, horaires ou tarifs, ou utilisez les options ci-dessous :`;
       const r = await sendMetaWhatsAppButtons(
         cleanPhone,
@@ -5846,34 +5867,14 @@ export async function handlePatientInteractiveBookingStep(
       }
     }
 
-    // Compute real Cameroon local time (Africa/Douala, UTC+1) so greetings match time of day
-    const nowCameroon = new Date(Date.now() + 60 * 60 * 1000);
-    const localHour = nowCameroon.getUTCHours();
-    const localMin = String(nowCameroon.getUTCMinutes()).padStart(2, '0');
-    const localTimeStr = `${String(localHour).padStart(2, '0')}:${localMin}`;
-    const momentLabel =
-      localHour >= 5 && localHour < 12
-        ? 'matin'
-        : localHour >= 12 && localHour < 18
-        ? 'après-midi'
-        : localHour >= 18 && localHour < 22
-        ? 'soir'
-        : 'nuit';
-    const naturalGreetingWish =
-      localHour >= 5 && localHour < 17
-        ? 'bonne journée'
-        : localHour >= 17 && localHour < 22
-        ? 'bonne soirée'
-        : 'bonne nuit';
-
     let aiReplyText = '';
     if (nvidiaKey) {
       const patientSysPrompt = `Tu es l'assistant d'accueil de "${hospCtx.hospitalName}" sur WhatsApp.
 Réponds de façon BRÈVE, chaleureuse, humaine et naturelle (1 à 2 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
 
-CONTEXTE TEMPOREL (TRÈS IMPORTANT) :
+CONTEXTE TEMPOREL (OBLIGATOIRE) :
 - Heure locale actuelle au Cameroun : ${localTimeStr} (${momentLabel}).
-- Adapte TOUJOURS ta formule de politesse à l'heure réelle (${naturalGreetingWish}). Ne dis JAMAIS "bonne journée" le soir ou la nuit (entre 17h et 5h du matin) !
+- Salutation et formule de politesse à utiliser maintenant : "${salutationWord}" et "${naturalGreetingWish}".
 
 INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 - Établissement : ${hospCtx.hospitalName}
@@ -5883,7 +5884,7 @@ INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 ${servicesListStr}
 
 RÈGLES STRICTES :
-1. TON NATUREL, CHALEUREUX & NON-RÉPÉTITIF : Ne sois JAMAIS robotique et ne répète JAMAIS mot pour mot une réponse que tu viens déjà d'envoyer dans l'historique récent. Si le patient dit simplement merci, bien reçu, ok, d'accord ou bonsoir, réponds en une courte phrase chaleureuse et variée adaptée à l'heure (${naturalGreetingWish}) et ARRÊTE-TOI LÀ (sans poser de question inutile).
+1. TON NATUREL, CHALEUREUX & NON-RÉPÉTITIF : Ne sois JAMAIS robotique et ne répète JAMAIS mot pour mot une réponse que tu viens déjà d'envoyer dans l'historique récent. Si le patient dit simplement merci, bien reçu, ok, d'accord ou bonsoir, réponds en une courte phrase chaleureuse et variée adaptée à l'heure ("${naturalGreetingWish}") et ARRÊTE-TOI LÀ (sans poser de question inutile).
 2. NE PROPOSE JAMAIS DE RENDEZ-VOUS SPONTANÉMENT : Ne suggère JAMAIS la prise de rendez-vous, de menu ou d'autres services s'il ne te le demande pas explicitement. Réponds uniquement à ce qu'il demande.
 3. NOM DE L'INTERLOCUTEUR : Si la personne précise ou corrige son prénom/nom (ex: "Merveille plutôt"), utilise uniquement ce prénom/nom et ne répète plus l'ancien nom du dossier.
 4. VÉRITÉ DES SERVICES : Ne cite JAMAIS un service absent de la liste ci-dessus. En cas de question hors liste, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
@@ -5917,6 +5918,32 @@ RÈGLES STRICTES :
       } else {
         aiReplyText = `Merci pour votre message. Comment puis-je vous renseigner concernant *${hospCtx.hospitalName}* ?`;
       }
+    }
+
+    // Deterministic Cameroon time-of-day guard so LLM reflexes never send "bonne journée" at night or "bonsoir" at noon
+    if (localHour >= 17 || localHour < 5) {
+      aiReplyText = aiReplyText
+        .replace(/\bbonne\s+journ[ée]e\b/gi, naturalGreetingWish)
+        .replace(/\bexcellente\s+journ[ée]e\b/gi, localHour >= 22 || localHour < 5 ? 'douce nuit' : 'excellente soirée')
+        .replace(/\bBonjour\b/g, 'Bonsoir')
+        .replace(/\bbonjour\b/g, 'bonsoir');
+    } else {
+      aiReplyText = aiReplyText
+        .replace(/\bbonne\s+(soir[ée]e|nuit)\b/gi, 'bonne journée')
+        .replace(/\bexcellente\s+(soir[ée]e|nuit)\b/gi, 'excellente journée')
+        .replace(/\bBonsoir\b/g, 'Bonjour')
+        .replace(/\bbonsoir\b/g, 'bonjour');
+    }
+
+    // Deterministic anti-repetition guard: never send the exact same closing phrase twice in a row
+    const lastOutMsg = [...recentLogs].reverse().find(l => l.direction === 'OUTBOUND')?.message?.trim().toLowerCase();
+    if (lastOutMsg && aiReplyText.trim().toLowerCase() === lastOutMsg) {
+      const altReplies = [
+        `Avec plaisir ! Prenez soin de vous, ${naturalGreetingWish}.`,
+        `C'est tout naturel ! Nous restons à votre écoute si besoin.`,
+        `Je vous en prie, passez une ${localHour >= 17 && localHour < 22 ? 'excellente soirée' : localHour >= 22 || localHour < 5 ? 'douce nuit' : 'excellente journée'} !`,
+      ];
+      aiReplyText = altReplies.find(alt => alt.toLowerCase() !== lastOutMsg) || altReplies[0];
     }
 
     // Only attach booking buttons when the user EXPLICITLY asks to book/check an appointment
@@ -6246,7 +6273,7 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
                   mimeType: downloaded.mimeType,
                   base64Data: downloaded.buffer.toString('base64')
                 };
-                textBody = `[Note vocale reçue de ${contactName}]`;
+                textBody = '[Note vocale reçue]';
               } else {
                 textBody = '[Note vocale reçue]';
               }
