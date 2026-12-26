@@ -415,6 +415,13 @@ const Cashier: React.FC<CashierProps> = ({
 
     return cashierTransactions.filter(tx => {
       if (tx.status === 'CANCELLED') return false;
+      // Keep direct Pharmacy counter sales isolated in Tickets Pharmacie (zero Caisse accounting overlap)
+      if (
+        String(tx.id || '').startsWith('TX-PHARM-') ||
+        String((tx as any).sourceModule || '').toLowerCase() === 'pharmacie'
+      ) {
+        return false;
+      }
 
       // STRICT SESSION BINDING: Transactions must be tied directly to this activeSession.id
       const matchesSession = tx.sessionId === activeSession.id || 
@@ -875,6 +882,13 @@ const Cashier: React.FC<CashierProps> = ({
     const txMap = new Map<string, CashierTransaction>();
     cashierTransactions.forEach(tx => {
       if (String(tx.status || '').toUpperCase() === 'CANCELLED') return;
+      // Keep direct Pharmacy counter sales isolated in Tickets Pharmacie (not in Caisse Dashboard or Historique Transactions)
+      if (
+        String(tx.id || '').startsWith('TX-PHARM-') ||
+        String((tx as any).sourceModule || '').toLowerCase() === 'pharmacie'
+      ) {
+        return;
+      }
       const rawDate = String(tx.date || (tx as any).createdAt || '');
       let matchesPeriod = true;
       if (dailyPeriodFilter === 'TODAY') {
