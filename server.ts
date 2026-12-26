@@ -5827,18 +5827,53 @@ export async function handlePatientInteractiveBookingStep(
       .join('\n');
 
     const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
-    const recentMsgs = memoryWhatsAppLogs
-      .filter(l => phonesMatch(l.phone, cleanPhone))
+    const recentLogs = memoryWhatsAppLogs.filter(l => phonesMatch(l.phone, cleanPhone));
+    const recentMsgs = recentLogs
       .slice(-6)
       .map(l => ({
         role: (l.direction === 'INBOUND' ? 'user' : 'assistant') as 'user' | 'assistant',
         content: String(l.message || '').slice(0, 400),
       }));
 
+    // Avoid robotic double-replies when the user only sends closing emojis (🙏, 👍, etc.)
+    // right after the assistant already acknowledged them within the last 30 minutes.
+    const isEmojiOnlyAck = /^[\s🙏👍👌❤️💙💚🌸😊🙌🤝✨✅]+$/u.test(textBody.trim());
+    if (isEmojiOnlyAck) {
+      const lastOut = [...recentLogs].reverse().find(l => l.direction === 'OUTBOUND');
+      const lastOutMs = lastOut?.timestamp ? new Date(lastOut.timestamp).getTime() : 0;
+      if (lastOutMs && Date.now() - lastOutMs < 30 * 60 * 1000) {
+        return true;
+      }
+    }
+
+    // Compute real Cameroon local time (Africa/Douala, UTC+1) so greetings match time of day
+    const nowCameroon = new Date(Date.now() + 60 * 60 * 1000);
+    const localHour = nowCameroon.getUTCHours();
+    const localMin = String(nowCameroon.getUTCMinutes()).padStart(2, '0');
+    const localTimeStr = `${String(localHour).padStart(2, '0')}:${localMin}`;
+    const momentLabel =
+      localHour >= 5 && localHour < 12
+        ? 'matin'
+        : localHour >= 12 && localHour < 18
+        ? 'après-midi'
+        : localHour >= 18 && localHour < 22
+        ? 'soir'
+        : 'nuit';
+    const naturalGreetingWish =
+      localHour >= 5 && localHour < 17
+        ? 'bonne journée'
+        : localHour >= 17 && localHour < 22
+        ? 'bonne soirée'
+        : 'bonne nuit';
+
     let aiReplyText = '';
     if (nvidiaKey) {
       const patientSysPrompt = `Tu es l'assistant d'accueil de "${hospCtx.hospitalName}" sur WhatsApp.
-Réponds de façon BRÈVE, polie et naturelle (1 à 2 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
+Réponds de façon BRÈVE, chaleureuse, humaine et naturelle (1 à 2 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
+
+CONTEXTE TEMPOREL (TRÈS IMPORTANT) :
+- Heure locale actuelle au Cameroun : ${localTimeStr} (${momentLabel}).
+- Adapte TOUJOURS ta formule de politesse à l'heure réelle (${naturalGreetingWish}). Ne dis JAMAIS "bonne journée" le soir ou la nuit (entre 17h et 5h du matin) !
 
 INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 - Établissement : ${hospCtx.hospitalName}
@@ -5848,7 +5883,7 @@ INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 ${servicesListStr}
 
 RÈGLES STRICTES :
-1. CONCISION & ACQUIESCEMENT : Si le patient dit simplement merci, bien reçu, ok, d'accord, bonsoir, ou qu'il n'a besoin de rien pour le moment, réponds en UNE seule courte phrase polie (ex: "Je vous en prie, bonne journée !" ou "Très bien, nous restons disponibles si besoin.") et ARRÊTE-TOI LÀ. Ne pose pas de question supplémentaire.
+1. TON NATUREL, CHALEUREUX & NON-RÉPÉTITIF : Ne sois JAMAIS robotique et ne répète JAMAIS mot pour mot une réponse que tu viens déjà d'envoyer dans l'historique récent. Si le patient dit simplement merci, bien reçu, ok, d'accord ou bonsoir, réponds en une courte phrase chaleureuse et variée adaptée à l'heure (${naturalGreetingWish}) et ARRÊTE-TOI LÀ (sans poser de question inutile).
 2. NE PROPOSE JAMAIS DE RENDEZ-VOUS SPONTANÉMENT : Ne suggère JAMAIS la prise de rendez-vous, de menu ou d'autres services s'il ne te le demande pas explicitement. Réponds uniquement à ce qu'il demande.
 3. NOM DE L'INTERLOCUTEUR : Si la personne précise ou corrige son prénom/nom (ex: "Merveille plutôt"), utilise uniquement ce prénom/nom et ne répète plus l'ancien nom du dossier.
 4. VÉRITÉ DES SERVICES : Ne cite JAMAIS un service absent de la liste ci-dessus. En cas de question hors liste, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
@@ -5862,7 +5897,7 @@ RÈGLES STRICTES :
           ...recentMsgs.filter(m => m.content && m.content !== textBody),
           { role: 'user', content: textBody },
         ],
-        temperature: 0.2,
+        temperature: 0.45,
         maxTokens: 280,
       });
       if (aiRes?.text) {
@@ -5878,7 +5913,7 @@ RÈGLES STRICTES :
           (hospCtx.emergencyPhone ? `\n\n📞 Contact : ${hospCtx.emergencyPhone}` : '') +
           `\n📍 ${hospCtx.hospitalAddress}`;
       } else if (/(merci|bien re[çc]u|ok|d'accord|non|c'est bon|bonsoir|bonne journ[eé]e)/i.test(lowerText)) {
-        aiReplyText = `Je vous en prie ! Nous restons à votre disposition si besoin.`;
+        aiReplyText = `Avec plaisir ! Nous restons à votre disposition si besoin, ${naturalGreetingWish}.`;
       } else {
         aiReplyText = `Merci pour votre message. Comment puis-je vous renseigner concernant *${hospCtx.hospitalName}* ?`;
       }
