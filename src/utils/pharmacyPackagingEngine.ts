@@ -568,3 +568,48 @@ export async function saveTypeConditionnement(
 export async function deleteTypeConditionnement(id: string): Promise<void> {
   await deleteDoc(doc(db, 'types_conditionnement', id));
 }
+
+export function isConsommableProduct(product: any): boolean {
+  if (!product) return false;
+  if (product.isConsommable === true) return true;
+  const cat = String(product.categorie || product.category || product.type || '').trim().toLowerCase();
+  const forme = String(product.forme_label || product.forme || product.formeGalenique || '').trim().toLowerCase();
+  const fam = String(product.family || product.classeTherapeutique || product.famille || '').trim().toLowerCase();
+  if (cat.includes('consommable') || forme.includes('consommable') || fam.includes('consommable')) {
+    return true;
+  }
+  const name = String(product.name || product.nomCommercial || product.nom || '').trim().toLowerCase();
+  return /^(seringue|compresse|gant|cath[ée]ter|perfuseur|transfuseur|bande|coton|sparadrap|aiguille|sonde|masque|epicr[âa]nienne|intranule|bistouri|abaisse)/i.test(
+    name
+  );
+}
+
+export function computePosologySuggestedQty(
+  posologyText?: string,
+  durationText?: string,
+  baseUnitLabel = 'Unité'
+): { qty: number; label: string } | null {
+  const combined = `${posologyText || ''} ${durationText || ''}`.trim();
+  if (!combined) return null;
+
+  const doseMatch = combined.match(/(\d+(?:[.,]\d+)?)\s*(?:cp|comprim[ée]s?|g[ée]lules?|sachets?|ampoules?|cuill[èe]res?|gouttes?|unit[ée]s?|flacons?)?/i);
+  const freqMatch = combined.match(/(\d+)\s*(?:fois\s*(?:par|\/)\s*j(?:our)?|x\s*\/?\s*j|\/\s*j)/i);
+  const durMatch = combined.match(/(\d+)\s*(?:j(?:ours?)?|days?)/i);
+
+  const dose = doseMatch ? parseFloat(doseMatch[1].replace(',', '.')) : 0;
+  let freq = freqMatch ? parseInt(freqMatch[1], 10) : 0;
+  if (!freq) {
+    const hasMatin = /matin/i.test(combined);
+    const hasMidi = /midi/i.test(combined);
+    const hasSoir = /soir/i.test(combined);
+    const parts = [hasMatin, hasMidi, hasSoir].filter(Boolean).length;
+    if (parts > 0) freq = parts;
+  }
+  const days = durMatch ? parseInt(durMatch[1], 10) : 0;
+
+  if (dose > 0 && freq > 0 && days > 0) {
+    const qty = Math.max(1, Math.ceil(dose * freq * days));
+    return { qty, label: `${qty} ${pluralizeUnitFr(baseUnitLabel, qty)}` };
+  }
+  return null;
+}

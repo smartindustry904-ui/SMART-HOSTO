@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Zap,
   Stethoscope,
@@ -17,11 +17,21 @@ import {
   Layers,
   ExternalLink,
   AlertCircle,
+  Lock,
 } from 'lucide-react';
 import { collection, onSnapshot, query } from 'firebase/firestore';
 import { db } from '../../src/firebase';
+import { offlineDb } from '../../src/offline/offlineDb';
 import { belongsToTenant, getActiveTenantId } from '../../src/utils/tenant';
 import { segmentProtocolElements } from '../../src/utils/protocolSegmentation';
+import {
+  computePosologySuggestedQty,
+  getDispensationUnitOptions,
+  getProductBaseStock,
+  getProductBaseUnitLabel,
+  getProductDetailPrice,
+  isConsommableProduct,
+} from '../../src/utils/pharmacyPackagingEngine';
 import { EstablishmentConfig, User } from '../../types';
 import VoiceDictationButton from '../VoiceDictationButton';
 import {
@@ -99,36 +109,82 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
   const [showExternalExamForm, setShowExternalExamForm] = useState(false);
   const [isSendingExams, setIsSendingExams] = useState(false);
 
-  // Med search & custom/external input
+  // Med search & category filter & external input
   const [medSearch, setMedSearch] = useState('');
-  const [showMedDropdown, setShowMedDropdown] = useState(false);
+  const [medCategoryFilter, setMedCategoryFilter] = useState<string>('Tous');
   const [externalMedName, setExternalMedName] = useState('');
   const [externalMedPosology, setExternalMedPosology] = useState('');
   const [externalMedQty, setExternalMedQty] = useState<number>(1);
   const [showExternalMedForm, setShowExternalMedForm] = useState(false);
   const [isSendingMeds, setIsSendingMeds] = useState(false);
 
-  // Subscribe to pharmacy_inventory
+  // Scroll-traversal guard for Clôturer la consultation (resets per patient/visit)
+  const [hasScrolledAllSections, setHasScrolledAllSections] = useState(false);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
+    setHasScrolledAllSections(false);
+  }, [patient?.id, patient?.visite_id]);
+
+  useEffect(() => {
+    const el = bottomSentinelRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setHasScrolledAllSections(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setHasScrolledAllSections(true);
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [patient?.id, patient?.visite_id]);
+
+  // Hydrate offline IndexedDB + Subscribe to pharmacy_inventory
+  useEffect(() => {
+    const mapProduct = (id: string, d: any) => {
+      const isCons = isConsommableProduct(d);
+      return {
+        id,
+        produit_id: id,
+        name: d.name || d.nomCommercial || d.nom || 'Produit',
+        dci: d.dci || d.molecule || '',
+        categorie: isCons ? 'Consommable' : d.categorie || d.category || 'Médicament',
+        isConsommable: isCons,
+        forme: d.forme_label || d.forme || d.formeGalenique || (Array.isArray(d.forms) && d.forms[0]) || (isCons ? 'Consommable' : 'Unité'),
+        unite_base_label: getProductBaseUnitLabel(d),
+        conditionnements: Array.isArray(d.conditionnements) ? d.conditionnements : [],
+        price: getProductDetailPrice(d),
+        defaultPosology: isCons
+          ? ''
+          : d.defaultPosology || d.frequenceStandard || d.posology || '1 cp x 2/j pendant 5 jours',
+        family: d.family || d.classeTherapeutique || d.famille || (isCons ? 'Consommables' : 'Autre'),
+        stock: getProductBaseStock(d),
+      };
+    };
+
+    offlineDb.produits_pharmacie
+      .where('hospital_id')
+      .equals(hospitalId)
+      .toArray()
+      .then((rows) => {
+        if (rows.length > 0) {
+          setDbMedications(rows.map((r) => mapProduct(r.id, r.data)));
+        }
+      })
+      .catch(() => {});
+
     const unsub = onSnapshot(
       query(collection(db, 'pharmacy_inventory')),
       (snap) => {
         const list = snap.docs
           .filter((ds) => belongsToTenant(ds.data(), hospitalId))
-          .map((ds) => {
-            const d = ds.data() as any;
-            return {
-              id: ds.id,
-              produit_id: ds.id,
-              name: d.name || d.nomCommercial || d.nom || 'Médicament',
-              dci: d.dci || d.molecule || '',
-              price: Number(d.prix_vente_detail ?? d.price ?? d.prixVente ?? d.prixUnitaire ?? 0),
-              defaultPosology:
-                d.defaultPosology || d.frequenceStandard || d.posology || '1 cp x 2/j pendant 5 jours',
-              family: d.family || d.classeTherapeutique || d.famille || 'Autre',
-              stock: Number(d.stock_actuel_base ?? d.stock ?? d.quantite ?? 0),
-            };
-          });
+          .map((ds) => mapProduct(ds.id, ds.data() as any));
         setDbMedications(list);
       },
       () => {}
@@ -218,18 +274,35 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
     return list.slice(0, 12);
   }, [dbExams, examSearch]);
 
+  const medCategoryPills = useMemo(() => {
+    const families = Array.from(
+      new Set(dbMedications.map((m) => m.family).filter((f) => f && f !== 'Autre' && f !== 'Consommables'))
+    );
+    return ['Tous', 'Médicaments', 'Consommables', ...families];
+  }, [dbMedications]);
+
   const filteredMeds = useMemo(() => {
     const q = normalizeSearch(medSearch);
-    const list = q
-      ? dbMedications.filter(
-          (m) =>
-            normalizeSearch(m.name).includes(q) ||
-            normalizeSearch(m.dci).includes(q) ||
-            normalizeSearch(m.family).includes(q)
-        )
-      : dbMedications;
-    return list.slice(0, 12);
-  }, [dbMedications, medSearch]);
+    return dbMedications.filter((m) => {
+      if (medCategoryFilter === 'Médicaments' && m.isConsommable) return false;
+      if (medCategoryFilter === 'Consommables' && !m.isConsommable) return false;
+      if (
+        medCategoryFilter !== 'Tous' &&
+        medCategoryFilter !== 'Médicaments' &&
+        medCategoryFilter !== 'Consommables' &&
+        m.family !== medCategoryFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        normalizeSearch(m.name).includes(q) ||
+        normalizeSearch(m.dci).includes(q) ||
+        normalizeSearch(m.family).includes(q) ||
+        normalizeSearch(m.forme).includes(q)
+      );
+    });
+  }, [dbMedications, medSearch, medCategoryFilter]);
 
   const filteredProtocols = useMemo(() => {
     const q = normalizeSearch(examSearch || medSearch);
@@ -346,11 +419,20 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
     setShowExamDropdown(false);
   };
 
-  // Add catalog medication
+  // Add catalog medication or consommable
   const handleAddCatalogMed = (med: any) => {
+    const isCons = Boolean(med.isConsommable || isConsommableProduct(med));
+    const unitOptions = getDispensationUnitOptions(med);
+    const defaultOpt = unitOptions[0] || {
+      key: 'BASE',
+      label: med.unite_base_label || 'Unité',
+      conditionnementId: null,
+      quantiteUniteBase: 1,
+      unitPrice: Number(med.price) || 0,
+    };
     onChangeDraft((prev) => {
       const exists = (prev.prescriptions || []).some(
-        (m) => normalizeSearch(m.name) === normalizeSearch(med.name)
+        (m) => (m.produit_id || m.id) === med.id || normalizeSearch(m.name) === normalizeSearch(med.name)
       );
       if (exists) return prev;
       return {
@@ -362,10 +444,21 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
             produit_id: med.produit_id || med.id,
             medicationId: med.id,
             name: med.name,
-            posologie: med.defaultPosology || '1 cp x 2/j',
-            posology: med.defaultPosology || '1 cp x 2/j',
+            categorie: isCons ? 'Consommable' : med.categorie || 'Médicament',
+            isConsommable: isCons,
+            forme: med.forme,
+            unite_base_label: med.unite_base_label || defaultOpt.label,
+            conditionnements: med.conditionnements || [],
+            selectedUnitKey: defaultOpt.key,
+            conditionnement_id: defaultOpt.conditionnementId,
+            conditionnement: defaultOpt.label,
+            quantite_unite_base_totale: defaultOpt.quantiteUniteBase,
+            posologie: isCons ? '' : med.defaultPosology || '1 cp x 2/j',
+            posology: isCons ? '' : med.defaultPosology || '1 cp x 2/j',
+            noteUsage: '',
             quantity: 1,
-            price: Number(med.price) || 0,
+            quantite: 1,
+            price: Number(defaultOpt.unitPrice ?? med.price) || 0,
             stock: med.stock,
             est_externe: false,
             isExternal: false,
@@ -375,13 +468,13 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
       };
     });
     setMedSearch('');
-    setShowMedDropdown(false);
   };
 
   // Add external (out-of-pharmacy) medication
   const handleAddExternalMed = (rawName?: string) => {
     const cleanName = (rawName ?? externalMedName).trim();
     if (!cleanName) return;
+    const qtyVal = Math.max(1, Number(externalMedQty) || 1);
     onChangeDraft((prev) => ({
       ...prev,
       prescriptions: [
@@ -389,9 +482,16 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
         {
           id: `EXT-MED-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: cleanName,
+          categorie: 'Médicament',
+          isConsommable: false,
+          unite_base_label: 'Unité',
+          conditionnement_id: null,
+          conditionnement: 'Unité',
+          quantite_unite_base_totale: qtyVal,
           posologie: externalMedPosology.trim() || 'Selon prescription',
           posology: externalMedPosology.trim() || 'Selon prescription',
-          quantity: Math.max(1, Number(externalMedQty) || 1),
+          quantity: qtyVal,
+          quantite: qtyVal,
           price: 0,
           est_externe: true,
           isExternal: true,
@@ -404,7 +504,6 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
     setExternalMedQty(1);
     setMedSearch('');
     setShowExternalMedForm(false);
-    setShowMedDropdown(false);
   };
 
   const handlePromoteDifferential = () => {
@@ -757,74 +856,109 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
             </div>
           </div>
 
-          {/* Search Catalog Medications */}
-          <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={medSearch}
-              onFocus={() => setShowMedDropdown(true)}
-              onBlur={() => setTimeout(() => setShowMedDropdown(false), 180)}
-              onChange={(e) => {
-                setMedSearch(e.target.value);
-                setShowMedDropdown(true);
-              }}
-              placeholder="Rechercher un médicament (nom, DCI) ou ajouter un externe..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500/30 outline-none"
-            />
-            {showMedDropdown && (
-              <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredMeds.map((med) => (
-                  <button
-                    key={med.id}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      handleAddCatalogMed(med);
-                    }}
-                    className="w-full px-3 py-2 text-left hover:bg-emerald-50 dark:hover:bg-emerald-500/10 flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                        {med.name}
-                      </p>
-                      <p className="text-[10px] text-slate-400 font-semibold truncate">
-                        {med.dci ? `${med.dci} • ` : ''}
-                        Stock :{' '}
-                        <span className={med.stock <= 0 ? 'text-rose-500 font-bold' : 'text-emerald-600 font-bold'}>
-                          {med.stock}
+          {/* Spacious Catalog & Category Browser (Matching Examens Labo) */}
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={medSearch}
+                onChange={(e) => setMedSearch(e.target.value)}
+                placeholder="Rechercher un médicament, consommable ou DCI..."
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500/30 outline-none"
+              />
+            </div>
+
+            {/* Horizontal Category Filter Pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {medCategoryPills.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setMedCategoryFilter(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${
+                    medCategoryFilter === cat
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Roomy Scrollable Catalog List */}
+            <div className="max-h-[260px] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 custom-scrollbar">
+              {filteredMeds.length > 0 ? (
+                filteredMeds.map((med) => {
+                  const isAdded = stagedMeds.some(
+                    (m) => (m.produit_id || m.id) === med.id || normalizeSearch(m.name) === normalizeSearch(med.name)
+                  );
+                  const condSummary =
+                    med.conditionnements?.length > 0
+                      ? `${med.conditionnements.length} cond.`
+                      : med.unite_base_label;
+                  return (
+                    <button
+                      key={med.id}
+                      type="button"
+                      onClick={() => handleAddCatalogMed(med)}
+                      className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isAdded
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/25'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {med.name}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                              med.isConsommable
+                                ? 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300'
+                                : 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+                            }`}
+                          >
+                            {med.isConsommable ? 'Consommable' : med.forme || 'Médicament'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
+                          {med.unite_base_label} ({condSummary}) • Stock :{' '}
+                          <span className={med.stock <= 0 ? 'text-rose-600 font-black' : 'text-emerald-600 font-black'}>
+                            {med.stock}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 block">
+                          {med.price > 0 ? `${med.price.toLocaleString('fr-FR')} F` : 'N/R'}
                         </span>
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 shrink-0">
-                      {med.price > 0 ? `${med.price.toLocaleString('fr-FR')} F` : 'N/R'}
-                    </span>
-                  </button>
-                ))}
-                {medSearch.trim() && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      handleAddExternalMed(medSearch.trim());
-                    }}
-                    className="w-full px-3 py-2.5 text-left bg-amber-50/80 hover:bg-amber-100 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span className="text-xs font-black flex items-center gap-1.5">
-                      <ExternalLink size={12} /> Ajouter &laquo; {medSearch.trim()} &raquo; en Externe (Hors pharmacie)
-                    </span>
-                    <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-500/20">
-                      Externe
-                    </span>
-                  </button>
-                )}
-                {filteredMeds.length === 0 && !medSearch.trim() && (
-                  <p className="p-3 text-xs text-slate-400 text-center">
-                    Tapez pour rechercher ou ajouter un médicament hors pharmacie.
-                  </p>
-                )}
-              </div>
-            )}
+                        <span className="text-[9px] font-black uppercase text-slate-400">
+                          {isAdded ? 'Ajouté ✓' : '+ Ajouter'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              ) : (
+                <p className="p-4 text-xs text-slate-400 text-center">
+                  Aucun produit trouvé dans cette catégorie.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Separated External Product Form (Below Catalog Panel) */}
+          <div className="flex items-center justify-between pt-1">
+            <button
+              type="button"
+              onClick={() => setShowExternalMedForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-[10px] font-black uppercase cursor-pointer transition-colors"
+            >
+              <Plus size={12} /> + Ajouter un produit hors pharmacie (Externe)
+            </button>
           </div>
 
           {/* Inline External Medication Form */}
@@ -876,12 +1010,52 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
             ) : (
               stagedMeds.map((med, idx) => {
                 const isExt = Boolean(med.est_externe || med.isExternal);
+                const isCons = Boolean(med.isConsommable || isConsommableProduct(med));
+                const catalogMatch = dbMedications.find((m) => m.id === (med.produit_id || med.id));
+                const unitOptions = isExt
+                  ? [
+                      {
+                        key: 'BASE',
+                        label: med.unite_base_label || 'Unité',
+                        conditionnementId: null,
+                        quantiteUniteBase: 1,
+                        unitPrice: 0,
+                      },
+                    ]
+                  : getDispensationUnitOptions(catalogMatch || med);
+                const activeUnitKey = med.selectedUnitKey || 'BASE';
+                const activeOpt = unitOptions.find((o) => o.key === activeUnitKey) || unitOptions[0];
+                const qtyNum = Math.max(1, Number(med.quantity ?? med.quantite) || 1);
+                const posoHint = !isCons
+                  ? computePosologySuggestedQty(med.posologie ?? med.posology, '', activeOpt?.label || 'Unité')
+                  : null;
+
+                const updateMedQty = (nextQty: number) => {
+                  const cleanQty = Math.max(1, Math.floor(nextQty) || 1);
+                  const basePerUnit = Number(activeOpt?.quantiteUniteBase || 1);
+                  onChangeDraft((prev) => ({
+                    ...prev,
+                    prescriptions: (prev.prescriptions || []).map((item, i) =>
+                      i === idx
+                        ? {
+                            ...item,
+                            quantity: cleanQty,
+                            quantite: cleanQty,
+                            quantite_unite_base_totale: cleanQty * basePerUnit,
+                          }
+                        : item
+                    ),
+                  }));
+                };
+
                 return (
                   <div
                     key={`${med.id || med.name}-${idx}`}
-                    className={`p-2.5 rounded-xl border space-y-2 ${
+                    className={`p-3 rounded-xl border space-y-2 ${
                       isExt
                         ? 'bg-amber-50/60 dark:bg-amber-950/15 border-amber-200 dark:border-amber-500/30'
+                        : isCons
+                        ? 'bg-teal-50/40 dark:bg-teal-950/15 border-teal-200 dark:border-teal-500/30'
                         : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700'
                     }`}
                   >
@@ -890,6 +1064,11 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
                         <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                           {med.name}
                         </span>
+                        {isCons && (
+                          <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300 text-[9px] font-black uppercase">
+                            Consommable
+                          </span>
+                        )}
                         {isExt ? (
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[9px] font-black uppercase">
                             Hors pharmacie / Externe
@@ -913,46 +1092,108 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
                           }))
                         }
                         className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
-                        title="Retirer ce médicament"
+                        title="Retirer ce produit"
                       >
                         <Trash2 size={13} />
                       </button>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={med.posologie ?? med.posology ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onChangeDraft((prev) => ({
-                            ...prev,
-                            prescriptions: (prev.prescriptions || []).map((item, i) =>
-                              i === idx ? { ...item, posologie: val, posology: val } : item
-                            ),
-                          }));
-                        }}
-                        placeholder="Posologie & durée..."
-                        className="flex-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-200 outline-none"
-                      />
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] font-bold text-slate-400">Qté</span>
+
+                    {/* Explicit Quantity Steppers + Conditionnement Selector */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => updateMedQty(qtyNum - 1)}
+                          className="px-2 py-1 text-xs font-black text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+                        >
+                          -
+                        </button>
                         <input
                           type="number"
                           min={1}
-                          value={Number(med.quantity) || 1}
+                          value={qtyNum}
+                          onChange={(e) => updateMedQty(Number(e.target.value))}
+                          className="w-12 py-1 text-center text-[11px] font-black bg-transparent text-slate-900 dark:text-white outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateMedQty(qtyNum + 1)}
+                          className="px-2 py-1 text-xs font-black text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <select
+                        value={activeUnitKey}
+                        onChange={(e) => {
+                          const nextKey = e.target.value;
+                          const nextOpt = unitOptions.find((o) => o.key === nextKey) || unitOptions[0];
+                          const basePerUnit = Number(nextOpt?.quantiteUniteBase || 1);
+                          onChangeDraft((prev) => ({
+                            ...prev,
+                            prescriptions: (prev.prescriptions || []).map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    selectedUnitKey: nextKey,
+                                    conditionnement_id: nextOpt?.conditionnementId ?? null,
+                                    conditionnement: nextOpt?.label || 'Unité',
+                                    quantite_unite_base_totale: qtyNum * basePerUnit,
+                                    price: isExt ? 0 : Number(nextOpt?.unitPrice ?? item.price ?? 0),
+                                  }
+                                : item
+                            ),
+                          }));
+                        }}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-bold text-slate-800 dark:text-slate-200 outline-none"
+                      >
+                        {unitOptions.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      {isCons ? (
+                        <input
+                          type="text"
+                          value={med.noteUsage ?? ''}
                           onChange={(e) => {
-                            const qty = Math.max(1, Number(e.target.value) || 1);
+                            const val = e.target.value;
                             onChangeDraft((prev) => ({
                               ...prev,
                               prescriptions: (prev.prescriptions || []).map((item, i) =>
-                                i === idx ? { ...item, quantity: qty } : item
+                                i === idx ? { ...item, noteUsage: val } : item
                               ),
                             }));
                           }}
-                          className="w-14 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-[11px] font-black text-center text-slate-900 dark:text-white outline-none"
+                          placeholder="Note / Indication d'usage (ex: Pour injection IM)"
+                          className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg border border-teal-200 dark:border-teal-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-200 outline-none"
                         />
-                      </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={med.posologie ?? med.posology ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            onChangeDraft((prev) => ({
+                              ...prev,
+                              prescriptions: (prev.prescriptions || []).map((item, i) =>
+                                i === idx ? { ...item, posologie: val, posology: val } : item
+                              ),
+                            }));
+                          }}
+                          placeholder="Posologie & durée..."
+                          className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-200 outline-none"
+                        />
+                      )}
                     </div>
+                    {posoHint && (
+                      <p className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                        Suggestion posologie : {posoHint.label}
+                      </p>
+                    )}
                   </div>
                 );
               })
@@ -1039,6 +1280,9 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
         </div>
       </div>
 
+      {/* Bottom scroll sentinel for Simplified Consultation closure guard */}
+      <div ref={bottomSentinelRef} className="h-1 w-full" aria-hidden="true" />
+
       {/* STICKY BOTTOM ACTION BAR */}
       <div className="sticky bottom-3 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold hidden sm:flex items-center gap-2">
@@ -1050,6 +1294,11 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+          {!hasScrolledAllSections && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+              <Lock size={11} /> Faites défiler toutes les sections pour clôturer
+            </span>
+          )}
           <button
             type="button"
             disabled={isSaving || isClosing}
@@ -1062,9 +1311,10 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
 
           <button
             type="button"
-            disabled={isSaving || isClosing}
+            disabled={isSaving || isClosing || !hasScrolledAllSections}
             onClick={onOpenClosureModal}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-60 shadow-md shadow-emerald-600/25"
+            title={!hasScrolledAllSections ? 'Faites défiler toutes les sections pour clôturer' : 'Clôturer la consultation'}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-emerald-600/25"
           >
             {isClosing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
             <span>Clôturer la consultation</span>
