@@ -18,6 +18,7 @@ COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev || npm install --omit=dev
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/firebase-applet-config.json ./
 
 EXPOSE 8080
 CMD ["node", "dist/server.cjs"]
