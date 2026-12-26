@@ -858,37 +858,35 @@ export const SimplifiedConsultationWorkspace: React.FC<SimplifiedConsultationWor
 
           {/* Spacious Catalog & Category Browser (Matching Examens Labo) */}
           <div className="space-y-2.5">
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={medSearch}
-                onChange={(e) => setMedSearch(e.target.value)}
-                placeholder="Rechercher un médicament, consommable ou DCI..."
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500/30 outline-none"
-              />
-            </div>
-
-            {/* Horizontal Category Filter Pills */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {medCategoryPills.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setMedCategoryFilter(cat)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                    medCategoryFilter === cat
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-                  }`}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={medSearch}
+                  onChange={(e) => setMedSearch(e.target.value)}
+                  placeholder="Rechercher un médicament, consommable ou DCI..."
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500/30 outline-none"
+                />
+              </div>
+              {medCategoryPills.length > 1 && (
+                <select
+                  value={medCategoryFilter}
+                  onChange={(e) => setMedCategoryFilter(e.target.value)}
+                  aria-label="Filtrer par catégorie"
+                  className="sm:w-52 shrink-0 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500/30 outline-none cursor-pointer"
                 >
-                  {cat}
-                </button>
-              ))}
+                  {medCategoryPills.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'Tous' ? 'Toutes catégories' : cat}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             {/* Roomy Scrollable Catalog List */}
-            <div className="max-h-[260px] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 custom-scrollbar">
+            <div className="max-h-[340px] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 custom-scrollbar">
               {filteredMeds.length > 0 ? (
                 filteredMeds.map((med) => {
                   const isAdded = stagedMeds.some(

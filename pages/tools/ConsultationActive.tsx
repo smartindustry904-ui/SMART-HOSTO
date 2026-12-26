@@ -3951,15 +3951,31 @@ Orientation: ${orientation}
                         <p className="text-[11px] text-slate-500 font-medium">Filtrez par catégorie, recherchez et sélectionnez un produit.</p>
                       </div>
 
-                      {/* Search & Horizontal Categories */}
-                      <div className="space-y-3">
-                        <input 
-                          type="text"
-                          placeholder="🔍 Rechercher médicament, consommable ou protocole..."
-                          value={medSearchQuery}
-                          onChange={e => setMedSearchQuery(e.target.value)}
-                          className="w-full p-3 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-blue-600 bg-slate-50/50"
-                        />
+                      {/* Search & Category Dropdown */}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input 
+                            type="text"
+                            placeholder="🔍 Rechercher médicament, consommable ou protocole..."
+                            value={medSearchQuery}
+                            onChange={e => setMedSearchQuery(e.target.value)}
+                            className="flex-1 p-3 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-blue-600 bg-slate-50/50"
+                          />
+                          {families.length > 1 && (
+                            <select
+                              value={selectedMedFamily}
+                              onChange={e => setSelectedMedFamily(e.target.value)}
+                              aria-label="Filtrer par catégorie"
+                              className="sm:w-48 shrink-0 px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:border-blue-600 bg-slate-50/50 cursor-pointer"
+                            >
+                              {families.map(fam => (
+                                <option key={fam} value={fam}>
+                                  {fam === 'Tous' ? 'Toutes catégories' : fam}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
 
                         {/* Grouped Protocol matches inside Medication Search */}
                         {medSearchQuery.trim().length >= 2 && (() => {
@@ -3991,25 +4007,6 @@ Orientation: ${orientation}
                             </div>
                           );
                         })()}
-                        
-                        {families.length > 1 && (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {families.map(fam => (
-                              <button
-                                key={fam}
-                                type="button"
-                                onClick={() => setSelectedMedFamily(fam)}
-                                className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                                  selectedMedFamily === fam 
-                                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' 
-                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                                }`}
-                              >
-                                {fam}
-                              </button>
-                            ))}
-                          </div>
-                        )}
                       </div>
 
                       {/* Roomy 2-Column Product Grid (Matching Examens Labo) */}
