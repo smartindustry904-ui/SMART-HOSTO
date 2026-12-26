@@ -564,8 +564,8 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
 
       <div className={`ticket-print-wrapper bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-200 transition-all ${
         selectedFormat === 'THERMAL_80MM' 
-          ? 'w-full max-w-[86mm] h-auto max-h-[94vh] print-format-thermal' 
-          : 'w-full max-w-4xl lg:max-w-5xl h-auto max-h-[94vh] print-format-a4'
+          ? 'w-full max-w-[86mm] max-h-[92vh] min-h-0 print-format-thermal' 
+          : 'w-full max-w-4xl lg:max-w-5xl max-h-[92vh] min-h-0 print-format-a4'
       }`}>
         
         {/* MODAL CONTROL HEADER (NO-PRINT) */}
@@ -623,7 +623,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
         </div>
 
         {/* TICKET / INVOICE BODY */}
-        <div className={`ticket-scroll-area flex-1 overflow-y-auto custom-scrollbar flex justify-center ${
+        <div className={`ticket-scroll-area flex-1 min-h-0 overflow-y-auto custom-scrollbar flex items-start justify-center ${
           selectedFormat === 'THERMAL_80MM' 
             ? 'p-2 sm:p-3 bg-white' 
             : 'p-4 sm:p-6 bg-slate-100/60'
@@ -635,7 +635,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
           {selectedFormat === 'THERMAL_80MM' && (
             <div 
               id="thermal-receipt"
-              className="bg-white p-3 sm:p-4 text-slate-900 text-xs w-full max-w-[72mm] space-y-2.5 overflow-hidden box-border"
+              className="bg-white p-3 sm:p-4 text-slate-900 text-xs w-full max-w-[72mm] space-y-2.5 box-border shrink-0"
               style={{
                 width: '72mm',
                 maxWidth: '100%',

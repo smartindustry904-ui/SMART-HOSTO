@@ -5,7 +5,7 @@ import {
   ChevronRight, ChevronLeft, Printer, Download, Mic, Trash2, Check,
   Heart, Thermometer, Calendar, MapPin, Scissors, Baby, Search, Hospital,
   Lock, Unlock, ShieldCheck, AlertTriangle, Plus, Clock, UserCheck, Sparkles, RefreshCw, Send, Syringe,
-  Eye, Loader2, Zap
+  Eye, Loader2, Zap, MessageSquare
 } from 'lucide-react';
 import { User, PaymentRequest, ConsultationAddendum } from '../../types';
 import { db, sanitizeData } from '../../src/firebase';
@@ -25,6 +25,8 @@ import { collection, doc, setDoc, getDocs, query, where, updateDoc, addDoc, onSn
 import VoiceDictationButton from '../../components/VoiceDictationButton';
 import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { PrintableHeader } from '../../components/common/PrintableHeader';
+import { WhatsAppDocumentModal } from '../../components/common/WhatsAppDocumentModal';
+import { buildConsultationReportPdfDoc } from '../../src/utils/consultationReportPdf';
 import { useSettings } from '../../hooks/useSettings';
 import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
 import { printElementDirectly } from '../../src/utils/print';
@@ -134,6 +136,7 @@ export default function ConsultationActive({
   const activeTenantId = getActiveTenantId(user, establishment);
   const hospitalBranding = useHospitalBranding(establishment, activeTenantId);
   const [showReportPrintModal, setShowReportPrintModal] = useState(false);
+  const [showReportWhatsAppModal, setShowReportWhatsAppModal] = useState(false);
   const [reportPrintFormat, setReportPrintFormat] = useState<'A4' | 'BOOKLET_A5'>('A4');
 
   const [mode, setMode] = useState<ConsultationMode | null>(() => {
@@ -5199,6 +5202,15 @@ Orientation: ${orientation}
 
                 <button
                   type="button"
+                  onClick={() => setShowReportWhatsAppModal(true)}
+                  className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                  title="Envoyer le rapport de consultation par WhatsApp au patient"
+                >
+                  <MessageSquare size={14} />
+                  Envoyer WhatsApp
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     printElementDirectly('active-consultation-report-print-area', {
                       format: reportPrintFormat,
@@ -5358,6 +5370,46 @@ Orientation: ${orientation}
         </div>
       )}
 
+      <WhatsAppDocumentModal
+        isOpen={showReportWhatsAppModal}
+        onClose={() => setShowReportWhatsAppModal(false)}
+        patientName={`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient'}
+        patientId={patient?.dmeId || patient?.id}
+        initialPhone={patient?.phone || ''}
+        documentType="CONSULTATION_REPORT"
+        documentTitle={`Rapport de Consultation — ${`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || 'Patient'}`}
+        summaryLines={[
+          `Date : ${new Date().toLocaleDateString('fr-FR')}`,
+          `Médecin : ${user?.name || 'Médecin'}`,
+          ...(hypotheses?.principal ? [`Diagnostic : ${hypotheses.principal}`] : []),
+        ]}
+        getPdfBase64={() =>
+          buildConsultationReportPdfDoc({
+            establishment,
+            referenceId: patient?.consultationId || patient?.visite_id || patient?.id,
+            dateStr: new Date().toLocaleDateString('fr-FR'),
+            timeStr: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
+            patientId: patient?.dmeId || patient?.id,
+            age: patient?.age,
+            gender: patient?.gender === 'F' ? 'Féminin' : 'Masculin',
+            doctorName: user?.name || 'Médecin',
+            serviceName: 'Consultation',
+            motif,
+            observation,
+            diagnosticPrincipal: hypotheses?.principal,
+            diagnosticDifferentiels: hypotheses?.differentiels,
+            vitals: constantes,
+            examens: examensDemandes,
+            prescriptions,
+            soins: soinsDemandes,
+          }).output('datauristring')
+        }
+        pdfFilename={`Rapport_Consultation_${patient?.dmeId || patient?.id || Date.now()}.pdf`}
+        staffName={user?.name || 'Médecin'}
+        staffRole={user?.role || 'MEDECIN'}
+      />
+
       {/* Addendum Modal */}
       {showAddendumModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
@@ -5442,6 +5494,46 @@ Orientation: ${orientation}
           </div>
         </div>
       )}
+
+      <WhatsAppDocumentModal
+        isOpen={showReportWhatsAppModal}
+        onClose={() => setShowReportWhatsAppModal(false)}
+        patientName={`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient'}
+        patientId={patient?.dmeId || patient?.id}
+        initialPhone={patient?.phone || ''}
+        documentType="CONSULTATION_REPORT"
+        documentTitle={`Rapport de Consultation — ${`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || 'Patient'}`}
+        summaryLines={[
+          `Date : ${new Date().toLocaleDateString('fr-FR')}`,
+          `Médecin : ${user?.name || 'Médecin'}`,
+          ...(hypotheses?.principal ? [`Diagnostic : ${hypotheses.principal}`] : []),
+        ]}
+        getPdfBase64={() =>
+          buildConsultationReportPdfDoc({
+            establishment,
+            referenceId: patient?.consultationId || patient?.visite_id || patient?.id,
+            dateStr: new Date().toLocaleDateString('fr-FR'),
+            timeStr: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
+            patientId: patient?.dmeId || patient?.id,
+            age: patient?.age,
+            gender: patient?.gender === 'F' ? 'Féminin' : 'Masculin',
+            doctorName: user?.name || 'Médecin',
+            serviceName: 'Consultation',
+            motif,
+            observation,
+            diagnosticPrincipal: hypotheses?.principal,
+            diagnosticDifferentiels: hypotheses?.differentiels,
+            vitals: constantes,
+            examens: examensDemandes,
+            prescriptions,
+            soins: soinsDemandes,
+          }).output('datauristring')
+        }
+        pdfFilename={`Rapport_Consultation_${patient?.dmeId || patient?.id || Date.now()}.pdf`}
+        staffName={user?.name || 'Médecin'}
+        staffRole={user?.role || 'MEDECIN'}
+      />
 
       {/* Zero-Stock Warning Modal */}
       {showZeroStockModal && zeroStockDrug && (
@@ -5536,6 +5628,46 @@ Orientation: ${orientation}
           </div>
         </div>
       )}
+
+      <WhatsAppDocumentModal
+        isOpen={showReportWhatsAppModal}
+        onClose={() => setShowReportWhatsAppModal(false)}
+        patientName={`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient'}
+        patientId={patient?.dmeId || patient?.id}
+        initialPhone={patient?.phone || ''}
+        documentType="CONSULTATION_REPORT"
+        documentTitle={`Rapport de Consultation — ${`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || 'Patient'}`}
+        summaryLines={[
+          `Date : ${new Date().toLocaleDateString('fr-FR')}`,
+          `Médecin : ${user?.name || 'Médecin'}`,
+          ...(hypotheses?.principal ? [`Diagnostic : ${hypotheses.principal}`] : []),
+        ]}
+        getPdfBase64={() =>
+          buildConsultationReportPdfDoc({
+            establishment,
+            referenceId: patient?.consultationId || patient?.visite_id || patient?.id,
+            dateStr: new Date().toLocaleDateString('fr-FR'),
+            timeStr: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
+            patientId: patient?.dmeId || patient?.id,
+            age: patient?.age,
+            gender: patient?.gender === 'F' ? 'Féminin' : 'Masculin',
+            doctorName: user?.name || 'Médecin',
+            serviceName: 'Consultation',
+            motif,
+            observation,
+            diagnosticPrincipal: hypotheses?.principal,
+            diagnosticDifferentiels: hypotheses?.differentiels,
+            vitals: constantes,
+            examens: examensDemandes,
+            prescriptions,
+            soins: soinsDemandes,
+          }).output('datauristring')
+        }
+        pdfFilename={`Rapport_Consultation_${patient?.dmeId || patient?.id || Date.now()}.pdf`}
+        staffName={user?.name || 'Médecin'}
+        staffRole={user?.role || 'MEDECIN'}
+      />
 
       {/* Unsent Orders Guardrail Warning Modal */}
       {showUnsentWarningModal && (
@@ -5721,6 +5853,46 @@ Orientation: ${orientation}
           </div>
         </div>
       )}
+
+      <WhatsAppDocumentModal
+        isOpen={showReportWhatsAppModal}
+        onClose={() => setShowReportWhatsAppModal(false)}
+        patientName={`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient'}
+        patientId={patient?.dmeId || patient?.id}
+        initialPhone={patient?.phone || ''}
+        documentType="CONSULTATION_REPORT"
+        documentTitle={`Rapport de Consultation — ${`${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || 'Patient'}`}
+        summaryLines={[
+          `Date : ${new Date().toLocaleDateString('fr-FR')}`,
+          `Médecin : ${user?.name || 'Médecin'}`,
+          ...(hypotheses?.principal ? [`Diagnostic : ${hypotheses.principal}`] : []),
+        ]}
+        getPdfBase64={() =>
+          buildConsultationReportPdfDoc({
+            establishment,
+            referenceId: patient?.consultationId || patient?.visite_id || patient?.id,
+            dateStr: new Date().toLocaleDateString('fr-FR'),
+            timeStr: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
+            patientId: patient?.dmeId || patient?.id,
+            age: patient?.age,
+            gender: patient?.gender === 'F' ? 'Féminin' : 'Masculin',
+            doctorName: user?.name || 'Médecin',
+            serviceName: 'Consultation',
+            motif,
+            observation,
+            diagnosticPrincipal: hypotheses?.principal,
+            diagnosticDifferentiels: hypotheses?.differentiels,
+            vitals: constantes,
+            examens: examensDemandes,
+            prescriptions,
+            soins: soinsDemandes,
+          }).output('datauristring')
+        }
+        pdfFilename={`Rapport_Consultation_${patient?.dmeId || patient?.id || Date.now()}.pdf`}
+        staffName={user?.name || 'Médecin'}
+        staffRole={user?.role || 'MEDECIN'}
+      />
     </div>
   );
 }

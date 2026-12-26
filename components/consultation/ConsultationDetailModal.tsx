@@ -19,12 +19,15 @@ import {
   ChevronUp,
   Handshake,
   FolderOpen,
+  MessageSquare,
 } from 'lucide-react';
 import { EstablishmentConfig } from '../../types';
 import { ConsultationEpisode } from '../../src/utils/consultationHistoryEngine';
 import { useHospitalBranding, getPrintFontCss } from '../../src/utils/hospitalBranding';
 import { PrintableHeader } from '../common/PrintableHeader';
 import { printElementDirectly } from '../../src/utils/print';
+import { WhatsAppDocumentModal } from '../common/WhatsAppDocumentModal';
+import { buildConsultationReportPdfDoc } from '../../src/utils/consultationReportPdf';
 import { navigateToInpatientPatientFile } from '../../src/utils/patientAtomicity';
 
 interface ConsultationDetailModalProps {
@@ -47,6 +50,7 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
   const branding = useHospitalBranding(establishment);
   const [expandedLabIds, setExpandedLabIds] = useState<Record<string, boolean>>({});
   const [printFormat, setPrintFormat] = useState<'A4' | 'BOOKLET_A5'>('A4');
+  const [showWaReportModal, setShowWaReportModal] = useState(false);
 
   const handlePrintReport = (chosenFormat: 'A4' | 'BOOKLET_A5' = printFormat) => {
     printElementDirectly('consultation-episode-print-area', {
@@ -79,6 +83,7 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
       : 'bg-amber-50 text-amber-700 border-amber-200';
 
   return createPortal(
+    <>
     <div className="fixed inset-0 z-[130] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white w-full max-w-4xl max-h-[94vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
         {/* Compact Sticky Top Action Bar (no-print) */}
@@ -147,6 +152,15 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
                 <span>Dossier Patient</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowWaReportModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer transition-colors shadow-xs"
+              title="Envoyer le compte-rendu de consultation par WhatsApp (PDF)"
+            >
+              <MessageSquare size={13} />
+              <span>Envoyer WhatsApp</span>
+            </button>
             <button
               type="button"
               onClick={() => handlePrintReport(printFormat)}
@@ -613,7 +627,76 @@ export const ConsultationDetailModal: React.FC<ConsultationDetailModalProps> = (
           </div>
         </div>
       </div>
-    </div>,
+    </div>
+    {showWaReportModal && (
+      <WhatsAppDocumentModal
+        isOpen={showWaReportModal}
+        onClose={() => setShowWaReportModal(false)}
+        documentType="CONSULTATION_REPORT"
+        patient={{
+          id: episode.patientId,
+          fullName: episode.patientName,
+          phone: episode.patientObj?.phone || episode.patientObj?.telephone,
+          dmeNumber: episode.dmeNumber,
+        }}
+        establishment={establishment}
+        documentTitle={`Compte-Rendu Consultation — ${episode.patientName}`}
+        pdfFileName={`CompteRendu_${(episode.patientName || 'Patient').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`}
+        extraContext={{
+          dateStr: episode.dateFormatted,
+          doctorName: episode.doctor,
+          serviceName: episode.service,
+          diagnostic: episode.diagnosticPrincipal || episode.diagnosis,
+        }}
+        generatePdfDoc={() =>
+          buildConsultationReportPdfDoc({
+            establishment,
+            referenceId: episode.consultationId,
+            dateStr: episode.dateFormatted,
+            timeStr: episode.timeFormatted,
+            statusLabel: episode.statusLabel,
+            patientName: episode.patientName,
+            patientId: episode.dmeNumber || episode.patientId,
+            age: episode.age,
+            gender: episode.gender,
+            doctorName: episode.doctor,
+            serviceName: episode.service,
+            motif: episode.motif,
+            observation: episode.observation,
+            diagnosticPrincipal: episode.diagnosticPrincipal || episode.diagnosis,
+            diagnosticDifferentiels: episode.diagnosticDifferentiel,
+            vitals: episode.vitals,
+            examens: episode.labExams.map((ex) => ({
+              name: ex.name,
+              statusLabel: ex.statusLabel,
+              conclusion: ex.conclusion,
+              results: ex.results?.map((r) => ({
+                name: r.name,
+                value: r.value,
+                unit: r.unit,
+                refRange: r.refRange,
+              })),
+            })),
+            prescriptions: episode.medications.map((m) => ({
+              name: m.name,
+              posology: m.posology,
+              duration: m.duration,
+              quantity: m.quantity,
+              packagingLabel: m.packagingLabel,
+              isExternal: m.isExternal,
+              statusLabel: m.statusLabel,
+            })),
+            soins: episode.nursingActs.map((s) => ({
+              name: s.name,
+              statusLabel: s.statusLabel,
+              progressLabel: s.progressLabel,
+              executionObservation: s.executionObservation,
+            })),
+          })
+        }
+      />
+    )}
+    </>,
     document.body
   );
 };
