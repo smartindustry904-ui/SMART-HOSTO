@@ -301,6 +301,28 @@ export const QuickClosureDiagnosticModal: React.FC<QuickClosureDiagnosticModalPr
 
         if (!cancelled) {
           setLabSummaries(items);
+          // Exclude any exam already transmitted in lab_requests for this consultation / last 24h
+          const recentTransmittedNames = new Set<string>();
+          requests.forEach((req) => {
+            const sameCons = seedConsId && req.consultationId && req.consultationId === seedConsId;
+            const createdMs = new Date(req.createdAt || req.date || 0).getTime();
+            const isRecent = createdMs > 0 && Date.now() - createdMs <= 24 * 60 * 60 * 1000;
+            if (!sameCons && !isRecent) return;
+            const reqExamList: any[] = Array.isArray(req.exams) ? req.exams : req.examName ? [req.examName] : [];
+            reqExamList.forEach((ex: any) => {
+              const nm = String(typeof ex === 'string' ? ex : ex?.name || '').trim().toLowerCase();
+              if (nm) recentTransmittedNames.add(nm);
+            });
+          });
+          if (recentTransmittedNames.size > 0) {
+            setPendingLabItems((prev) => {
+              const filtered = prev.filter(
+                (e) => !recentTransmittedNames.has(String(e?.name || '').trim().toLowerCase())
+              );
+              setSelectedLabKeys(filtered.map((e, i) => String(e.id || e.name || i)));
+              return filtered;
+            });
+          }
         }
       } catch (err) {
         console.warn('[QuickClosureDiagnosticModal] Context load warning:', err);

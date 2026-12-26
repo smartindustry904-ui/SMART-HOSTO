@@ -922,8 +922,33 @@ export function aggregateConsultationEpisodes(
     }
   });
 
-  // Final cleanup: if episode has 0 totalAmount and no unpaid requests, mark Payé/Exonéré cleanly
+  // Final cleanup: deduplicate duplicate lab requests for the same exam within an episode,
+  // and mark Payé cleanly if fully settled
   episodes.forEach((ep) => {
+    if (ep.labExams.length > 1) {
+      const dedupedLabs = new Map<string, EpisodeLabExam>();
+      ep.labExams.forEach((ex) => {
+        const key = `${(ex.name || '').trim().toLowerCase()}::${ex.status}`;
+        const existing = dedupedLabs.get(key);
+        if (!existing) {
+          dedupedLabs.set(key, ex);
+          return;
+        }
+        const existingRichness =
+          (existing.results?.length || 0) * 100 + (existing.conclusion ? 10 : 0);
+        const currentRichness =
+          (ex.results?.length || 0) * 100 + (ex.conclusion ? 10 : 0);
+        const existingTs = existing.validatedMs || existing.prescribedMs || 0;
+        const currentTs = ex.validatedMs || ex.prescribedMs || 0;
+        if (
+          currentRichness > existingRichness ||
+          (currentRichness === existingRichness && currentTs > existingTs)
+        ) {
+          dedupedLabs.set(key, ex);
+        }
+      });
+      ep.labExams = Array.from(dedupedLabs.values());
+    }
     if (ep.totalAmount > 0 && ep.amountPaid >= ep.totalAmount) {
       ep.paymentStatus = 'PAYE';
       ep.paymentStatusLabel = 'Payé';
