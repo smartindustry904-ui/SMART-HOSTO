@@ -21,7 +21,7 @@ import {
 } from '../../src/utils/pharmacyPackagingEngine';
 import { PaymentStatusBadge } from '../../src/components/PaymentStatusBadge';
 import { resolvePaymentBadgeStatus } from '../../src/utils/visitCycle';
-import { collection, doc, setDoc, getDocs, query, where, updateDoc, addDoc, onSnapshot, orderBy } from 'firebase/firestore';
+import { collection, doc, setDoc, writeBatch, getDocs, query, where, updateDoc, addDoc, onSnapshot, orderBy } from 'firebase/firestore';
 import VoiceDictationButton from '../../components/VoiceDictationButton';
 import { SmartAutocompleteInput, SmartAutocompleteTextarea } from '../../components/common/SmartAutocompleteField';
 import { PrintableHeader } from '../../components/common/PrintableHeader';
@@ -1537,10 +1537,14 @@ Orientation: ${orientation}
       const labRequestId = `LAB-${Math.floor(Math.random() * 1000000)}`;
       const practitionerName = user?.name || user?.username || 'Dr. Sarr';
       const practitionerId = user?.id || '';
+      const itemPrice = Number(e.price ?? 2500);
+      const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
 
-      // 1. Save to lab_requests with tenant stamping
-      await setDoc(doc(db, 'lab_requests', labRequestId), sanitizeData(stampTenantData({
+      // Atomic batch: lab_requests + payment_requests always commit together
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'lab_requests', labRequestId), sanitizeData(stampTenantData({
         id: labRequestId,
+        visite_id: patient?.visite_id || '',
         patientId: patient?.id || 'unknown',
         patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
         consultationId: patient?.consultationId || `CONS-${Math.floor(Math.random() * 1000000)}`,
@@ -1555,21 +1559,24 @@ Orientation: ${orientation}
         date: today.toISOString(),
         time: timeStr,
         status: 'en attente',
+        billingStatus: itemPrice <= 0 ? 'exonéré' : 'pending',
+        totalAmount: itemPrice,
+        paymentRequestId: invoiceId,
         exams: [{
           name: e.name,
           urgent: e.urgent || false,
           category: e.category || 'Analyse',
+          price: itemPrice,
           practitionerId: practitionerId,
           practitionerName: practitionerName
         }],
         createdAt: today.toISOString()
       }, user)));
 
-      // 2. Route Payment Request to Caisse
-      const itemPrice = e.price || 2500;
-      const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
-      await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
+      batch.set(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
         id: invoiceId,
+        visite_id: patient?.visite_id || '',
+        labRequestId,
         patientId: patient?.id || 'unknown',
         patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
         requestingService: 'Consultation',
@@ -1587,7 +1594,7 @@ Orientation: ${orientation}
         }],
         totalAmount: itemPrice,
         amountPaid: 0,
-        status: 'PENDING',
+        status: itemPrice <= 0 ? 'PAID' : 'PENDING',
         createdAt: today.toISOString(),
         createdBy: practitionerName,
         createdById: practitionerId,
@@ -1597,6 +1604,7 @@ Orientation: ${orientation}
         requestedBy: practitionerName,
         requestedById: practitionerId
       }, user)));
+      await batch.commit();
 
       // Update local item status
       setExamensDemandes(prev => {
@@ -1689,34 +1697,8 @@ Orientation: ${orientation}
         );
 
         const labRequestId = `LAB-${Math.floor(Math.random() * 1000000)}`;
-        await setDoc(doc(db, 'lab_requests', labRequestId), sanitizeData(stampTenantData({
-          id: labRequestId,
-          patientId: patient?.id || 'unknown',
-          patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
-          consultationId: patient?.consultationId || `CONS-${Math.floor(Math.random() * 1000000)}`,
-          prescriberId: practitionerId,
-          prescriberName: practitionerName,
-          doctor: practitionerName,
-          doctorName: practitionerName,
-          doctorId: practitionerId,
-          practitionerId: practitionerId,
-          practitionerName: practitionerName,
-          practitionerRole: user?.role || 'MEDECIN',
-          date: today.toISOString(),
-          time: timeStr,
-          status: 'en attente',
-          exams: uniqueExams.map((e: any) => ({
-            name: e.name,
-            urgent: e.urgent || false,
-            category: e.category || 'Analyse',
-            practitionerId: practitionerId,
-            practitionerName: practitionerName
-          })),
-          createdAt: today.toISOString()
-        }, user)));
-
         const invoiceItems = uniqueExams.map((e: any, idx: number) => {
-          const itemPrice = e.price || 2500;
+          const itemPrice = Number(e.price ?? 2500);
           return {
             id: `item-exam-${labRequestId}-${idx}`,
             name: `Examen Lab : ${e.name}`,
@@ -1731,8 +1713,44 @@ Orientation: ${orientation}
 
         const totalAmount = invoiceItems.reduce((sum: number, item: any) => sum + item.totalPrice, 0);
         const invoiceId = `PR-${Math.floor(Math.random() * 1000000)}`;
-        await setDoc(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
+
+        // Atomic batch: lab_requests + payment_requests always commit together
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'lab_requests', labRequestId), sanitizeData(stampTenantData({
+          id: labRequestId,
+          visite_id: patient?.visite_id || '',
+          patientId: patient?.id || 'unknown',
+          patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
+          consultationId: patient?.consultationId || `CONS-${Math.floor(Math.random() * 1000000)}`,
+          prescriberId: practitionerId,
+          prescriberName: practitionerName,
+          doctor: practitionerName,
+          doctorName: practitionerName,
+          doctorId: practitionerId,
+          practitionerId: practitionerId,
+          practitionerName: practitionerName,
+          practitionerRole: user?.role || 'MEDECIN',
+          date: today.toISOString(),
+          time: timeStr,
+          status: 'en attente',
+          billingStatus: totalAmount <= 0 ? 'exonéré' : 'pending',
+          totalAmount,
+          paymentRequestId: invoiceId,
+          exams: uniqueExams.map((e: any) => ({
+            name: e.name,
+            urgent: e.urgent || false,
+            category: e.category || 'Analyse',
+            price: Number(e.price ?? 2500),
+            practitionerId: practitionerId,
+            practitionerName: practitionerName
+          })),
+          createdAt: today.toISOString()
+        }, user)));
+
+        batch.set(doc(db, 'payment_requests', invoiceId), sanitizeData(stampTenantData({
           id: invoiceId,
+          visite_id: patient?.visite_id || '',
+          labRequestId,
           patientId: patient?.id || 'unknown',
           patientName: `${patient?.lastName || ''} ${patient?.firstName || ''}`.trim() || patient?.nom || 'Patient',
           requestingService: 'Consultation',
@@ -1741,7 +1759,7 @@ Orientation: ${orientation}
           items: invoiceItems,
           totalAmount: totalAmount,
           amountPaid: 0,
-          status: 'PENDING',
+          status: totalAmount <= 0 ? 'PAID' : 'PENDING',
           createdAt: today.toISOString(),
           createdBy: practitionerName,
           createdById: practitionerId,
@@ -1751,6 +1769,7 @@ Orientation: ${orientation}
           requestedBy: practitionerName,
           requestedById: practitionerId
         }, user)));
+        await batch.commit();
 
         setIsExamsTransmitted(true);
         setExamensDemandes(prev => prev.map(e => ({ ...e, isTransmitted: true, status: 'payé' as const })));
