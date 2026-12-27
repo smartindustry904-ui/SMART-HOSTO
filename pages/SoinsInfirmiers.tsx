@@ -3,7 +3,7 @@ import {
   Heart, Activity, Thermometer, Scale, Stethoscope, 
   AlertCircle, CheckCircle, Clock, Search, ArrowRight, 
   User, CheckCircle2, AlertTriangle, ChevronRight, Zap, RefreshCw, X,
-  LayoutDashboard, ShieldAlert, FileText, Check, BedDouble, Syringe, Plus, Droplets, Filter
+  LayoutDashboard, ShieldAlert, FileText, Check, BedDouble, Syringe, Plus, Droplets, Filter, History, Loader2
 } from 'lucide-react';
 import { db, sanitizeData } from '../src/firebase';
 import { collection, doc, setDoc, updateDoc, getDoc, getDocs, query, where, onSnapshot, orderBy, limit } from 'firebase/firestore';
