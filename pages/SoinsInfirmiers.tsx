@@ -88,6 +88,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
   // Nursing care queue (Receive-Only Execution Queue) state
   const [nursingActs, setNursingActs] = useState<any[]>([]);
   const [selectedActForExecution, setSelectedActForExecution] = useState<any | null>(null);
+  const [selectedActDetail, setSelectedActDetail] = useState<{ act: any; group: any } | null>(null);
   const [executionNotes, setExecutionNotes] = useState('');
   const [isExecutingAct, setIsExecutingAct] = useState(false);
   const [soinSearchQuery, setSoinSearchQuery] = useState('');
@@ -358,6 +359,12 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
     return triagedTodayList.filter(t => t.priority === 'urgent').length;
   }, [triagedTodayList]);
 
+  const hasExplicitSchedule = (act: any): boolean => {
+    if (act?.scheduledAt && !isNaN(new Date(act.scheduledAt).getTime())) return true;
+    const rawTime = String(act?.scheduledTime || '').trim();
+    return /(\d{1,2})[:hH](\d{2})/.test(rawTime);
+  };
+
   const getActScheduledMs = (act: any): number => {
     if (act?.scheduledAt) {
       const parsed = new Date(act.scheduledAt).getTime();
@@ -530,11 +537,15 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         }
       } else if (st !== 'ANNULE' && st !== 'CANCELLED') {
         grp.pendingTasks.push(enrichedAct);
-        const schedMs = getActScheduledMs(act);
-        const diffMin = schedMs !== Number.MAX_SAFE_INTEGER ? (schedMs - nowMs) / 60000 : 999;
-        if (diffMin <= 0) grp.overdueCount += 1;
-        else if (diffMin <= 30) grp.imminentCount += 1;
-        else grp.upcomingCount += 1;
+        if (hasExplicitSchedule(act)) {
+          const schedMs = getActScheduledMs(act);
+          const diffMin = schedMs !== Number.MAX_SAFE_INTEGER ? (schedMs - nowMs) / 60000 : 999;
+          if (diffMin <= 0) grp.overdueCount += 1;
+          else if (diffMin <= 30) grp.imminentCount += 1;
+          else grp.upcomingCount += 1;
+        } else {
+          grp.upcomingCount += 1;
+        }
       }
     });
 
@@ -2794,9 +2805,14 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                         <span className={`px-2.5 py-0.5 border rounded-lg text-[11px] font-black uppercase tracking-wide shrink-0 ${group.originBadgeStyle || 'bg-purple-100 text-purple-800 border-purple-200'}`}>
                           {group.locationLabel}
                         </span>
-                        <span className="text-sm font-black text-slate-900 truncate">
+                        <span className="text-sm sm:text-base font-black text-slate-900 truncate">
                           {group.patientName}
                         </span>
+                        {group.patientDme && (
+                          <span className="text-[10px] font-mono font-bold text-slate-500 bg-white/80 px-2 py-0.5 rounded-md border border-slate-200 shrink-0">
+                            {group.patientDme}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
@@ -2833,24 +2849,37 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                         ) : (
                           <div className="space-y-1.5">
                             {group.pendingTasks.map((act) => {
-                              const schedTime =
-                                act.scheduledTime ||
-                                (act.scheduledAt
-                                  ? new Date(act.scheduledAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                                  : act.createdAt
-                                  ? new Date(act.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                                  : '--:--');
-                              const schedDate = act.scheduledDate || act.date || '';
-                              const schedMs = getActScheduledMs(act);
-                              const diffMin = schedMs !== Number.MAX_SAFE_INTEGER ? (schedMs - nowMs) / 60000 : 999;
-                              const slaState: 'OVERDUE' | 'IMMINENT' | 'UPCOMING' =
-                                diffMin <= 0 ? 'OVERDUE' : diffMin <= 30 ? 'IMMINENT' : 'UPCOMING';
+                              const isExplicitSched = hasExplicitSchedule(act);
+                              const prescribedTimeStr = act.createdAt && !isNaN(new Date(act.createdAt).getTime())
+                                ? new Date(act.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                                : '--:--';
+                              const prescribedDateStr = act.createdAt && !isNaN(new Date(act.createdAt).getTime())
+                                ? new Date(act.createdAt).toLocaleDateString('fr-FR')
+                                : (act.admittedAt || '');
+                              const schedTime = isExplicitSched
+                                ? (act.scheduledTime ||
+                                  new Date(act.scheduledAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }))
+                                : prescribedTimeStr;
+                              const schedDate = isExplicitSched
+                                ? (act.scheduledDate || act.date || '')
+                                : prescribedDateStr;
+                              const schedMs = isExplicitSched ? getActScheduledMs(act) : Number.MAX_SAFE_INTEGER;
+                              const diffMin = isExplicitSched && schedMs !== Number.MAX_SAFE_INTEGER ? (schedMs - nowMs) / 60000 : 999;
+                              const slaState: 'OVERDUE' | 'IMMINENT' | 'UPCOMING' | 'UNSCHEDULED' = !isExplicitSched
+                                ? 'UNSCHEDULED'
+                                : diffMin <= 0
+                                ? 'OVERDUE'
+                                : diffMin <= 30
+                                ? 'IMMINENT'
+                                : 'UPCOMING';
 
                               const rowStyle =
                                 slaState === 'OVERDUE'
-                                  ? 'bg-rose-50/75 border-rose-300 shadow-2xs'
+                                  ? 'bg-rose-50/75 border-rose-300 shadow-2xs hover:border-rose-400'
                                   : slaState === 'IMMINENT'
-                                  ? 'bg-amber-50/70 border-amber-300 shadow-2xs'
+                                  ? 'bg-amber-50/70 border-amber-300 shadow-2xs hover:border-amber-400'
+                                  : slaState === 'UNSCHEDULED'
+                                  ? 'bg-teal-50/35 border-teal-200 hover:border-teal-400'
                                   : 'bg-slate-50/50 border-slate-200 hover:border-slate-300';
 
                               const timeBadgeStyle =
@@ -2858,6 +2887,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                   ? 'bg-rose-600 text-white border-rose-600'
                                   : slaState === 'IMMINENT'
                                   ? 'bg-amber-500 text-white border-amber-500 animate-pulse'
+                                  : slaState === 'UNSCHEDULED'
+                                  ? 'bg-teal-100 text-teal-800 border-teal-200'
                                   : 'bg-slate-200/80 text-slate-700 border-slate-300';
 
                               const slaLabel =
@@ -2865,12 +2896,16 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                   ? 'En retard'
                                   : slaState === 'IMMINENT'
                                   ? 'Imminent'
+                                  : slaState === 'UNSCHEDULED'
+                                  ? 'À exécuter'
                                   : 'À venir';
 
                               return (
                                 <div
                                   key={act.id}
-                                  className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 transition-all ${rowStyle}`}
+                                  onClick={() => setSelectedActDetail({ act, group })}
+                                  className={`px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 transition-all cursor-pointer ${rowStyle}`}
+                                  title="Cliquer pour voir les détails du soin"
                                 >
                                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                     <div className={`px-2.5 py-1 rounded-lg text-center shrink-0 border font-mono text-xs font-black leading-tight ${timeBadgeStyle}`}>
@@ -2885,8 +2920,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                           {act._originInfo.shortTag}
                                         </span>
                                       )}
-                                      <span className="text-[10px] font-bold text-slate-400 shrink-0">
-                                        📅 {schedTime}{schedDate ? ` (${schedDate})` : ''}
+                                      <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                                        {isExplicitSched ? '📅 Prévu' : '🕒 Prescrit'} {schedTime}{schedDate ? ` (${schedDate})` : ''}
                                       </span>
                                       <span
                                         className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider shrink-0 ${
@@ -2894,6 +2929,8 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                             ? 'bg-rose-100 text-rose-700'
                                             : slaState === 'IMMINENT'
                                             ? 'bg-amber-100 text-amber-800'
+                                            : slaState === 'UNSCHEDULED'
+                                            ? 'bg-teal-100 text-teal-800'
                                             : 'bg-slate-100 text-slate-600'
                                         }`}
                                       >
@@ -2922,7 +2959,10 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                                   <button
                                     type="button"
                                     disabled={isExecutingAct}
-                                    onClick={() => openValidationModal(act)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openValidationModal(act);
+                                    }}
                                     className={`px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1 shadow-2xs cursor-pointer shrink-0 transition-colors ${
                                       slaState === 'OVERDUE'
                                         ? 'bg-rose-600 hover:bg-rose-700'
@@ -2953,7 +2993,9 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
                               return (
                                 <div
                                   key={act.id}
-                                  className="px-3 py-1.5 rounded-xl border border-emerald-200/70 bg-emerald-50/40 opacity-75 flex items-center justify-between gap-2 text-xs"
+                                  onClick={() => setSelectedActDetail({ act, group })}
+                                  className="px-3 py-1.5 rounded-xl border border-emerald-200/70 bg-emerald-50/40 opacity-85 hover:opacity-100 flex items-center justify-between gap-2 text-xs cursor-pointer transition-opacity"
+                                  title="Cliquer pour voir les détails du soin exécuté"
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
                                     <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
@@ -3206,6 +3248,139 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
           </div>
         </div>
       )}
+
+      {/* Care Detail Modal when clicking any soin row */}
+      {selectedActDetail && (() => {
+        const dAct = selectedActDetail.act;
+        const dGrp = selectedActDetail.group;
+        const isDone = ['FAIT', 'REALISE', 'RÉALISÉ'].includes(String(dAct.status || '').toUpperCase());
+        const isExplicit = hasExplicitSchedule(dAct);
+        const createdTime = dAct.createdAt && !isNaN(new Date(dAct.createdAt).getTime())
+          ? new Date(dAct.createdAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+          : (dAct.admittedAt || '—');
+        const schedStr = isExplicit
+          ? `${dAct.scheduledTime || new Date(dAct.scheduledAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${dAct.scheduledDate ? ` (${dAct.scheduledDate})` : ''}`
+          : 'Non planifié (à exécuter dès que possible)';
+        const isPaidFlag = dAct.isPaid || String(dAct.paymentStatus || '').toUpperCase() === 'PAID';
+        const unitP = Number(dAct.unitPrice ?? dAct.price ?? 0);
+
+        return (
+          <div
+            className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+            onClick={() => setSelectedActDetail(null)}
+          >
+            <div
+              className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${dAct._originInfo?.badgeStyle || dGrp.originBadgeStyle}`}>
+                      {dAct._originInfo?.badge || dGrp.locationLabel}
+                    </span>
+                    {dGrp.patientDme && (
+                      <span className="text-[10px] font-mono text-slate-300">{dGrp.patientDme}</span>
+                    )}
+                  </div>
+                  <h3 className="text-base font-black text-white mt-1 truncate">
+                    {dGrp.patientName}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedActDetail(null)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Acte / Soin Infirmier</p>
+                  <p className="text-sm font-black text-slate-900 mt-0.5">
+                    {dAct.actName || dAct.actType || dAct.type || 'Soin Infirmier'}
+                    {Number(dAct.quantity || 1) > 1 ? ` (×${dAct.quantity})` : ''}
+                  </p>
+                  {dAct.stepLabel && (
+                    <p className="text-[11px] font-bold text-indigo-700 mt-1">{dAct.stepLabel}</p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-black uppercase text-slate-400">Prescrit le</p>
+                    <p className="font-bold text-slate-800 mt-0.5">{createdTime}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-black uppercase text-slate-400">Horaire prévu</p>
+                    <p className="font-bold text-slate-800 mt-0.5">{schedStr}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-black uppercase text-slate-400">Prescripteur</p>
+                    <p className="font-bold text-slate-800 mt-0.5">
+                      {dAct.prescriberName || dAct.requestedBy || dAct.doctorName || '—'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-black uppercase text-slate-400">Statut Paiement</p>
+                    <p className={`font-black mt-0.5 ${isPaidFlag ? 'text-emerald-700' : unitP > 0 ? 'text-rose-700' : 'text-blue-700'}`}>
+                      {isPaidFlag ? '🟢 Payé' : unitP > 0 ? `🔴 En attente Caisse (${unitP.toLocaleString('fr-FR')} F)` : '🔵 Exonéré / Inclus'}
+                    </p>
+                  </div>
+                </div>
+
+                {(dAct.instructions || dAct.motif || dAct.notes) && (
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700">Instructions / Consignes</p>
+                    <p className="text-slate-800 font-semibold mt-1 whitespace-pre-wrap">
+                      {dAct.instructions || dAct.notes || dAct.motif}
+                    </p>
+                  </div>
+                )}
+
+                {isDone && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Exécution</p>
+                    <p className="font-bold text-emerald-900">
+                      Réalisé par {dAct.executedBy || 'Infirmier(ère)'} à {dAct.heure_execution || dAct.executionTime || '—'}
+                    </p>
+                    {(dAct.observation_infirmier || dAct.executionNotes) && (
+                      <p className="text-emerald-800 italic">
+                        « {dAct.observation_infirmier || dAct.executionNotes} »
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedActDetail(null)}
+                  className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+                >
+                  Fermer
+                </button>
+                {!isDone && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedActDetail(null);
+                      openValidationModal(dAct);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Check size={14} />
+                    <span>Exécuter ce soin</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
     </div>
   );

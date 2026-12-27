@@ -114,7 +114,7 @@ interface ConsultationActiveProps {
 }
 
 type ConsultationMode = 'pediatrie' | 'gynecologie' | 'obstetrique' | 'medecine_generale' | 'chirurgie' | 'traumatologie';
-type TabId = 'motif' | 'histoire' | 'antecedents' | 'systemes' | 'examen' | 'raisonnement' | 'examens' | 'prise_en_charge' | 'observation' | 'addenda';
+type TabId = 'motif' | 'histoire' | 'antecedents' | 'systemes' | 'examen' | 'raisonnement' | 'examens' | 'prise_en_charge' | 'soins' | 'observation' | 'addenda';
 
 export default function ConsultationActive({
   patient,
@@ -313,7 +313,8 @@ export default function ConsultationActive({
   const [selectedDrugUnitKey, setSelectedDrugUnitKey] = useState<string>('BASE');
   const [selectedDrugQty, setSelectedDrugQty] = useState<number>(1);
   const [consommableUsageNote, setConsommableUsageNote] = useState<string>('');
-  const [soinsDemandes, setSoinsDemandes] = useState<{id: string, acte_id?: string | null, name: string, instructions?: string, quantity: number, price: number, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [soinsDemandes, setSoinsDemandes] = useState<{id: string, acte_id?: string | null, name: string, instructions?: string, quantity: number, price: number, scheduledTime?: string, isTransmitted?: boolean, fromProtocol?: string}[]>([]);
+  const [soinsSearchQuery, setSoinsSearchQuery] = useState('');
   const [dbSoinsActs, setDbSoinsActs] = useState<any[]>([]);
   const [isSoinsTransmitted, setIsSoinsTransmitted] = useState(false);
   const [lastAppliedProtocolSummary, setLastAppliedProtocolSummary] = useState<string | null>(null);
@@ -764,6 +765,9 @@ export default function ConsultationActive({
         unsent.map((s) => {
           const actRef = doc(collection(db, 'nursing_acts'));
           const lineGross = Number(s.price || 0) * Math.max(1, Number(s.quantity || 1));
+          const cleanSchedTime = String(s.scheduledTime || '').trim();
+          const hasValidSched = /^\d{1,2}:\d{2}$/.test(cleanSchedTime);
+          const todayIsoDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
           return setDoc(
             actRef,
             sanitizeData(
@@ -782,6 +786,13 @@ export default function ConsultationActive({
                   quantity: Math.max(1, Number(s.quantity || 1)),
                   unitPrice: Number(s.price || 0),
                   instructions: s.instructions || '',
+                  ...(hasValidSched
+                    ? {
+                        scheduledTime: cleanSchedTime,
+                        scheduledDate: todayIsoDate,
+                        timing: `Prévu à ${cleanSchedTime}`,
+                      }
+                    : {}),
                   source: 'CONSULTATION',
                   status: 'EN ATTENTE',
                   paymentStatus: lineGross > 0 ? 'AWAITING_PAYMENT' : 'EXONERE',
@@ -1281,13 +1292,14 @@ export default function ConsultationActive({
     { id: 'raisonnement', label: simplifiedMode ? 'Diagnostic' : 'Raisonnement', icon: ClipboardList },
     { id: 'examens', label: simplifiedMode ? 'Examens Labo' : 'Examens', icon: Beaker },
     { id: 'prise_en_charge', label: simplifiedMode ? 'Ordonnance' : 'Prise en charge', icon: Pill },
+    { id: 'soins', label: 'Soins Infirmiers', icon: Syringe },
     { id: 'observation', label: 'Observation', icon: FileText },
     { id: 'addenda', label: `Addenda (${addenda.length})`, icon: ShieldCheck }
   ];
 
   const tabs: {id: TabId, label: string, icon: any}[] = simplifiedMode
     ? allTabs.filter((t) =>
-        ['motif', 'raisonnement', 'examens', 'prise_en_charge'].includes(t.id) ||
+        ['motif', 'raisonnement', 'examens', 'prise_en_charge', 'soins'].includes(t.id) ||
         (t.id === 'addenda' && (isReadOnly || addenda.length > 0))
       )
     : allTabs;
@@ -4911,6 +4923,249 @@ Orientation: ${orientation}
                       placeholder="Ex: Patient orienté de toute urgence pour surveillance continue clinique..."
                       rows={3}
                     />
+                  </div>
+                </div>
+              );
+            })()}
+
+            {activeTab === 'soins' && (() => {
+              const qSoins = normalizeProtocolLookupText(soinsSearchQuery);
+              const filteredSoinsCatalog = dbSoinsActs.filter((s) =>
+                !qSoins || normalizeProtocolLookupText(`${s.name || ''} ${s.category || ''}`).includes(qSoins)
+              );
+              const hasUnsentSoins = soinsDemandes.some((s) => !s.isTransmitted);
+
+              return (
+                <div className="space-y-6 animate-in fade-in">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
+                    <div>
+                      <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                        <Syringe size={18} className="text-teal-600" />
+                        <span>Prescription &amp; Suivi des Soins Infirmiers</span>
+                      </h3>
+                      <p className="text-xs text-slate-500 font-medium">
+                        Sélectionnez des actes depuis le référentiel des soins, précisez les consignes et transmettez à la salle de soins &amp; Caisse.
+                      </p>
+                    </div>
+                    {hasUnsentSoins && (
+                      <button
+                        type="button"
+                        onClick={handleTransmitPendingSoins}
+                        className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm cursor-pointer shrink-0 flex items-center gap-1.5"
+                      >
+                        <Send size={13} />
+                        <span>Transmettre ({soinsDemandes.filter((s) => !s.isTransmitted).length})</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    {/* Col 1: Searchable Soins Referential */}
+                    <div className="lg:col-span-5 bg-white border border-slate-200 rounded-[28px] p-5 shadow-xs space-y-3">
+                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                        1. Référentiel des Soins Infirmiers ({dbSoinsActs.length})
+                      </h4>
+                      <input
+                        type="text"
+                        placeholder="🔍 Rechercher un soin (injection, pansement, perfusion...)"
+                        value={soinsSearchQuery}
+                        onChange={(e) => setSoinsSearchQuery(e.target.value)}
+                        className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-teal-600 bg-slate-50/50"
+                      />
+                      <div className="max-h-[320px] overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 custom-scrollbar">
+                        {filteredSoinsCatalog.length === 0 ? (
+                          <p className="p-4 text-xs text-slate-400 italic text-center">
+                            Aucun soin infirmier configuré dans Référentiels (catégorie SOINS).
+                          </p>
+                        ) : (
+                          filteredSoinsCatalog.map((act) => {
+                            const isAdded = soinsDemandes.some(
+                              (s) => normalizeProtocolLookupText(s.name) === normalizeProtocolLookupText(act.name)
+                            );
+                            return (
+                              <button
+                                key={act.id}
+                                type="button"
+                                onClick={() => {
+                                  setSoinsDemandes((prev) => {
+                                    if (prev.some((s) => normalizeProtocolLookupText(s.name) === normalizeProtocolLookupText(act.name))) {
+                                      return prev;
+                                    }
+                                    return [
+                                      ...prev,
+                                      {
+                                        id: act.id,
+                                        acte_id: act.id,
+                                        name: act.name,
+                                        instructions: '',
+                                        quantity: 1,
+                                        price: Number(act.price || 0),
+                                        scheduledTime: '',
+                                        isTransmitted: false,
+                                      },
+                                    ];
+                                  });
+                                  setIsSoinsTransmitted(false);
+                                }}
+                                className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isAdded ? 'bg-teal-50/80' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-extrabold text-slate-900 truncate">{act.name}</p>
+                                  <p className="text-[10px] font-bold text-slate-400">{act.category || 'Soins Infirmiers'}</p>
+                                </div>
+                                <span className="text-xs font-black font-mono text-teal-700 shrink-0">
+                                  {Number(act.price || 0).toLocaleString('fr-FR')} F
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Col 2: Selected Soins to Prescribe */}
+                    <div className="lg:col-span-7 space-y-4">
+                      <div className="bg-white border border-teal-200 rounded-[28px] p-5 shadow-xs space-y-3">
+                        <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                          2. Soins Sélectionnés ({soinsDemandes.length})
+                        </h4>
+                        {soinsDemandes.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic py-4 text-center border border-dashed border-slate-200 rounded-xl">
+                            Cliquez sur un acte à gauche (ou appliquez un protocole) pour prescrire un soin infirmier.
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {soinsDemandes.map((soin, sIdx) => (
+                              <div
+                                key={`${soin.id}-${sIdx}`}
+                                className="p-3.5 rounded-2xl bg-teal-50/50 border border-teal-200/80 space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                    <span className="text-xs font-black text-slate-900">{soin.name}</span>
+                                    {soin.fromProtocol && (
+                                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[9px] font-bold">
+                                        📋 {soin.fromProtocol}
+                                      </span>
+                                    )}
+                                    {soin.isTransmitted && (
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black">
+                                        ✓ Transmis
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="text-xs font-black font-mono text-teal-800">
+                                      {(Number(soin.price || 0) * Math.max(1, Number(soin.quantity || 1))).toLocaleString('fr-FR')} FCFA
+                                    </span>
+                                    {!soin.isTransmitted && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setSoinsDemandes((prev) => prev.filter((_, idx) => idx !== sIdx))}
+                                        className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer"
+                                        title="Retirer ce soin"
+                                      >
+                                        <X size={14} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {!soin.isTransmitted && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                    <div className="sm:col-span-2">
+                                      <label className="text-[9px] font-black uppercase text-slate-500 block mb-0.5">Qté</label>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={soin.quantity || 1}
+                                        onChange={(e) => {
+                                          const q = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                          setSoinsDemandes((prev) =>
+                                            prev.map((item, idx) => (idx === sIdx ? { ...item, quantity: q } : item))
+                                          );
+                                        }}
+                                        className="w-full px-2.5 py-1.5 rounded-xl border border-teal-200 bg-white text-xs font-black text-center outline-none focus:border-teal-600"
+                                      />
+                                    </div>
+                                    <div className="sm:col-span-3">
+                                      <label className="text-[9px] font-black uppercase text-slate-500 block mb-0.5">Heure prévue (opt.)</label>
+                                      <input
+                                        type="time"
+                                        value={soin.scheduledTime || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setSoinsDemandes((prev) =>
+                                            prev.map((item, idx) => (idx === sIdx ? { ...item, scheduledTime: val } : item))
+                                          );
+                                        }}
+                                        className="w-full px-2.5 py-1.5 rounded-xl border border-teal-200 bg-white text-xs font-bold outline-none focus:border-teal-600"
+                                      />
+                                    </div>
+                                    <div className="sm:col-span-7">
+                                      <label className="text-[9px] font-black uppercase text-slate-500 block mb-0.5">Consignes / Instructions</label>
+                                      <input
+                                        type="text"
+                                        placeholder="Ex: Voie IM, surveillance 15 min..."
+                                        value={soin.instructions || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setSoinsDemandes((prev) =>
+                                            prev.map((item, idx) => (idx === sIdx ? { ...item, instructions: val } : item))
+                                          );
+                                        }}
+                                        className="w-full px-2.5 py-1.5 rounded-xl border border-teal-200 bg-white text-xs font-semibold outline-none focus:border-teal-600"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Live Execution Tracking in Soins Infirmiers */}
+                      <div className="bg-slate-50 border border-slate-200/90 rounded-[28px] p-5 space-y-3">
+                        <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                          3. Suivi en temps réel — Salle de Soins ({liveNursingActs.length})
+                        </h4>
+                        {liveNursingActs.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic">Aucun soin transmis pour ce patient pour le moment.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {liveNursingActs.map((act) => {
+                              const isDone = String(act.status || '').toUpperCase() === 'FAIT';
+                              return (
+                                <div
+                                  key={act.id}
+                                  className={`p-3 rounded-2xl border text-xs ${
+                                    isDone ? 'bg-emerald-50/70 border-emerald-200' : 'bg-white border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-black text-slate-900">{act.actName || act.actType}</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                      isDone ? 'bg-emerald-100 text-emerald-700' : 'bg-teal-100 text-teal-800'
+                                    }`}>
+                                      {isDone ? '✓ Fait' : 'À exécuter'}
+                                    </span>
+                                  </div>
+                                  {act.instructions && <p className="text-[11px] text-slate-600 mt-1">{act.instructions}</p>}
+                                  {isDone && act.executedBy && (
+                                    <p className="text-[11px] font-bold text-emerald-800 mt-1">
+                                      Exécuté par {act.executedBy} {act.executionTime ? `à ${act.executionTime}` : ''}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               );
