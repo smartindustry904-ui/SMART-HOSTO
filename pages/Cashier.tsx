@@ -932,6 +932,15 @@ const Cashier: React.FC<CashierProps> = ({
   const [useAvoir, setUseAvoir] = useState(false);
   const [includeExistingDebt, setIncludeExistingDebt] = useState(false);
   const [surplusAction, setSurplusAction] = useState<'AVANCE' | 'RENDRE' | null>(null);
+  const [adminRemiseMode, setAdminRemiseMode] = useState<'AMOUNT' | 'PERCENT'>('AMOUNT');
+  const [adminRemiseInput, setAdminRemiseInput] = useState<string>('');
+  const [adminRemiseReason, setAdminRemiseReason] = useState<string>('');
+
+  useEffect(() => {
+    setAdminRemiseInput('');
+    setAdminRemiseReason('');
+    setAdminRemiseMode('AMOUNT');
+  }, [selectedRequest?.id]);
 
   const totalAvoirDispo = useMemo(() => {
     if (!selectedRequest) return 0;
@@ -948,8 +957,15 @@ const Cashier: React.FC<CashierProps> = ({
   }, [selectedRequest, dettesPatient]);
 
   const remainingDue = (selectedRequest?.totalAmount || 0) - (selectedRequest?.amountPaid || 0);
+  const rawAdminRemiseVal = Math.max(0, parseFloat(adminRemiseInput) || 0);
+  const adminRemiseAmount = canAdminAdjustInvoices
+    ? adminRemiseMode === 'PERCENT'
+      ? Math.round((Math.max(0, remainingDue) * Math.min(100, rawAdminRemiseVal)) / 100)
+      : Math.min(Math.max(0, remainingDue), rawAdminRemiseVal)
+    : 0;
+  const remainingDueAfterRemise = Math.max(0, remainingDue - adminRemiseAmount);
   const detteAInclure = includeExistingDebt ? totalDetteEnCours : 0;
-  const netTotalToPay = remainingDue + detteAInclure;
+  const netTotalToPay = remainingDueAfterRemise + detteAInclure;
   
   const montantAvoirApplique = useAvoir ? Math.min(totalAvoirDispo, netTotalToPay) : 0;
   const netToPay = Math.max(0, netTotalToPay - montantAvoirApplique);
@@ -1121,7 +1137,7 @@ const Cashier: React.FC<CashierProps> = ({
       
       // The actual amount that stays in the drawer and is applied to the current request
       const appliedCash = remis - monnaieRendueValue - surplusGenereValue;
-      const totalAppliedToRequest = appliedCash + montantAvoirApplique;
+      const totalAppliedToRequest = appliedCash + montantAvoirApplique + adminRemiseAmount;
       
       const newPaid = (selectedRequest.amountPaid || 0) + Math.min(remainingDue, totalAppliedToRequest);
       const newStatus: PaymentStatus = newPaid >= selectedRequest.totalAmount ? 'PAID' : 'PARTIAL';
@@ -1188,8 +1204,16 @@ const Cashier: React.FC<CashierProps> = ({
         amount: remis - monnaieRendueValue, // Net cash entering the caisse
         montantPaye: remis,
         avoirUtilise: montantAvoirApplique,
-        totalDu: selectedRequest.totalAmount,
+        totalDu: Math.max(0, (selectedRequest.totalAmount || 0) - adminRemiseAmount),
         totalGeneral: Number((selectedRequest as any).prix_unitaire_initial || sumRawItemsGross || selectedRequest.totalAmount),
+        ...(adminRemiseAmount > 0
+          ? {
+              remiseAdminAmount: adminRemiseAmount,
+              remiseAdminMode: adminRemiseMode,
+              remiseAdminReason: adminRemiseReason.trim() || 'Remise accordée par Admin',
+              remiseAdminBy: user.name,
+            }
+          : {}),
         detteIncluse: detteAInclure,
         reliquatDuAvant: remainingDue,
         surplusGenere: surplusGenereValue,
@@ -1242,6 +1266,13 @@ const Cashier: React.FC<CashierProps> = ({
             amountPaid: subNewPaid,
             remainingAmount: subNewRem,
             status: subStatus,
+            ...(adminRemiseAmount > 0
+              ? {
+                  remiseAdminAmount: adminRemiseAmount,
+                  remiseAdminReason: adminRemiseReason.trim() || 'Remise accordée par Admin',
+                  remiseAdminBy: user.name,
+                }
+              : {}),
             user_id: user.id,
             cashier_id: user.id,
             cashier_name: user.name,
@@ -1253,6 +1284,13 @@ const Cashier: React.FC<CashierProps> = ({
         batch.update(prRef, sanitizeData({
           amountPaid: newPaid,
           status: newStatus,
+          ...(adminRemiseAmount > 0
+            ? {
+                remiseAdminAmount: adminRemiseAmount,
+                remiseAdminReason: adminRemiseReason.trim() || 'Remise accordée par Admin',
+                remiseAdminBy: user.name,
+              }
+            : {}),
           user_id: user.id,
           cashier_id: user.id,
           cashier_name: user.name,
@@ -1718,14 +1756,21 @@ const Cashier: React.FC<CashierProps> = ({
     const total = tx.totalDu !== undefined ? Number(tx.totalDu) : (tx.totalGeneral !== undefined ? Number(tx.totalGeneral) : getTxAmount(tx));
     const paid = tx.montantPaye !== undefined ? Number(tx.montantPaye) : (tx.amount !== undefined ? Number(tx.amount) : getTxAmount(tx));
     const partnerAdvTotal = Number(tx.montant_avantage ?? tx.partAssurance ?? linkedPartnerMeta?.montant_avantage ?? 0);
+    const remiseAdminVal = Number(tx.remiseAdminAmount || 0);
+    const totalDiscountVal = partnerAdvTotal + remiseAdminVal;
     const partnerName = tx.partenaire_nom || tx.assuranceNom || linkedPartnerMeta?.partenaire_nom || '';
     const partnerRate = Number(tx.taux_avantage_applique ?? linkedPartnerMeta?.taux_avantage_applique ?? 0);
     const partnerMode = tx.mode_avantage || tx.mode_avantage_partenaire || linkedPartnerMeta?.mode_avantage || '';
-    const discountLabel =
+    const partnerLbl =
       partnerAdvTotal > 0
-        ? `${partnerMode === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Total Avantage Partenaire'}${partnerName ? ` ${partnerName}` : ''}${partnerRate > 0 ? ` (-${partnerRate}%)` : ''}`.trim()
-        : undefined;
-    const grossSubtotal = Number(tx.prix_unitaire_initial || tx.totalGeneral || summedGross || (total + partnerAdvTotal));
+        ? `${partnerMode === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Avantage Partenaire'}${partnerName ? ` ${partnerName}` : ''}${partnerRate > 0 ? ` (-${partnerRate}%)` : ''}`.trim()
+        : '';
+    const adminRemiseLbl =
+      remiseAdminVal > 0
+        ? `Remise Admin${tx.remiseAdminReason ? ` (${tx.remiseAdminReason})` : ''}`
+        : '';
+    const discountLabel = [partnerLbl, adminRemiseLbl].filter(Boolean).join(' + ') || undefined;
+    const grossSubtotal = Number(tx.prix_unitaire_initial || tx.totalGeneral || summedGross || (total + totalDiscountVal));
 
     return {
       id: tx.id || `REC-${Date.now()}`,
@@ -1744,7 +1789,7 @@ const Cashier: React.FC<CashierProps> = ({
       paymentMethod: tx.paymentMethod || 'ESPÈCES',
       items,
       subtotal: grossSubtotal,
-      insuranceCoverage: partnerAdvTotal,
+      insuranceCoverage: totalDiscountVal,
       insuranceName: partnerName || undefined,
       discountLabel,
       previousDebt: Number(tx.detteIncluse || 0) || undefined,
@@ -2909,6 +2954,61 @@ const Cashier: React.FC<CashierProps> = ({
                   <div className="text-right">
                     <span className="font-black text-emerald-700 text-sm">-{montantAvoirApplique.toLocaleString()} F</span>
                   </div>
+                </div>
+              )}
+
+              {/* Admin-Only Remise / Réduction Exceptionnelle */}
+              {canAdminAdjustInvoices && remainingDue > 0 && (
+                <div className="p-3 bg-amber-50/90 rounded-2xl border border-amber-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider">
+                      🏷️ Remise Admin sur Facture
+                    </span>
+                    <div className="inline-flex rounded-lg bg-white border border-amber-200 p-0.5 text-[10px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => setAdminRemiseMode('AMOUNT')}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                          adminRemiseMode === 'AMOUNT' ? 'bg-amber-600 text-white' : 'text-amber-800 hover:bg-amber-50'
+                        }`}
+                      >
+                        {establishment.currency}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminRemiseMode('PERCENT')}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                          adminRemiseMode === 'PERCENT' ? 'bg-amber-600 text-white' : 'text-amber-800 hover:bg-amber-50'
+                        }`}
+                      >
+                        %
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={adminRemiseMode === 'PERCENT' ? 100 : remainingDue}
+                      placeholder={adminRemiseMode === 'PERCENT' ? 'Ex: 20 (%)' : `Ex: 2000 (${establishment.currency})`}
+                      value={adminRemiseInput}
+                      onChange={(e) => setAdminRemiseInput(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white border border-amber-200 rounded-xl text-xs font-black text-slate-900 outline-none focus:border-amber-500 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Motif (ex: Cas social, Geste...)"
+                      value={adminRemiseReason}
+                      onChange={(e) => setAdminRemiseReason(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white border border-amber-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  {adminRemiseAmount > 0 && (
+                    <div className="flex items-center justify-between text-[11px] font-black text-amber-800 pt-0.5">
+                      <span>Réduction appliquée :</span>
+                      <span className="font-mono">-{adminRemiseAmount.toLocaleString()} {establishment.currency}</span>
+                    </div>
+                  )}
                 </div>
               )}
 

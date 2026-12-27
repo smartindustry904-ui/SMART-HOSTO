@@ -60,6 +60,10 @@ interface PharmacyCheckoutPanelProps {
     prescriberName?: string;
     prescriberLicense?: string;
     resolvedTotal?: number;
+    adminRemiseAmount?: number;
+    adminRemiseMode?: 'AMOUNT' | 'PERCENT';
+    adminRemiseReason?: string;
+    adminRemiseBy?: string;
     enrichedItems?: any[];
     partnerSummary?: {
       partenaire_id: string;
@@ -103,6 +107,23 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
   const [prescriberName, setPrescriberName] = useState('');
   const [prescriberLicense, setPrescriberLicense] = useState('');
   const [showLambdaModal, setShowLambdaModal] = useState(false);
+  const [adminRemiseMode, setAdminRemiseMode] = useState<'AMOUNT' | 'PERCENT'>('AMOUNT');
+  const [adminRemiseInput, setAdminRemiseInput] = useState('');
+  const [adminRemiseReason, setAdminRemiseReason] = useState('');
+
+  const isAdminUser = useMemo(() => {
+    if (!user) return false;
+    const r = String(user.role || '').toUpperCase();
+    const rolesArr = Array.isArray((user as any).roles) ? (user as any).roles.map((x: any) => String(x).toLowerCase()) : [];
+    return (
+      r === 'ADMIN' ||
+      r === 'SUPER_ADMIN' ||
+      r === 'ADMINISTRATEUR' ||
+      rolesArr.includes('role_admin') ||
+      rolesArr.includes('role_super_admin') ||
+      (user as any).isMainAdmin === true
+    );
+  }, [user]);
 
   // Filter patients for linking
   const matchingPatients = useMemo(() => {
@@ -207,8 +228,15 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
 
   const rawGrossTotal = enrichedCart.reduce((sum, entry) => sum + entry.calc.lineTotal, 0);
   const grossTotal = partnerSummary ? partnerSummary.net_a_payer : rawGrossTotal;
-  const appliedAvoir = (linkedPatient && useAvoir) ? Math.min(totalAvoirDispo, grossTotal) : 0;
-  const netToPay = Math.max(0, grossTotal - appliedAvoir);
+  const rawAdminRemiseVal = Math.max(0, parseFloat(adminRemiseInput) || 0);
+  const adminRemiseAmount = isAdminUser
+    ? adminRemiseMode === 'PERCENT'
+      ? Math.round((grossTotal * Math.min(100, rawAdminRemiseVal)) / 100)
+      : Math.min(grossTotal, rawAdminRemiseVal)
+    : 0;
+  const grossAfterRemise = Math.max(0, grossTotal - adminRemiseAmount);
+  const appliedAvoir = (linkedPatient && useAvoir) ? Math.min(totalAvoirDispo, grossAfterRemise) : 0;
+  const netToPay = Math.max(0, grossAfterRemise - appliedAvoir);
 
   const receivedNum = parseFloat(directAmountReceived) || 0;
 
@@ -315,10 +343,16 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
       changeToAvanceAmount: changeConvertedToAvance,
       prescriberName: prescriberName.trim() || undefined,
       prescriberLicense: prescriberLicense.trim() || undefined,
-      resolvedTotal: grossTotal,
+      resolvedTotal: grossAfterRemise,
+      adminRemiseAmount: adminRemiseAmount > 0 ? adminRemiseAmount : undefined,
+      adminRemiseMode: adminRemiseAmount > 0 ? adminRemiseMode : undefined,
+      adminRemiseReason: adminRemiseAmount > 0 ? (adminRemiseReason.trim() || 'Remise accordée par Admin') : undefined,
+      adminRemiseBy: adminRemiseAmount > 0 ? (user?.name || 'Admin') : undefined,
       enrichedItems: itemizedWithPartner,
       partnerSummary,
     });
+    setAdminRemiseInput('');
+    setAdminRemiseReason('');
     if (hasPrescriptionItem) {
       setPrescriberName('');
       setPrescriberLicense('');
@@ -652,6 +686,55 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
           </div>
         )}
 
+        {/* ADMIN-ONLY REMISE / RÉDUCTION EXCEPTIONNELLE */}
+        {isAdminUser && cart.length > 0 && grossTotal > 0 && (
+          <div className="p-3 bg-amber-500/15 border border-amber-400/35 rounded-2xl space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black text-amber-300 uppercase tracking-wider">
+                🏷️ Remise Admin sur Facture
+              </span>
+              <div className="inline-flex rounded-lg bg-slate-900/80 border border-amber-400/30 p-0.5 text-[10px] font-black">
+                <button
+                  type="button"
+                  onClick={() => setAdminRemiseMode('AMOUNT')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                    adminRemiseMode === 'AMOUNT' ? 'bg-amber-500 text-slate-950' : 'text-amber-200 hover:bg-white/10'
+                  }`}
+                >
+                  {currency}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminRemiseMode('PERCENT')}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                    adminRemiseMode === 'PERCENT' ? 'bg-amber-500 text-slate-950' : 'text-amber-200 hover:bg-white/10'
+                  }`}
+                >
+                  %
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="number"
+                min={0}
+                max={adminRemiseMode === 'PERCENT' ? 100 : grossTotal}
+                placeholder={adminRemiseMode === 'PERCENT' ? 'Ex: 15 (%)' : `Ex: 1000 (${currency})`}
+                value={adminRemiseInput}
+                onChange={(e) => setAdminRemiseInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-slate-900/80 border border-amber-400/30 rounded-xl text-xs font-black text-white placeholder:text-slate-400 outline-none focus:border-amber-400 font-mono"
+              />
+              <input
+                type="text"
+                placeholder="Motif (optionnel)..."
+                value={adminRemiseReason}
+                onChange={(e) => setAdminRemiseReason(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-slate-900/80 border border-amber-400/30 rounded-xl text-xs font-bold text-white placeholder:text-slate-400 outline-none focus:border-amber-400"
+              />
+            </div>
+          </div>
+        )}
+
         {/* TOTAL BREAKDOWN */}
         <div className="space-y-1 bg-white/5 p-3 rounded-2xl border border-white/10">
           <div className="flex justify-between items-center text-xs text-slate-400 font-bold">
@@ -669,6 +752,12 @@ export const PharmacyCheckoutPanel: React.FC<PharmacyCheckoutPanelProps> = ({
                 </span>
               </span>
               <span className="font-mono shrink-0">-{partnerSummary.montant_avantage.toLocaleString()} F</span>
+            </div>
+          )}
+          {adminRemiseAmount > 0 && (
+            <div className="flex justify-between items-center text-xs text-amber-300 font-bold">
+              <span>Remise Admin{adminRemiseReason ? ` (${adminRemiseReason})` : ''}</span>
+              <span className="font-mono">-{adminRemiseAmount.toLocaleString()} F</span>
             </div>
           )}
           {appliedAvoir > 0 && (

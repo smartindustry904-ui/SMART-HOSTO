@@ -433,6 +433,10 @@ const Pharmacy: React.FC<PharmacyProps> = ({
       changeToAvanceAmount?: number;
       prescriberName?: string;
       prescriberLicense?: string;
+      adminRemiseAmount?: number;
+      adminRemiseMode?: 'AMOUNT' | 'PERCENT';
+      adminRemiseReason?: string;
+      adminRemiseBy?: string;
       partnerSummary?: {
         partenaire_id: string;
         partenaire_nom: string;
@@ -523,6 +527,14 @@ const Pharmacy: React.FC<PharmacyProps> = ({
         };
       }),
       totalAmount,
+      ...(financialOptions?.adminRemiseAmount && financialOptions.adminRemiseAmount > 0
+        ? {
+            remiseAdminAmount: financialOptions.adminRemiseAmount,
+            remiseAdminMode: financialOptions.adminRemiseMode,
+            remiseAdminReason: financialOptions.adminRemiseReason || 'Remise accordée par Admin',
+            remiseAdminBy: financialOptions.adminRemiseBy || user?.name || 'Admin',
+          }
+        : {}),
       ...(partnerSum && partnerSum.montant_avantage > 0
         ? {
             partenaire_id: partnerSum.partenaire_id,
@@ -1069,13 +1081,20 @@ const Pharmacy: React.FC<PharmacyProps> = ({
             0
           );
     const partnerAvantage = Number(raw.montant_avantage || 0);
+    const remiseAdminVal = Number(raw.remiseAdminAmount || 0);
+    const totalDiscountVal = partnerAvantage + remiseAdminVal;
     const partnerMode = raw.mode_avantage || raw.mode_avantage_partenaire || '';
     const partnerName = raw.partenaire_nom || '';
     const partnerRate = Number(raw.taux_avantage_applique || 0);
-    const discountLabel =
+    const partnerLbl =
       partnerAvantage > 0
         ? `${partnerMode === 'PRISE_EN_CHARGE' ? 'Prise en charge' : 'Avantage Partenaire'} ${partnerName}${partnerRate > 0 ? ` (-${partnerRate}%)` : ''}`.trim()
-        : undefined;
+        : '';
+    const adminRemiseLbl =
+      remiseAdminVal > 0
+        ? `Remise Admin${raw.remiseAdminReason ? ` (${raw.remiseAdminReason})` : ''}`
+        : '';
+    const discountLabel = [partnerLbl, adminRemiseLbl].filter(Boolean).join(' + ') || undefined;
 
     const amountPaidNum =
       raw.amountPaid !== undefined ? Number(raw.amountPaid) : Number(tx.totalAmount || 0);
@@ -1124,8 +1143,8 @@ const Pharmacy: React.FC<PharmacyProps> = ({
           totalPrice: netLine,
         };
       }),
-      subtotal: grossSubtotal > 0 ? grossSubtotal : tx.totalAmount,
-      insuranceCoverage: partnerAvantage > 0 ? partnerAvantage : undefined,
+      subtotal: grossSubtotal > 0 ? grossSubtotal : (Number(tx.totalAmount || 0) + totalDiscountVal),
+      insuranceCoverage: totalDiscountVal > 0 ? totalDiscountVal : undefined,
       insuranceName: partnerName || undefined,
       discountLabel,
       creditApplied: Number(raw.avoirUtilise || 0) > 0 ? Number(raw.avoirUtilise) : undefined,
