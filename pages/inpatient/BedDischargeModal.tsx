@@ -113,25 +113,45 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
           lastUpdated: now.toISOString()
         }));
 
-        // 2b. Automated Hospitalisation Billing (Days Stayed × Bed Daily Rate + Unpaid Lab/Pharmacy)
+        // 2b. Automated Hospitalisation Billing (Days Stayed × Bed Daily Rate minus already-paid stay fees + Unpaid Lab/Pharmacy)
         const billingItems: any[] = [];
-        if (estimatedBedCost > 0) {
+        const [rxSnap, labSnap, careSnap, existingPrSnap] = await Promise.all([
+          getDocs(query(collection(db, 'pending_prescriptions'), where('patientId', '==', bed.patientId))),
+          getDocs(query(collection(db, 'lab_requests'), where('patientId', '==', bed.patientId))),
+          getDocs(query(collection(db, 'nursing_acts'), where('patientId', '==', bed.patientId))),
+          getDocs(query(collection(db, 'payment_requests'), where('patientId', '==', bed.patientId)))
+        ]);
+
+        const visiteId = (bed as any).visite_id || '';
+        let alreadyPaidStay = 0;
+        let hasPendingStayInvoice = false;
+        existingPrSnap.docs.forEach(d => {
+          const data = d.data();
+          if (String(data.type || '').toUpperCase() !== 'HOSPITALISATION') return;
+          if (visiteId && data.visite_id && data.visite_id !== visiteId) return;
+          const st = String(data.status || '').toUpperCase();
+          if (st === 'CANCELLED') return;
+          const paid = Number(data.amountPaid || 0);
+          if (paid > 0) alreadyPaidStay += paid;
+          if (st === 'PENDING' && d.id.startsWith('HOSP-STAY-')) {
+            hasPendingStayInvoice = true;
+          }
+        });
+
+        const remainingBedCost = Math.max(0, estimatedBedCost - alreadyPaidStay);
+        if (remainingBedCost > 0 && !hasPendingStayInvoice) {
           billingItems.push({
             id: `ITEM-BED-${bed.id}`,
-            name: `Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA)`,
-            quantity: daysStayed,
-            unitPrice: dailyRate,
-            totalPrice: estimatedBedCost,
+            name: alreadyPaidStay > 0
+              ? `Complément Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA - ${alreadyPaidStay.toLocaleString()} FCFA déjà réglés)`
+              : `Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA)`,
+            quantity: alreadyPaidStay > 0 ? 1 : daysStayed,
+            unitPrice: alreadyPaidStay > 0 ? remainingBedCost : dailyRate,
+            totalPrice: remainingBedCost,
             practitionerId: currentUser?.id || '',
             practitionerName: currentUser?.name || 'Hospitalisation'
           });
         }
-
-        const [rxSnap, labSnap, careSnap] = await Promise.all([
-          getDocs(query(collection(db, 'pending_prescriptions'), where('patientId', '==', bed.patientId))),
-          getDocs(query(collection(db, 'lab_requests'), where('patientId', '==', bed.patientId))),
-          getDocs(query(collection(db, 'nursing_acts'), where('patientId', '==', bed.patientId)))
-        ]);
 
         // Aggregate Care Charges (Soins Infirmiers parameterized acts)
         const careGrouped = new Map<string, { name: string; count: number; unitPrice: number }>();
