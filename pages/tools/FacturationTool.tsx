@@ -6,7 +6,7 @@ import { PaymentRequest, LigneFacturation, TransactionFacturation, AvoirPatient,
 import { useSettings } from '../../hooks/useSettings';
 import { PrintReceiptModal, PrintableReceiptData } from '../../components/common/PrintReceiptModal';
 import { formatPatientFullName } from '../../src/patientUtils';
-import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
+import { getActiveTenantId, belongsToTenant, stampTenantData } from '../../src/utils/tenant';
 
 export const formatDateTime = (dateInput?: string | number | Date): string => {
   if (!dateInput) return '-';
@@ -476,7 +476,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
 
     // 1. Transaction record
     const txRef = doc(db, 'cashier_transactions', transactionId);
-    batch.set(txRef, sanitizeData(nouvelleTransaction));
+    batch.set(txRef, sanitizeData(stampTenantData(nouvelleTransaction, user, establishment)));
 
     // 2. Used Avoir
     if (montantAvoirApplique > 0) {
@@ -509,7 +509,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
         status: 'AVAILABLE'
       };
       const avRef = doc(db, 'avoirs_patient', newAvoir.id);
-      batch.set(avRef, sanitizeData(newAvoir));
+      batch.set(avRef, sanitizeData(stampTenantData(newAvoir, user, establishment)));
     }
 
     // 4. Settled Dettes or New Dette
@@ -536,7 +536,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
         status: 'PENDING'
       };
       const detteRef = doc(db, 'dettes_patient', newDette.id);
-      batch.set(detteRef, sanitizeData(newDette));
+      batch.set(detteRef, sanitizeData(stampTenantData(newDette, user, establishment)));
     }
 
     // 5. PaymentRequests - only process unpaid items/requests
