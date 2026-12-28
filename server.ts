@@ -5847,6 +5847,83 @@ export async function handlePatientInteractiveBookingStep(
       .map(s => `- ${s.name}${s.description ? `: ${s.description}` : ''}`)
       .join('\n');
 
+    // Ground the AI with the identified patient's real clinical & billing data (strictly scoped to this patient + tenant)
+    let patientDossierContext = '';
+    if (existingPatient?.id) {
+      try {
+        const rawId = String(existingPatient.id || '').trim();
+        const candidateIds = Array.from(
+          new Set(
+            [
+              rawId,
+              existingPatient.patientId ? String(existingPatient.patientId).trim() : '',
+              existingPatient.dmeId ? String(existingPatient.dmeId).trim() : '',
+              rawId.startsWith('DME-') ? rawId.replace(/^DME-/, 'PAT-') : '',
+              rawId.startsWith('PAT-') ? rawId.replace(/^PAT-/, 'DME-') : '',
+            ].filter(Boolean)
+          )
+        ).slice(0, 10);
+
+        const belongsTenant = (d: any) => !d?.hospitalId || !hospCtx.tenantId || d.hospitalId === hospCtx.tenantId;
+        const notCancelled = (d: any) => !d?.isCancelled && !String(d?.status || '').toUpperCase().includes('ANNUL') && String(d?.status || '').toUpperCase() !== 'CANCELLED';
+
+        const [labSnap, prSnap, rxSnap, careSnap] = await Promise.all([
+          withFastTimeout(getDocs(query(collection(db, 'lab_requests'), where('patientId', 'in', candidateIds))), 2500).catch(() => null),
+          withFastTimeout(getDocs(query(collection(db, 'payment_requests'), where('patientId', 'in', candidateIds))), 2500).catch(() => null),
+          withFastTimeout(getDocs(query(collection(db, 'pending_prescriptions'), where('patientId', 'in', candidateIds))), 2500).catch(() => null),
+          withFastTimeout(getDocs(query(collection(db, 'nursing_acts'), where('patientId', 'in', candidateIds))), 2500).catch(() => null),
+        ]);
+
+        const sortByNewest = (a: any, b: any) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || ''));
+
+        const labDocs = (labSnap?.docs || []).map(d => ({ id: d.id, ...d.data() })).filter(d => belongsTenant(d) && notCancelled(d)).sort(sortByNewest).slice(0, 5);
+        const prDocs = (prSnap?.docs || []).map(d => ({ id: d.id, ...d.data() })).filter(d => belongsTenant(d) && notCancelled(d)).sort(sortByNewest).slice(0, 6);
+        const rxDocs = (rxSnap?.docs || []).map(d => ({ id: d.id, ...d.data() })).filter(d => belongsTenant(d) && notCancelled(d)).sort(sortByNewest).slice(0, 4);
+        const careDocs = (careSnap?.docs || []).map(d => ({ id: d.id, ...d.data() })).filter(d => belongsTenant(d) && notCancelled(d)).sort(sortByNewest).slice(0, 6);
+
+        const sections: string[] = [];
+        sections.push(`Patient identifié : ${displayName || existingPatient.id} (Dossier: ${existingPatient.id})`);
+
+        if (labDocs.length > 0) {
+          const labLines = labDocs.map((l: any) => {
+            const exams = Array.isArray(l.exams)
+              ? l.exams.map((ex: any) => `${ex.name}${ex.price != null ? ` (${Number(ex.price).toLocaleString('fr-FR')} FCFA)` : ''}`).join(', ')
+              : l.examName || 'Examen';
+            const total = l.totalAmount != null ? `${Number(l.totalAmount).toLocaleString('fr-FR')} FCFA` : '';
+            return `  • Demande ${l.id} [${l.status || 'en attente'}]${total ? ` — Total: ${total}` : ''} : ${exams}`;
+          });
+          sections.push(`Examens de laboratoire prescrits :\n${labLines.join('\n')}`);
+        }
+
+        if (prDocs.length > 0) {
+          const prLines = prDocs.map((p: any) => {
+            const itemsStr = Array.isArray(p.items)
+              ? p.items.map((it: any) => `${it.name} (${Number(it.totalPrice ?? it.unitPrice ?? 0).toLocaleString('fr-FR')} FCFA)`).join(', ')
+              : '';
+            return `  • Facture ${p.id} [${p.type || 'ACTE'} • ${p.status || 'PENDING'}] — Total: ${Number(p.totalAmount || 0).toLocaleString('fr-FR')} FCFA (Payé: ${Number(p.amountPaid || 0).toLocaleString('fr-FR')} FCFA)${itemsStr ? ` | Détails: ${itemsStr}` : ''}`;
+          });
+          sections.push(`Factures & demandes de paiement Caisse :\n${prLines.join('\n')}`);
+        }
+
+        if (rxDocs.length > 0) {
+          const rxLines = rxDocs.map((r: any) => {
+            const meds = Array.isArray(r.items) ? r.items.map((m: any) => `${m.name} (x${m.quantity || 1})`).join(', ') : '';
+            return `  • Ordonnance ${r.id} [${r.status || 'pending'}]${r.totalAmount ? ` — ${Number(r.totalAmount).toLocaleString('fr-FR')} FCFA` : ''}${meds ? ` : ${meds}` : ''}`;
+          });
+          sections.push(`Ordonnances pharmacie :\n${rxLines.join('\n')}`);
+        }
+
+        if (careDocs.length > 0) {
+          const careLines = careDocs.map((c: any) => `  • ${c.actName || c.careName || c.name || 'Soin'} [${c.status || 'EN ATTENTE'}]${c.unitPrice ? ` (${Number(c.unitPrice).toLocaleString('fr-FR')} FCFA)` : ''}`);
+          sections.push(`Soins infirmiers :\n${careLines.join('\n')}`);
+        }
+
+        patientDossierContext = sections.join('\n\n');
+      } catch (err) {
+        console.warn('[WhatsApp Patient Grounding] Error loading patient context:', err);
+      }
+    }
+
     const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
     const recentLogs = memoryWhatsAppLogs.filter(l => phonesMatch(l.phone, cleanPhone));
     const recentMsgs = recentLogs
@@ -5870,7 +5947,7 @@ export async function handlePatientInteractiveBookingStep(
     let aiReplyText = '';
     if (nvidiaKey) {
       const patientSysPrompt = `Tu es l'assistant d'accueil de "${hospCtx.hospitalName}" sur WhatsApp.
-Réponds de façon BRÈVE, chaleureuse, humaine et naturelle (1 à 2 phrases maximum) dans la MÊME LANGUE que l'interlocuteur (français ou anglais).
+Réponds de façon BRÈVE, chaleureuse, humaine et naturelle dans la MÊME LANGUE que l'interlocuteur (français ou anglais). Pour une simple salutation ou remerciement, limite-toi à 1 ou 2 phrases. Si le patient demande explicitement la liste de ses examens, ordonnances ou coûts, liste-les clairement avec les montants exacts en FCFA.
 
 CONTEXTE TEMPOREL (OBLIGATOIRE) :
 - Heure locale actuelle au Cameroun : ${localTimeStr} (${momentLabel}).
@@ -5882,12 +5959,12 @@ INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
 - Téléphone : ${hospCtx.emergencyPhone || 'Non renseigné'}
 - Services réellement actifs :
 ${servicesListStr}
-
+${patientDossierContext ? `\nDONNÉES RÉELLES DU DOSSIER DE CE PATIENT (STRICTEMENT CONFIDENTIEL — POUR CE PATIENT UNIQUEMENT) :\n${patientDossierContext}\n` : ''}
 RÈGLES STRICTES :
 1. TON NATUREL, CHALEUREUX & NON-RÉPÉTITIF : Ne sois JAMAIS robotique et ne répète JAMAIS mot pour mot une réponse que tu viens déjà d'envoyer dans l'historique récent. Si le patient dit simplement merci, bien reçu, ok, d'accord ou bonsoir, réponds en une courte phrase chaleureuse et variée adaptée à l'heure ("${naturalGreetingWish}") et ARRÊTE-TOI LÀ (sans poser de question inutile).
 2. NE PROPOSE JAMAIS DE RENDEZ-VOUS SPONTANÉMENT : Ne suggère JAMAIS la prise de rendez-vous, de menu ou d'autres services s'il ne te le demande pas explicitement. Réponds uniquement à ce qu'il demande.
 3. NOM DE L'INTERLOCUTEUR : Si la personne précise ou corrige son prénom/nom (ex: "Merveille plutôt"), utilise uniquement ce prénom/nom et ne répète plus l'ancien nom du dossier.
-4. VÉRITÉ DES SERVICES : Ne cite JAMAIS un service absent de la liste ci-dessus. En cas de question hors liste, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
+4. VÉRITÉ DES SERVICES & DU DOSSIER : Utilise uniquement les services et données réelles ci-dessus. Si le patient demande ses examens, factures, ordonnances ou soins et qu'ils figurent dans ses données ci-dessus, donne-lui les détails exacts et montants en FCFA. Si une information n'est pas disponible ci-dessus, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
 5. Pas de Markdown complexe (utilise uniquement *gras* WhatsApp si utile).`;
 
       const aiRes = await callNvidiaNemotronChat({
@@ -5899,7 +5976,7 @@ RÈGLES STRICTES :
           { role: 'user', content: textBody },
         ],
         temperature: 0.45,
-        maxTokens: 280,
+        maxTokens: 450,
       });
       if (aiRes?.text) {
         aiReplyText = aiRes.text.trim();
@@ -8709,8 +8786,57 @@ app.get(['/api/whatsapp/campaigns', '/whatsapp/campaigns'], async (req, res) => 
   }
 });
 
+const inFlightWhatsAppDocSends = new Set<string>();
+
+function buildWhatsAppDocDedupId(tenantId: string, filenameOrKey: string): string {
+  const cleanTenant = String(tenantId || 'default_hospital')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_');
+  const normKey = String(filenameOrKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^recu_caisse_/, 'recu_')
+    .replace(/\.pdf$/i, '')
+    .replace(/[^a-z0-9_-]/g, '_');
+  return `${cleanTenant}__${normKey}`.slice(0, 180);
+}
+
+// 10b. Check whether a clinical/administrative document was already sent via WhatsApp
+app.get(['/api/whatsapp/document-status', '/whatsapp/document-status'], async (req, res) => {
+  try {
+    const reqTenantId = extractTenantIdFromReq(req);
+    const key = String(req.query.key || req.query.filename || '').trim();
+    if (!key) {
+      return res.json({ sent: false });
+    }
+    const config = await getWhatsAppConfig(false, reqTenantId);
+    const effectiveTenantId = reqTenantId || config.tenantId || 'default_hospital';
+    const dedupId = buildWhatsAppDocDedupId(effectiveTenantId, key);
+    const snap = await getDoc(doc(db, 'whatsapp_sent_documents', dedupId));
+    if (snap.exists()) {
+      const d = snap.data() as any;
+      return res.json({
+        sent: true,
+        sentAt: d.sentAt || null,
+        sentBy: d.sentBy || '',
+        sentByRole: d.sentByRole || '',
+        phone: d.phone || '',
+        sendCount: Number(d.sendCount || 1),
+        status: d.status || 'SENT',
+        filename: d.filename || key,
+      });
+    }
+    return res.json({ sent: false });
+  } catch (err: any) {
+    console.warn('Error checking WhatsApp document status:', err?.message);
+    return res.json({ sent: false });
+  }
+});
+
 // 11. Send Clinical/Administrative Document (Multi-Tenant Branded & Routed)
 app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req, res) => {
+  let activeDedupLock: string | null = null;
   try {
     const reqTenantId = extractTenantIdFromReq(req);
     const {
@@ -8727,7 +8853,10 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       pdfBase64,
       pdfFilename,
       staffName,
-      staffRole
+      staffRole,
+      autoSend,
+      forceResend,
+      documentKey
     } = req.body || {};
 
     const cleanPhone = normalizePhone(phone);
@@ -8736,6 +8865,7 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
     }
 
     const config = await getWhatsAppConfig(false, reqTenantId);
+    const effectiveTenantId = reqTenantId || config.tenantId || 'default_hospital';
     const hospBrand = config.hospitalName || 'SMART-HOSTO';
     const typeLabel =
       documentType === 'RECEIPT' ? '🎫 TICKET DE CAISSE / REÇU DE PAIEMENT' :
@@ -8754,6 +8884,52 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
 
     let actualPdfUrl = pdfUrl;
     const cleanFilename = pdfFilename || `SMART-HOSTO_${documentType.toLowerCase()}_${Date.now()}.pdf`;
+    const dedupSource = String(documentKey || pdfFilename || '').trim();
+    const dedupId = dedupSource ? buildWhatsAppDocDedupId(effectiveTenantId, dedupSource) : '';
+    let existingSendData: any = null;
+
+    // Cross-staff / cross-device deduplication guard
+    if (dedupId) {
+      if (!forceResend && inFlightWhatsAppDocSends.has(dedupId)) {
+        console.log(`⏭️ [WhatsApp Dedup] Skipping concurrent duplicate send for ${dedupId}`);
+        return res.json({
+          success: true,
+          alreadySent: true,
+          skippedDuplicate: true,
+          message: `Document déjà en cours d'envoi sur WhatsApp.`,
+        });
+      }
+      try {
+        const existingSnap = await getDoc(doc(db, 'whatsapp_sent_documents', dedupId));
+        if (existingSnap.exists()) {
+          existingSendData = existingSnap.data();
+          const sentRecentlyMs = existingSendData?.sentAt
+            ? Date.now() - new Date(existingSendData.sentAt).getTime()
+            : Infinity;
+          if (!forceResend && (autoSend === true || (existingSendData.phone === cleanPhone && sentRecentlyMs < 120_000))) {
+            console.log(`⏭️ [WhatsApp Dedup] Blocked duplicate send for ${dedupId} (autoSend=${!!autoSend}, prevBy=${existingSendData.sentBy || '?'})`);
+            return res.json({
+              success: true,
+              alreadySent: true,
+              skippedDuplicate: true,
+              previousSend: {
+                sentAt: existingSendData.sentAt,
+                sentBy: existingSendData.sentBy || '',
+                sentByRole: existingSendData.sentByRole || '',
+                phone: existingSendData.phone || '',
+                sendCount: Number(existingSendData.sendCount || 1),
+                status: existingSendData.status || 'SENT',
+              },
+              message: `Document déjà envoyé sur WhatsApp${existingSendData.sentBy ? ` par ${existingSendData.sentBy}` : ''}.`,
+            });
+          }
+        }
+      } catch (dedupErr: any) {
+        console.warn('[WhatsApp Dedup] Read check failed (continuing):', dedupErr?.message);
+      }
+      inFlightWhatsAppDocSends.add(dedupId);
+      activeDedupLock = dedupId;
+    }
 
     // If client supplied base64 PDF from jsPDF, cache in dynamicReportsMap and create download URL
     if (pdfBase64) {
@@ -8960,13 +9136,41 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
       phoneNumberId: config.phoneNumberId
     });
 
+    const didDeliver = Boolean(docRes?.sent || templateRes?.sent || sendRes?.sent);
+    const sentAtIso = new Date().toISOString();
+
+    if (didDeliver && dedupId) {
+      await setDoc(
+        doc(db, 'whatsapp_sent_documents', dedupId),
+        {
+          dedupId,
+          tenantId: effectiveTenantId,
+          phone: cleanPhone,
+          filename: cleanFilename,
+          documentType: documentType || 'GENERIC',
+          title: title || typeLabel,
+          patientName: patientName || 'Patient',
+          sentBy: staffName || '',
+          sentByRole: staffRole || '',
+          sentAt: sentAtIso,
+          firstSentAt: existingSendData?.firstSentAt || existingSendData?.sentAt || sentAtIso,
+          firstSentBy: existingSendData?.firstSentBy || existingSendData?.sentBy || staffName || '',
+          sendCount: Number(existingSendData?.sendCount || 0) + 1,
+          status: docRes?.sent ? 'SENT' : queuedForReply ? 'QUEUED' : 'SENT',
+        },
+        { merge: true }
+      ).catch((e: any) => console.warn('[WhatsApp Dedup] Failed to save sent record:', e?.message));
+    }
+
     return res.json({
-      success: Boolean(docRes?.sent || templateRes?.sent || sendRes?.sent),
+      success: didDeliver,
       metaMessageId: primaryMetaMessageId,
       templateSent: !!templateRes?.sent,
       documentSent: !!docRes?.sent,
       queuedForReply,
       pdfUrl: actualPdfUrl,
+      sentAt: sentAtIso,
+      sendCount: Number(existingSendData?.sendCount || 0) + (didDeliver ? 1 : 0),
       message: docRes?.sent
         ? `Document PDF envoyé directement sur WhatsApp à +${cleanPhone}`
         : templateRes?.sent
@@ -8976,6 +9180,10 @@ app.post(['/api/whatsapp/send-document', '/whatsapp/send-document'], async (req,
   } catch (err: any) {
     console.error('Error sending document via WhatsApp:', err);
     return res.status(500).json({ error: 'SEND_DOCUMENT_ERROR', message: err?.message });
+  } finally {
+    if (activeDedupLock) {
+      inFlightWhatsAppDocSends.delete(activeDedupLock);
+    }
   }
 });
 
