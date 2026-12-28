@@ -32,6 +32,8 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
 }) => {
   const [dischargeReason, setDischargeReason] = useState<'Retour à domicile' | 'Transfert externe' | 'Sortie contre avis médical' | 'Décès' | 'Autre'>('Retour à domicile');
   const [dischargeNotes, setDischargeNotes] = useState('');
+  const [stayBillingMode, setStayBillingMode] = useState<'OBSERVATION' | 'FULL_DAY'>('OBSERVATION');
+  const [observationAmount, setObservationAmount] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -54,21 +56,33 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
     return `${days} jour${days > 1 ? 's' : ''}${hours > 0 ? `, ${hours} heure${hours > 1 ? 's' : ''}` : ''}`;
   };
 
-  const getDaysStayed = () => {
-    if (!bed.admissionDate) return 1;
+  const getStayHours = (): number => {
+    if (!bed.admissionDate) return 0;
     const admDateTimeStr = `${bed.admissionDate}T${bed.admissionTime || '00:00'}:00`;
     const admTime = new Date(admDateTimeStr).getTime();
-    if (isNaN(admTime)) return 1;
-    const diffHours = Math.max(1, (Date.now() - admTime) / (1000 * 60 * 60));
+    if (isNaN(admTime)) return 0;
+    return Math.max(0, (Date.now() - admTime) / (1000 * 60 * 60));
+  };
+
+  const getDaysStayed = () => {
+    const diffHours = Math.max(1, getStayHours());
     return Math.max(1, Math.ceil(diffHours / 24));
   };
 
+  const stayHours = getStayHours();
+  const isLessThanOneDay = stayHours < 24;
   const dailyRate = Number(bed.dailyRate ?? bed.tarifJournalier ?? 15000);
   const daysStayed = getDaysStayed();
-  const estimatedBedCost = daysStayed * dailyRate;
+  const isObservationBilling = isLessThanOneDay && stayBillingMode === 'OBSERVATION';
+  const parsedObservationCost = Math.max(0, parseFloat(observationAmount) || 0);
+  const estimatedBedCost = isObservationBilling ? parsedObservationCost : daysStayed * dailyRate;
 
   const handleConfirmDischarge = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isObservationBilling && observationAmount.trim() === '') {
+      setErrorMsg("Veuillez saisir le montant de l'observation (ou 0 si exonéré), ou choisissez « Facturer 1 Journée Complète ».");
+      return;
+    }
     setIsSubmitting(true);
     setErrorMsg(null);
 
@@ -98,6 +112,7 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
             dischargeReason,
             dischargeNotes: dischargeNotes.trim() || undefined,
             duration,
+            stayBillingType: isObservationBilling ? 'OBSERVATION' : 'FULL_DAY',
             lastUpdated: now.toISOString()
           }));
         }
@@ -140,13 +155,16 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
 
         const remainingBedCost = Math.max(0, estimatedBedCost - alreadyPaidStay);
         if (remainingBedCost > 0 && !hasPendingStayInvoice) {
+          const baseStayLabel = isObservationBilling
+            ? `Mise en Observation (${getStayDuration()}) : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name}`
+            : `Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA)`;
           billingItems.push({
             id: `ITEM-BED-${bed.id}`,
             name: alreadyPaidStay > 0
-              ? `Complément Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA - ${alreadyPaidStay.toLocaleString()} FCFA déjà réglés)`
-              : `Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA)`,
-            quantity: alreadyPaidStay > 0 ? 1 : daysStayed,
-            unitPrice: alreadyPaidStay > 0 ? remainingBedCost : dailyRate,
+              ? `Complément ${baseStayLabel} (- ${alreadyPaidStay.toLocaleString()} FCFA déjà réglés)`
+              : baseStayLabel,
+            quantity: isObservationBilling || alreadyPaidStay > 0 ? 1 : daysStayed,
+            unitPrice: isObservationBilling || alreadyPaidStay > 0 ? remainingBedCost : dailyRate,
             totalPrice: remainingBedCost,
             practitionerId: currentUser?.id || '',
             practitionerName: currentUser?.name || 'Hospitalisation'
@@ -355,18 +373,71 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
             </div>
           )}
 
-          {/* Facturation Automatique du Séjour */}
-          <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-wider text-indigo-600">Facturation Automatique Lit</p>
-              <p className="text-xs font-bold text-slate-700 mt-0.5">
-                {daysStayed} jour{daysStayed > 1 ? 's' : ''} × {dailyRate.toLocaleString()} FCFA / jour
-              </p>
+          {/* Facturation Automatique du Séjour ou Mise en Observation (< 24h) */}
+          <div className={`p-4 border rounded-2xl space-y-3 ${isLessThanOneDay ? 'bg-amber-50/70 border-amber-200' : 'bg-indigo-50/70 border-indigo-200'}`}>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className={`text-[10px] font-black uppercase tracking-wider ${isLessThanOneDay ? 'text-amber-700' : 'text-indigo-600'}`}>
+                  {isLessThanOneDay ? `⏱️ Séjour < 24h (${getStayDuration()}) — Observation` : 'Facturation Automatique Lit'}
+                </p>
+                <p className="text-xs font-bold text-slate-700 mt-0.5">
+                  {isObservationBilling
+                    ? 'Tarification personnalisée (Mise en observation)'
+                    : `${daysStayed} jour${daysStayed > 1 ? 's' : ''} × ${dailyRate.toLocaleString()} FCFA / jour`}
+                </p>
+              </div>
+              <div className="text-right">
+                <span className={`text-base font-black tabular-nums ${isLessThanOneDay ? 'text-amber-800' : 'text-indigo-700'}`}>
+                  {estimatedBedCost.toLocaleString()} FCFA
+                </span>
+                <p className="text-[10px] text-slate-500 font-medium">+ impayés Labo/Pharma</p>
+              </div>
             </div>
-            <div className="text-right">
-              <span className="text-base font-black text-indigo-700 tabular-nums">{estimatedBedCost.toLocaleString()} FCFA</span>
-              <p className="text-[10px] text-slate-500 font-medium">+ impayés Labo/Pharma</p>
-            </div>
+
+            {isLessThanOneDay && (
+              <div className="space-y-2.5 pt-2 border-t border-amber-200/70">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStayBillingMode('OBSERVATION')}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
+                      stayBillingMode === 'OBSERVATION'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-white text-amber-900 border-amber-200 hover:bg-amber-50'
+                    }`}
+                  >
+                    🩺 Observation (Montant libre)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStayBillingMode('FULL_DAY')}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
+                      stayBillingMode === 'FULL_DAY'
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    🛏️ Journée Complète ({dailyRate.toLocaleString()} F)
+                  </button>
+                </div>
+
+                {stayBillingMode === 'OBSERVATION' && (
+                  <div>
+                    <label className="text-[10px] font-black uppercase tracking-wider text-amber-900 block mb-1">
+                      Montant à facturer pour l&apos;observation (FCFA)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={observationAmount}
+                      onChange={(e) => setObservationAmount(e.target.value)}
+                      placeholder={`Ex: 1500 (ou 0 si gratuit • Tarif jour: ${dailyRate.toLocaleString()} F)`}
+                      className="w-full px-3.5 py-2.5 bg-white border border-amber-300 rounded-xl text-sm font-black text-slate-900 outline-none focus:border-amber-600 font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Patient and Bed Summary */}
