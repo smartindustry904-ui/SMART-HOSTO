@@ -1973,9 +1973,32 @@ const Consultation: React.FC<ConsultationProps> = ({
       }
 
       // 3b. Route any untransmitted Soins Infirmiers (e.g. segmented from Catalogue Protocoles) to nursing_acts & Caisse
-      const untransmittedSoins = Array.isArray(compilationData.soinsDemandes)
+      let untransmittedSoins = Array.isArray(compilationData.soinsDemandes)
         ? compilationData.soinsDemandes.filter((s: any) => s && !s.isTransmitted)
         : [];
+      if (untransmittedSoins.length > 0 && activePatient.visite_id) {
+        try {
+          const existingSoinsSnap = await getDocs(
+            query(
+              collection(db, 'nursing_acts'),
+              where('patientId', '==', activePatient.id),
+              where('visite_id', '==', activePatient.visite_id)
+            )
+          );
+          const alreadySentNames = new Set(
+            existingSoinsSnap.docs
+              .map(d => d.data())
+              .filter(d => !d.isCancelled && !String(d.status || '').toUpperCase().includes('ANNUL'))
+              .map(d => String(d.actName || d.careName || d.name || d.actType || '').trim().toLowerCase())
+              .filter(Boolean)
+          );
+          untransmittedSoins = untransmittedSoins.filter(
+            (s: any) => !alreadySentNames.has(String(s.name || '').trim().toLowerCase())
+          );
+        } catch (err) {
+          console.warn('Could not check existing nursing_acts for deduplication:', err);
+        }
+      }
       if (untransmittedSoins.length > 0) {
         const grossSoins = untransmittedSoins.reduce(
           (sum: number, s: any) => sum + Number(s.price || 0) * Math.max(1, Number(s.quantity || 1)),
