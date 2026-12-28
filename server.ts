@@ -5818,11 +5818,11 @@ export async function handlePatientInteractiveBookingStep(
       ? `${existingPatient.firstName || ''} ${existingPatient.lastName || existingPatient.name || ''}`.trim()
       : contactName !== 'Personnel' ? contactName : '';
 
-    const isGreetingOrMenu =
+    const isExplicitMenuCmd =
       !lowerText ||
-      /^(bonjour|bonsoir|salut|hello|hi|hey|coucou|menu|accueil|start|aide|help)[!.\s]*$/i.test(lowerText);
+      /^(menu|accueil|start|aide|help|services)[!.\s]*$/i.test(lowerText);
 
-    if (isGreetingOrMenu) {
+    if (isExplicitMenuCmd) {
       const portalText =
         (displayName ? `${salutationWord} *${displayName}* !\n` : `${salutationWord} !\n`) +
         `Bienvenue sur l'Accueil numérique de *${hospCtx.hospitalName}*.\n\nPosez-moi vos questions sur nos services, horaires ou tarifs, ou utilisez les options ci-dessous :`;
@@ -5925,12 +5925,31 @@ export async function handlePatientInteractiveBookingStep(
     }
 
     const nvidiaKey = (config.nvidiaApiKey || process.env.NVIDIA_API_KEY || '').trim();
-    const recentLogs = memoryWhatsAppLogs.filter(l => phonesMatch(l.phone, cleanPhone));
+    let recentLogs = memoryWhatsAppLogs.filter(l => phonesMatch(l.phone, cleanPhone));
+    if (recentLogs.length < 4) {
+      try {
+        const logsSnap = await withFastTimeout(
+          getDocs(query(collection(db, 'whatsapp_logs'), where('phone', '==', cleanPhone))),
+          1500
+        ).catch(() => null);
+        if (logsSnap && !logsSnap.empty) {
+          const dbLogs = logsSnap.docs
+            .map(d => d.data())
+            .filter(d => !d.tenantId || !hospCtx.tenantId || d.tenantId === hospCtx.tenantId)
+            .sort((a: any, b: any) => String(a.createdAt || a.timestamp || '').localeCompare(String(b.createdAt || b.timestamp || '')));
+          if (dbLogs.length > recentLogs.length) {
+            recentLogs = dbLogs;
+          }
+        }
+      } catch {
+        // fallback silently to memoryWhatsAppLogs
+      }
+    }
     const recentMsgs = recentLogs
-      .slice(-6)
+      .slice(-8)
       .map(l => ({
         role: (l.direction === 'INBOUND' ? 'user' : 'assistant') as 'user' | 'assistant',
-        content: String(l.message || '').slice(0, 400),
+        content: String(l.message || '').slice(0, 450),
       }));
 
     // Avoid robotic double-replies when the user only sends closing emojis (🙏, 👍, etc.)
@@ -5938,7 +5957,8 @@ export async function handlePatientInteractiveBookingStep(
     const isEmojiOnlyAck = /^[\s🙏👍👌❤️💙💚🌸😊🙌🤝✨✅]+$/u.test(textBody.trim());
     if (isEmojiOnlyAck) {
       const lastOut = [...recentLogs].reverse().find(l => l.direction === 'OUTBOUND');
-      const lastOutMs = lastOut?.timestamp ? new Date(lastOut.timestamp).getTime() : 0;
+      const lastOutTs = lastOut?.timestamp || lastOut?.createdAt;
+      const lastOutMs = lastOutTs ? new Date(lastOutTs).getTime() : 0;
       if (lastOutMs && Date.now() - lastOutMs < 30 * 60 * 1000) {
         return true;
       }
@@ -5947,25 +5967,27 @@ export async function handlePatientInteractiveBookingStep(
     let aiReplyText = '';
     if (nvidiaKey) {
       const patientSysPrompt = `Tu es l'assistant d'accueil de "${hospCtx.hospitalName}" sur WhatsApp.
-Réponds de façon BRÈVE, chaleureuse, humaine et naturelle dans la MÊME LANGUE que l'interlocuteur (français ou anglais). Pour une simple salutation ou remerciement, limite-toi à 1 ou 2 phrases. Si le patient demande explicitement la liste de ses examens, ordonnances ou coûts, liste-les clairement avec les montants exacts en FCFA.
+Parle de manière naturelle, chaleureuse, humaine et fluide (comme un vrai chargé d'accueil bienveillant au Cameroun), dans la même langue que la personne (français ou anglais).
 
-CONTEXTE TEMPOREL (OBLIGATOIRE) :
-- Heure locale actuelle au Cameroun : ${localTimeStr} (${momentLabel}).
-- Salutation et formule de politesse à utiliser maintenant : "${salutationWord}" et "${naturalGreetingWish}".
+Repères du moment :
+- Il est actuellement ${localTimeStr} au Cameroun (${momentLabel}).
+- Utilise "${salutationWord}" et "${naturalGreetingWish}" quand c'est pertinent.
+${displayName ? `- Tu échanges avec : ${displayName}.` : ''}
 
-INFORMATIONS RÉELLES DE L'ÉTABLISSEMENT (NE JAMAIS INVENTER) :
-- Établissement : ${hospCtx.hospitalName}
-- Adresse : ${hospCtx.hospitalAddress}
+Établissement & services disponibles :
+- ${hospCtx.hospitalName} (${hospCtx.hospitalAddress})
 - Téléphone : ${hospCtx.emergencyPhone || 'Non renseigné'}
-- Services réellement actifs :
+- Services actifs :
 ${servicesListStr}
-${patientDossierContext ? `\nDONNÉES RÉELLES DU DOSSIER DE CE PATIENT (STRICTEMENT CONFIDENTIEL — POUR CE PATIENT UNIQUEMENT) :\n${patientDossierContext}\n` : ''}
-RÈGLES STRICTES :
-1. TON NATUREL, CHALEUREUX & NON-RÉPÉTITIF : Ne sois JAMAIS robotique et ne répète JAMAIS mot pour mot une réponse que tu viens déjà d'envoyer dans l'historique récent. Si le patient dit simplement merci, bien reçu, ok, d'accord ou bonsoir, réponds en une courte phrase chaleureuse et variée adaptée à l'heure ("${naturalGreetingWish}") et ARRÊTE-TOI LÀ (sans poser de question inutile).
-2. NE PROPOSE JAMAIS DE RENDEZ-VOUS SPONTANÉMENT : Ne suggère JAMAIS la prise de rendez-vous, de menu ou d'autres services s'il ne te le demande pas explicitement. Réponds uniquement à ce qu'il demande.
-3. NOM DE L'INTERLOCUTEUR : Si la personne précise ou corrige son prénom/nom (ex: "Merveille plutôt"), utilise uniquement ce prénom/nom et ne répète plus l'ancien nom du dossier.
-4. VÉRITÉ DES SERVICES & DU DOSSIER : Utilise uniquement les services et données réelles ci-dessus. Si le patient demande ses examens, factures, ordonnances ou soins et qu'ils figurent dans ses données ci-dessus, donne-lui les détails exacts et montants en FCFA. Si une information n'est pas disponible ci-dessus, invite poliment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
-5. Pas de Markdown complexe (utilise uniquement *gras* WhatsApp si utile).`;
+${patientDossierContext ? `\nDossier réel de ce patient (confidentiel, uniquement pour lui) :\n${patientDossierContext}\n` : ''}
+Comment répondre naturellement :
+- Sois concis mais humain : 1 à 2 phrases pour une salutation, un remerciement ou une confirmation simple (sans poser de question inutile à la fin), et détaille clairement avec les montants en FCFA si la personne demande la liste de ses examens, factures, ordonnances ou soins.
+- Regarde toujours l'historique récent : si un document PDF ("[DOCUMENT PDF ENVOYÉ: ...]") vient tout juste d'être envoyé juste au-dessus et que le patient dit "oui je souhaite recevoir", confirme-lui simplement avec chaleur que le document a bien été envoyé juste au-dessus.
+- Ne répète pas mot pour mot une formule déjà envoyée juste avant, et n'utilise pas de tournures robotiques ("Je vous écoute, de quoi s'agit-il ?").
+- Ne propose pas de prise de rendez-vous ni de menu si la personne ne le demande pas.
+- Si elle corrige son nom (ex: "Merveille plutôt"), retiens uniquement ce nom.
+- Appuie-toi uniquement sur les services et données réelles ci-dessus ; si une info précise manque, invite gentiment à appeler le ${hospCtx.emergencyPhone || 'standard'}.
+- Formatage WhatsApp léger uniquement (*gras* si utile).`;
 
       const aiRes = await callNvidiaNemotronChat({
         apiKey: nvidiaKey,
@@ -5975,7 +5997,7 @@ RÈGLES STRICTES :
           ...recentMsgs.filter(m => m.content && m.content !== textBody),
           { role: 'user', content: textBody },
         ],
-        temperature: 0.45,
+        temperature: 0.65,
         maxTokens: 450,
       });
       if (aiRes?.text) {
