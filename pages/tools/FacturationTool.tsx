@@ -72,7 +72,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
   const [lignes, setLignes] = useState<LigneFacturation[]>([]);
   const [montantRemis, setMontantRemis] = useState<string>('');
   const [modePaiement, setModePaiement] = useState<'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK' | 'OTHER'>('CASH');
-  const [useAvoir, setUseAvoir] = useState<boolean>(parametres.applicationAutoAvoir);
+  const [useAvoir, setUseAvoir] = useState<boolean>(Boolean(parametres?.applicationAutoAvoir));
   const [includeExistingDebt, setIncludeExistingDebt] = useState<boolean>(false);
   const [surplusAction, setSurplusAction] = useState<'AVANCE' | 'RENDRE'>('RENDRE');
   const [patientSearchQuery, setPatientSearchQuery] = useState('');
@@ -439,7 +439,8 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
     setIsProcessing(true);
     try {
 
-    const transactionId = parametres.technique.formatTransaction.replace('YYYYMMDD', new Date().toISOString().split('T')[0].replace(/-/g, '')).replace('XXXX', Math.floor(Math.random() * 10000).toString().padStart(4, '0'));
+    const txFormat = parametres?.technique?.formatTransaction || 'TX-CMM-YYYYMMDD-XXXX';
+    const transactionId = txFormat.replace('YYYYMMDD', new Date().toISOString().split('T')[0].replace(/-/g, '')).replace('XXXX', Math.floor(Math.random() * 10000).toString().padStart(4, '0'));
 
     const resolvedPatientName = formatPatientFullName(selectedPatientObj, patientSearchQuery || selectedPatientId);
     const linkedVisiteId = paymentRequests.find(p => verifiedPrIds.includes(p.id) && p.visite_id)?.visite_id || '';
@@ -501,7 +502,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
     }
 
     // 3. New Avoir (surplus)
-    if (avanceGeneree > 0 && parametres.avoirPatientAutorise) {
+    if (avanceGeneree > 0 && parametres?.avoirPatientAutorise !== false) {
       const newAvoir: AvoirPatient = {
         id: `AV-${Date.now()}`,
         patientId: selectedPatientId,
@@ -953,10 +954,10 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
               </div>
             </div>
             
-            {totalDetteEnCours > parametres.seuilDetteMax && (
+            {totalDetteEnCours > (parametres?.seuilDetteMax ?? 50000) && (
               <div className="mt-4 p-3 bg-rose-100 text-rose-700 rounded-lg text-xs font-bold flex items-start gap-2">
                 <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-                <p>Attention: Le seuil de dette autorisé ({parametres.seuilDetteMax} FCFA) est dépassé.</p>
+                <p>Attention: Le seuil de dette autorisé ({parametres?.seuilDetteMax ?? 50000} FCFA) est dépassé.</p>
               </div>
             )}
           </div>
