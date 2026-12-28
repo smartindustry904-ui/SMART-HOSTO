@@ -1914,12 +1914,40 @@ const Consultation: React.FC<ConsultationProps> = ({
       }
 
       // 3. Create the Laboratory Exam Request document in 'lab_requests' ONLY for selectively checked lab exams
-      const untransmittedExams = dispatchToLab
+      let untransmittedExams = dispatchToLab
         ? (compilationData.examensDemandes || []).filter((e: any, idx: number) => {
             if (e.isTransmitted || e.est_externe || e.isExternal) return false;
             return selectedClosureLabKeys.includes(getClosureKey(e, idx));
           })
         : [];
+      if (untransmittedExams.length > 0 && activePatient.visite_id) {
+        try {
+          const existingLabSnap = await getDocs(
+            query(
+              collection(db, 'lab_requests'),
+              where('patientId', '==', activePatient.id),
+              where('visite_id', '==', activePatient.visite_id)
+            )
+          );
+          const alreadySentExamNames = new Set<string>();
+          existingLabSnap.docs.forEach(d => {
+            const data = d.data();
+            const st = String(data.status || '').toUpperCase();
+            if (data.isCancelled || st.includes('ANNUL') || st === 'CANCELLED') return;
+            if (Array.isArray(data.exams)) {
+              data.exams.forEach((ex: any) => {
+                const n = String(ex?.name || '').trim().toLowerCase();
+                if (n) alreadySentExamNames.add(n);
+              });
+            }
+          });
+          untransmittedExams = untransmittedExams.filter(
+            (e: any) => !alreadySentExamNames.has(String(e.name || '').trim().toLowerCase())
+          );
+        } catch (err) {
+          console.warn('Could not check existing lab_requests for deduplication:', err);
+        }
+      }
       if (untransmittedExams.length > 0) {
         const labId = compilationData.labRequestId || `LAB-${activePatient.id}-${consultationId}`;
         const labDocRef = doc(db, 'lab_requests', labId);

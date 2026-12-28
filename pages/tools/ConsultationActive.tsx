@@ -1696,7 +1696,7 @@ Orientation: ${orientation}
     const unsentExams = examensDemandes.filter(e => !e.isTransmitted && !e.est_externe && !e.isExternal);
     if (unsentExams.length > 0) {
       try {
-        const uniqueExams = Array.from(
+        let uniqueExams = Array.from(
           unsentExams.reduce((map, e: any) => {
             const key = (e.name || '').trim().toLowerCase();
             if (key && !map.has(key)) map.set(key, e);
@@ -1704,6 +1704,37 @@ Orientation: ${orientation}
           }, new Map<string, any>()).values()
         );
 
+        // Deduplicate against already-transmitted lab_requests for this patient & visit
+        if (patient?.id && patient?.visite_id) {
+          try {
+            const existingLabSnap = await getDocs(
+              query(
+                collection(db, 'lab_requests'),
+                where('patientId', '==', patient.id),
+                where('visite_id', '==', patient.visite_id)
+              )
+            );
+            const alreadySentExamNames = new Set<string>();
+            existingLabSnap.docs.forEach(d => {
+              const data = d.data();
+              const st = String(data.status || '').toUpperCase();
+              if (data.isCancelled || st.includes('ANNUL') || st === 'CANCELLED') return;
+              if (Array.isArray(data.exams)) {
+                data.exams.forEach((ex: any) => {
+                  const n = String(ex?.name || '').trim().toLowerCase();
+                  if (n) alreadySentExamNames.add(n);
+                });
+              }
+            });
+            uniqueExams = uniqueExams.filter(
+              (e: any) => !alreadySentExamNames.has(String(e.name || '').trim().toLowerCase())
+            );
+          } catch (dedupErr) {
+            console.warn('Lab deduplication check failed, proceeding:', dedupErr);
+          }
+        }
+
+        if (uniqueExams.length > 0) {
         const labRequestId = `LAB-${Math.floor(Math.random() * 1000000)}`;
         const invoiceItems = uniqueExams.map((e: any, idx: number) => {
           const itemPrice = Number(e.price ?? 2500);
@@ -1782,6 +1813,10 @@ Orientation: ${orientation}
         setIsExamsTransmitted(true);
         setExamensDemandes(prev => prev.map(e => ({ ...e, isTransmitted: true, status: 'payé' as const })));
         transmittedCount++;
+        } else {
+          setIsExamsTransmitted(true);
+          setExamensDemandes(prev => prev.map(e => ({ ...e, isTransmitted: true })));
+        }
       } catch (err) {
         console.error("Auto exams transmit error:", err);
       }
