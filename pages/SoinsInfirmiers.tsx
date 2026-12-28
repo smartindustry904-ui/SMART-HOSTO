@@ -359,6 +359,41 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
     return triagedTodayList.filter(t => t.priority === 'urgent').length;
   }, [triagedTodayList]);
 
+  const isNursingActPaid = (act: any): boolean => {
+    if (!act) return false;
+    const pSt = String(act.paymentStatus || act.payment_status || '').toUpperCase();
+    if (act.isPaid === true || ['PAID', 'PAYE', 'PAYÉ', 'SOLDE', 'SOLDÉ'].includes(pSt)) {
+      return true;
+    }
+    if (!Array.isArray(paymentRequests) || paymentRequests.length === 0) return false;
+    const paidStatuses = new Set(['PAID', 'PAYE', 'PAYÉ', 'SOLDE', 'SOLDÉ', 'DELIVERED']);
+    if (act.paymentRequestId) {
+      const matchedPr = paymentRequests.find((p: any) => p.id === act.paymentRequestId);
+      if (matchedPr && paidStatuses.has(String(matchedPr.status || '').toUpperCase())) {
+        return true;
+      }
+    }
+    const actPid = String(act.patientId || '').trim();
+    const actDme = String(act.patientDme || '').trim();
+    const actLabel = String(act.actName || act.careName || act.actType || act.name || '').trim().toLowerCase();
+    return paymentRequests.some((p: any) => {
+      if (!paidStatuses.has(String(p.status || '').toUpperCase())) return false;
+      const pidMatch =
+        (actPid && p.patientId === actPid) ||
+        (actDme && p.patientId === actDme);
+      if (!pidMatch) return false;
+      if (act.visite_id && p.visite_id && act.visite_id === p.visite_id) {
+        const pType = String(p.type || '').toUpperCase();
+        if (pType.includes('SOIN') || pType.includes('INFIRM') || pType === 'HOSPITALISATION') return true;
+      }
+      if (!actLabel) return false;
+      return Array.isArray(p.items) && p.items.some((it: any) => {
+        const itName = String(it?.name || it?.libelle || '').toLowerCase();
+        return itName.includes(actLabel) || actLabel.includes(itName.replace(/^soin\s*infirmier\s*:\s*/i, '').trim());
+      });
+    });
+  };
+
   const hasExplicitSchedule = (act: any): boolean => {
     if (act?.scheduledAt && !isNaN(new Date(act.scheduledAt).getTime())) return true;
     const rawTime = String(act?.scheduledTime || '').trim();
@@ -2952,7 +2987,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
 
                             const prescriberLabel = act.prescriberName || act.requestedBy || act.doctorName || '';
                             const notePreview = act.instructions || act.notes || act.motif || '';
-                            const isPaidCard = act.isPaid || String(act.paymentStatus || '').toUpperCase() === 'PAID';
+                            const isPaidCard = isNursingActPaid(act);
                             const unitPCard = Number(act.unitPrice ?? act.price ?? 0);
 
                             return (
@@ -3301,7 +3336,7 @@ export const SoinsInfirmiers: React.FC<SoinsInfirmiersProps> = ({
         const schedStr = isExplicit
           ? `${dAct.scheduledTime || new Date(dAct.scheduledAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${dAct.scheduledDate ? ` (${dAct.scheduledDate})` : ''}`
           : 'Non planifié (à exécuter dès que possible)';
-        const isPaidFlag = dAct.isPaid || String(dAct.paymentStatus || '').toUpperCase() === 'PAID';
+        const isPaidFlag = isNursingActPaid(dAct);
         const unitP = Number(dAct.unitPrice ?? dAct.price ?? 0);
 
         return (

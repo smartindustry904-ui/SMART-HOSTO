@@ -554,6 +554,17 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
           cashier_name: user?.name || 'Caissier Principal',
           updatedAt: new Date().toISOString()
         });
+        try {
+          const actSnap = await getDocs(query(collection(db, 'nursing_acts'), where('paymentRequestId', '==', pr)));
+          actSnap.docs.forEach((aDoc) => {
+            batch.update(doc(db, 'nursing_acts', aDoc.id), {
+              isPaid: true,
+              paymentStatus: 'PAID',
+              payment_status: 'PAYE',
+              paidAt: new Date().toISOString(),
+            });
+          });
+        } catch {}
       }
     }
 
