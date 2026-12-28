@@ -405,12 +405,6 @@ export async function syncInpatientProRataBilling(params: {
   const dailyRate = Math.max(0, Number(record.dailyRate ?? record.tarifJournalier ?? 0));
   if (dailyRate <= 0) return null;
 
-  const admRef = record.admittedAt || record.admissionDate || record.createdAt;
-  const days = record.finalDaysLocked && record.lockedDays
-    ? Math.max(1, Number(record.lockedDays))
-    : calculateInpatientStayDays(admRef, endDate);
-
-  const totalAmount = days * dailyRate;
   const invoiceId = `HOSP-STAY-${record.id}`;
   const prRef = doc(db, 'payment_requests', invoiceId);
 
@@ -425,6 +419,28 @@ export async function syncInpatientProRataBilling(params: {
       // ignore read failure and proceed
     }
   }
+
+  // Never overwrite a stay that was explicitly billed/locked as Observation
+  if (record.stayBillingType === 'OBSERVATION' || currentDoc?.stayBillingType === 'OBSERVATION') {
+    const obsTotal = Math.max(0, Number(currentDoc?.totalAmount ?? 0));
+    const obsPaid = Math.max(0, Number(currentDoc?.amountPaid || 0));
+    return {
+      invoiceId,
+      days: Number(currentDoc?.stayDays || 1),
+      dailyRate,
+      totalAmount: obsTotal,
+      amountPaid: obsPaid,
+      remainingAmount: Math.max(0, obsTotal - obsPaid),
+      updated: false,
+    };
+  }
+
+  const admRef = record.admittedAt || record.admissionDate || record.createdAt;
+  const days = record.finalDaysLocked && record.lockedDays
+    ? Math.max(1, Number(record.lockedDays))
+    : calculateInpatientStayDays(admRef, endDate);
+
+  const totalAmount = days * dailyRate;
 
   const amountPaid = Math.max(0, Number(currentDoc?.amountPaid || 0));
   const remainingAmount = Math.max(0, totalAmount - amountPaid);

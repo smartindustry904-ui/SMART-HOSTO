@@ -101,8 +101,10 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
           where('status', '==', 'admitted')
         );
         const inpSnap = await getDocs(inpQuery);
+        let activeInpId = '';
         if (!inpSnap.empty) {
           const inpDoc = inpSnap.docs[0];
+          activeInpId = inpDoc.id;
           batch.update(doc(db, 'inpatient_records', inpDoc.id), sanitizeData({
             status: 'discharged',
             dischargeDate,
@@ -113,6 +115,8 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
             dischargeNotes: dischargeNotes.trim() || undefined,
             duration,
             stayBillingType: isObservationBilling ? 'OBSERVATION' : 'FULL_DAY',
+            finalDaysLocked: true,
+            lockedDays: isObservationBilling ? 1 : daysStayed,
             lastUpdated: now.toISOString()
           }));
         }
@@ -140,6 +144,8 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
         const visiteId = (bed as any).visite_id || '';
         let alreadyPaidStay = 0;
         let hasPendingStayInvoice = false;
+        let pendingStayDocId: string | null = null;
+        let pendingStayPaid = 0;
         existingPrSnap.docs.forEach(d => {
           const data = d.data();
           if (String(data.type || '').toUpperCase() !== 'HOSPITALISATION') return;
@@ -148,13 +154,45 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
           if (st === 'CANCELLED') return;
           const paid = Number(data.amountPaid || 0);
           if (paid > 0) alreadyPaidStay += paid;
-          if (st === 'PENDING' && d.id.startsWith('HOSP-STAY-')) {
+          const matchesActiveStay = activeInpId ? d.id === `HOSP-STAY-${activeInpId}` : d.id.startsWith('HOSP-STAY-');
+          if (st !== 'PAID' && matchesActiveStay) {
             hasPendingStayInvoice = true;
+            pendingStayDocId = d.id;
+            pendingStayPaid = paid;
           }
         });
 
         const remainingBedCost = Math.max(0, estimatedBedCost - alreadyPaidStay);
-        if (remainingBedCost > 0 && !hasPendingStayInvoice) {
+        if (hasPendingStayInvoice && pendingStayDocId) {
+          // Update the existing canonical HOSP-STAY-* invoice in Caisse so Observation / reduced amount is reflected immediately
+          const nextRemaining = Math.max(0, estimatedBedCost - pendingStayPaid);
+          const nextStatus = nextRemaining <= 0 ? (pendingStayPaid > 0 ? 'PAID' : 'CANCELLED') : (pendingStayPaid > 0 ? 'PARTIAL' : 'PENDING');
+          const roomMeta = [room?.name || bed.roomName || 'Chambre', bed.name].filter(Boolean).join(' - ');
+          const stayLabel = isObservationBilling
+            ? `Mise en Observation (${getStayDuration()}) — ${roomMeta}`
+            : `Frais d'hospitalisation (${daysStayed} jour${daysStayed > 1 ? 's' : ''} x ${dailyRate.toLocaleString('fr-FR')} CFA) — ${roomMeta}`;
+
+          batch.update(doc(db, 'payment_requests', pendingStayDocId), sanitizeData({
+            items: [
+              {
+                id: `hosp-stay-line-${pendingStayDocId.replace('HOSP-STAY-', '')}`,
+                name: stayLabel,
+                quantity: isObservationBilling ? 1 : daysStayed,
+                unitPrice: isObservationBilling ? estimatedBedCost : dailyRate,
+                totalPrice: estimatedBedCost,
+                status: nextRemaining <= 0 ? 'PAID' : 'PENDING',
+              },
+            ],
+            stayDays: isObservationBilling ? 1 : daysStayed,
+            totalAmount: estimatedBedCost,
+            remainingAmount: nextRemaining,
+            status: nextStatus,
+            stayBillingType: isObservationBilling ? 'OBSERVATION' : 'FULL_DAY',
+            finalDaysLocked: true,
+            lockedDays: isObservationBilling ? 1 : daysStayed,
+            updatedAt: now.toISOString(),
+          }));
+        } else if (remainingBedCost > 0 && !hasPendingStayInvoice) {
           const baseStayLabel = isObservationBilling
             ? `Mise en Observation (${getStayDuration()}) : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name}`
             : `Séjour Hospitalisation : ${room?.name || bed.roomName || 'Chambre'} - ${bed.name} (${daysStayed} j × ${dailyRate.toLocaleString()} FCFA)`;
