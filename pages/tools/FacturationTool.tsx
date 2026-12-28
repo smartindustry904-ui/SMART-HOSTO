@@ -311,15 +311,17 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
     // Credit lock enforcement: If debt is blocked, no partial payment/debt is permitted!
     if (isCreditBlocked) return false;
 
-    // Paiement partiel
-    if (!parametres.paiementPartielAutorise) return false;
-    if (!parametres.detteAutorisee) return false;
+    // Paiement partiel (only block if explicitly disabled with === false)
+    if (parametres.paiementPartielAutorise === false) return false;
+    if (parametres.detteAutorisee === false) return false;
     
     // Vérification seuil dette (si on n'inclut pas la dette déjà existante, elle compte quand même dans le total)
     const nouvelleDetteTotale = (includeExistingDebt ? 0 : totalDetteEnCours) + resteAPayer;
-    if (nouvelleDetteTotale > parametres.seuilDetteMax) {
-      // Seuls certains rôles peuvent autoriser le dépassement
-      const hasPermission = parametres.permissions.autoriserDette.includes(user.role);
+    const maxDebt = Number(parametres.seuilDetteMax ?? 50000);
+    if (nouvelleDetteTotale > maxDebt) {
+      const rUpper = String(user?.role || '').toUpperCase();
+      const isAdminRole = rUpper === 'ADMIN' || rUpper === 'SUPER_ADMIN' || rUpper === 'ADMINISTRATEUR';
+      const hasPermission = isAdminRole || (parametres.permissions?.autoriserDette || []).includes(user.role);
       if (!hasPermission) return false;
     }
     
@@ -1086,6 +1088,13 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
                 <div className="p-3 bg-rose-950/90 border border-rose-500 rounded-xl flex items-center gap-2.5 text-rose-200 text-xs font-bold animate-in fade-in">
                   <Lock size={16} className="text-rose-400 shrink-0" />
                   <span>🔒 Crédit Bloqué (Comptabilité) : Ce patient n'est pas autorisé à différer son paiement. Le montant net doit être encaissé en totalité.</span>
+                </div>
+              )}
+
+              {!isCreditBlocked && resteAPayer > 0 && !canValidate && activeSession && (
+                <div className="p-3 bg-amber-950/80 border border-amber-500/60 rounded-xl flex items-center gap-2.5 text-amber-200 text-xs font-bold animate-in fade-in">
+                  <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+                  <span>⚠️ Paiement partiel / dette non autorisé pour ce profil ou plafond dépassé. Saisissez le montant exact ({netAPayer.toLocaleString()} FCFA).</span>
                 </div>
               )}
             </div>
