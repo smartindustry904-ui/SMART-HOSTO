@@ -71,6 +71,7 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
   const [lignes, setLignes] = useState<LigneFacturation[]>([]);
   const [montantRemis, setMontantRemis] = useState<string>('');
+  const [hasEditedMontantRemis, setHasEditedMontantRemis] = useState<boolean>(false);
   const [modePaiement, setModePaiement] = useState<'CASH' | 'CARD' | 'MOBILE_MONEY' | 'TRANSFER' | 'CHECK' | 'OTHER'>('CASH');
   const [useAvoir, setUseAvoir] = useState<boolean>(Boolean(parametres?.applicationAutoAvoir));
   const [includeExistingDebt, setIncludeExistingDebt] = useState<boolean>(false);
@@ -290,6 +291,16 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
   
   const montantAvoirApplique = useAvoir ? Math.min(totalFactureGlobal, totalAvoirDispo) : 0;
   const netAPayer = Math.max(0, totalFactureGlobal - montantAvoirApplique);
+
+  useEffect(() => {
+    setHasEditedMontantRemis(false);
+  }, [selectedPatientId]);
+
+  useEffect(() => {
+    if (!hasEditedMontantRemis) {
+      setMontantRemis(netAPayer > 0 ? String(netAPayer) : '');
+    }
+  }, [netAPayer, hasEditedMontantRemis]);
   
   const remis = Number(montantRemis) || 0;
   const resteAPayer = Math.max(0, netAPayer - remis);
@@ -1014,7 +1025,10 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
                   <input 
                     type="number" 
                     value={montantRemis}
-                    onChange={(e) => setMontantRemis(e.target.value)}
+                    onChange={(e) => {
+                      setHasEditedMontantRemis(true);
+                      setMontantRemis(e.target.value);
+                    }}
                     className="w-full pl-4 pr-16 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-black text-lg focus:border-blue-500 outline-none font-mono"
                     placeholder="0"
                   />
@@ -1024,7 +1038,10 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     <button
                       type="button"
-                      onClick={() => setMontantRemis(String(netAPayer))}
+                      onClick={() => {
+                        setHasEditedMontantRemis(false);
+                        setMontantRemis(String(netAPayer));
+                      }}
                       className="px-2 py-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-blue-400 rounded-lg border border-slate-700 transition-colors"
                     >
                       Exact
@@ -1033,7 +1050,10 @@ export const FacturationTool: React.FC<FacturationToolProps> = ({
                       <button
                         key={val}
                         type="button"
-                        onClick={() => setMontantRemis(String(val))}
+                        onClick={() => {
+                          setHasEditedMontantRemis(true);
+                          setMontantRemis(String(val));
+                        }}
                         className="px-2 py-1 text-[10px] font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700/60 transition-colors font-mono"
                       >
                         {val.toLocaleString()} F
