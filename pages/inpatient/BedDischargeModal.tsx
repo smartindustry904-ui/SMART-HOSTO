@@ -341,10 +341,10 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-xl rounded-[32px] shadow-2xl border border-slate-200 overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
+      <div className="bg-white w-full max-w-xl max-h-[92vh] rounded-[32px] shadow-2xl border border-slate-200 overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="p-6 sm:p-8 border-b border-slate-100 flex items-center justify-between bg-rose-50/50">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between bg-rose-50/50 shrink-0">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-rose-600 text-white rounded-2xl flex items-center justify-center shadow-md shadow-rose-500/20">
               <LogOut size={24} />
@@ -365,7 +365,7 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
         </div>
 
         {/* Content */}
-        <form onSubmit={handleConfirmDischarge} className="p-6 sm:p-8 space-y-6">
+        <form onSubmit={handleConfirmDischarge} className="p-5 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto">
           {errorMsg && (
             <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl flex items-center gap-3 text-sm font-bold animate-in fade-in">
               <AlertTriangle size={20} className="shrink-0 text-rose-500" />
