@@ -2664,14 +2664,17 @@ const Consultation: React.FC<ConsultationProps> = ({
         lastUpdated: nowIso
       });
 
-      // 2. Update patient status
+      // 2. Update patient status (use set+merge so missing patients/{id} doc never aborts the batch)
       const patientRef = doc(db, 'patients', activePatient.id);
-      batch.update(patientRef, {
+      batch.set(patientRef, sanitizeData(stampTenantData({
+        id: activePatient.id,
+        firstName: activePatient.firstName || '',
+        lastName: activePatient.lastName || '',
         hospitalizationStatus: 'en_cours',
         admittedBedId: directAdmissionForm.bedId,
         admittedBedName: selectedBedObj?.name || '',
         lastUpdated: nowIso
-      });
+      }, user, establishment)), { merge: true });
 
       // 3. Create inpatient record with locked daily rate & room tier
       const inpatientId = `INP-${Math.floor(Math.random() * 1000000)}`;

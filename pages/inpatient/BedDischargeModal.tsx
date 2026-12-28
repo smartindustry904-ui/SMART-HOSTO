@@ -123,14 +123,14 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
 
         // 2. Update patient document in patients
         const patientRef = doc(db, 'patients', bed.patientId);
-        batch.update(patientRef, sanitizeData({
+        batch.set(patientRef, sanitizeData({
           hospitalizationStatus: 'sorti',
           status: 'sorti',
           admittedBedId: null,
           admittedBedName: null,
           dischargeDate,
           lastUpdated: now.toISOString()
-        }));
+        }), { merge: true });
 
         // 2b. Automated Hospitalisation Billing (Days Stayed × Bed Daily Rate minus already-paid stay fees + Unpaid Lab/Pharmacy)
         const billingItems: any[] = [];
