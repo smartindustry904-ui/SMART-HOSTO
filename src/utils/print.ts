@@ -60,14 +60,43 @@ export const printElementDirectly = (
     return;
   }
 
-  // Extract all stylesheets and style rules from parent document
+  // Extract all loaded CSS rules synchronously from document.styleSheets so Tailwind & custom classes
+  // are immediately available inside the offscreen iframe without waiting on <link> network fetches.
   let stylesHtml = '';
-  document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
-    // Exclude existing print modals styles to avoid recursive style collisions
-    if (!node.textContent?.includes('ticket-modal-backdrop')) {
-      stylesHtml += node.outerHTML + '\n';
-    }
-  });
+  try {
+    Array.from(document.styleSheets).forEach((sheet) => {
+      try {
+        const rules = sheet.cssRules;
+        if (rules && rules.length > 0) {
+          let cssText = '';
+          for (let i = 0; i < rules.length; i++) {
+            const ruleCss = rules[i].cssText;
+            if (!ruleCss.includes('ticket-modal-backdrop')) {
+              cssText += ruleCss + '\n';
+            }
+          }
+          if (cssText) {
+            stylesHtml += `<style>\n${cssText}</style>\n`;
+          }
+        }
+      } catch {
+        // Cross-origin stylesheet (e.g. Google Fonts) -> keep its <link> tag
+        if (sheet.href) {
+          stylesHtml += `<link rel="stylesheet" href="${sheet.href}">\n`;
+        }
+      }
+    });
+  } catch {
+    // Fallback to raw DOM nodes if document.styleSheets iteration fails
+  }
+
+  if (!stylesHtml) {
+    document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
+      if (!node.textContent?.includes('ticket-modal-backdrop')) {
+        stylesHtml += node.outerHTML + '\n';
+      }
+    });
+  }
 
   // Dedicated clean page rules (80mm thermal roll: 2mm page margin, 72mm printable content width)
   const thermalStyles = `
@@ -283,7 +312,8 @@ export const printElementDirectly = (
     if (iframe.parentNode) iframe.remove();
   };
 
-  const printTriggerTimeout = setTimeout(() => {
+  // Wait for any images (e.g. hospital logo) inside the iframe to finish loading (max 1500ms)
+  const triggerPrint = () => {
     try {
       const win = iframe.contentWindow;
       if (win) {
@@ -302,7 +332,32 @@ export const printElementDirectly = (
       // Safety fallback cleanup after 60s so Print Preview is never prematurely blanked
       setTimeout(cleanupFrame, 60000);
     }
-  }, 350);
+  };
+
+  let printed = false;
+  const printOnce = () => {
+    if (printed) return;
+    printed = true;
+    triggerPrint();
+  };
+
+  const imgs = Array.from(iframeDoc.images || []);
+  const pendingImgs = imgs.filter((img) => !img.complete);
+  if (pendingImgs.length > 0) {
+    let loaded = 0;
+    const onImgDone = () => {
+      loaded++;
+      if (loaded >= pendingImgs.length) {
+        setTimeout(printOnce, 120);
+      }
+    };
+    pendingImgs.forEach((img) => {
+      img.addEventListener('load', onImgDone, { once: true });
+      img.addEventListener('error', onImgDone, { once: true });
+    });
+  }
+
+  const printTriggerTimeout = setTimeout(printOnce, pendingImgs.length > 0 ? 1500 : 250);
 
   // Fallback cleanup if printTriggerTimeout fails
   iframe.onerror = () => {

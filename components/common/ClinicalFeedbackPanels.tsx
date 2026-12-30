@@ -16,6 +16,8 @@ import { db } from '../../src/firebase';
 import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
 import { isStatusTermine, isStatusPrelevementFait } from '../../src/utils/labStatus';
 import { printElementDirectly } from '../../src/utils/print';
+import { useHospitalBranding } from '../../src/utils/hospitalBranding';
+import { PrintableHeader } from './PrintableHeader';
 
 interface ClinicalFeedbackProps {
   patientIds: string[];
@@ -161,6 +163,7 @@ export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
   linkedRequest,
   onClose,
 }) => {
+  const branding = useHospitalBranding(undefined, result?.hospital_id || result?.clinicId || getActiveTenantId());
   if (!result) return null;
 
   const { examTitle, paramsList, conclusion } = extractLabResultNormalized(result);
@@ -213,6 +216,15 @@ export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
 
         {/* Printable Report Body */}
         <div id="lab-result-print-sheet" className="p-6 overflow-y-auto custom-scrollbar space-y-5 flex-1 bg-white">
+          <PrintableHeader
+            branding={branding}
+            variant="A4"
+            documentTitle="COMPTE-RENDU D'EXAMEN DE LABORATOIRE"
+            documentBadge="LABORATOIRE • CERTIFIÉ"
+            documentRef={result.id}
+            documentDate={fmtDateTime(validatedAt)}
+            compact
+          />
           {/* En-tête & Traçabilité */}
           <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
