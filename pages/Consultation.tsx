@@ -2660,7 +2660,8 @@ const Consultation: React.FC<ConsultationProps> = ({
     bedId: '',
     reason: '',
     priority: 'Normal' as 'Normal' | 'Urgent' | 'Critique',
-    service: 'Médecine Générale'
+    service: 'Médecine Générale',
+    stayType: 'HOSPITALISATION' as 'HOSPITALISATION' | 'OBSERVATION'
   });
 
   const handleConfirmDirectAdmission = async (e?: React.FormEvent) => {
@@ -2700,6 +2701,8 @@ const Consultation: React.FC<ConsultationProps> = ({
       const todayDate = nowIso.split('T')[0];
       const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
+      const isObservationStay = directAdmissionForm.stayType === 'OBSERVATION';
+
       // 1. Update bed status
       const bedRef = doc(db, 'beds', directAdmissionForm.bedId);
       batch.update(bedRef, {
@@ -2712,6 +2715,7 @@ const Consultation: React.FC<ConsultationProps> = ({
         admissionDoctor: user?.name || 'Docteur',
         admissionDoctorId: user?.id || '',
         admissionReason: directAdmissionForm.reason || activePatient.motif || '',
+        stayBillingType: isObservationStay ? 'OBSERVATION' : 'FULL_DAY',
         lastUpdated: nowIso
       });
 
@@ -2757,7 +2761,9 @@ const Consultation: React.FC<ConsultationProps> = ({
         doctorId: user?.id || '',
         reason: directAdmissionForm.reason || activePatient.motif || '',
         priority: directAdmissionForm.priority,
-        service: directAdmissionForm.service
+        service: directAdmissionForm.service,
+        stayBillingType: isObservationStay ? 'OBSERVATION' : 'FULL_DAY',
+        admissionType: directAdmissionForm.stayType
       };
       batch.set(inpRef, sanitizeData(stampTenantData(inpatientRecordPayload, user, establishment)));
 
@@ -2769,17 +2775,20 @@ const Consultation: React.FC<ConsultationProps> = ({
         date: new Date().toLocaleDateString('fr-FR'),
         time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         timestamp: new Date().toISOString(),
-        action: `Admission directe depuis consultation - Patient: ${activePatient.lastName} ${activePatient.firstName}`,
-        details: { inpatientId, bedId: directAdmissionForm.bedId, dailyRate: lockedDailyRate },
+        action: `${isObservationStay ? 'Mise en Observation' : 'Admission directe'} depuis consultation - Patient: ${activePatient.lastName} ${activePatient.firstName}`,
+        details: { inpatientId, bedId: directAdmissionForm.bedId, dailyRate: lockedDailyRate, stayType: directAdmissionForm.stayType },
         module: 'Consultation'
       });
 
-      // Immediately initialize Day 1 Pro-Rata Inpatient Billing line in Caisse folio
-      syncInpatientProRataBilling({
-        record: inpatientRecordPayload,
-        user,
-        establishment,
-      }).catch((err) => console.warn('Initial direct admission pro-rata billing sync error:', err));
+      // Only initialize Day 1 Pro-Rata Inpatient Billing for full hospitalisation;
+      // Observation fee is set at discharge when freeing the bed.
+      if (!isObservationStay) {
+        syncInpatientProRataBilling({
+          record: inpatientRecordPayload,
+          user,
+          establishment,
+        }).catch((err) => console.warn('Initial direct admission pro-rata billing sync error:', err));
+      }
 
       await batch.commit();
 
@@ -2825,7 +2834,8 @@ const Consultation: React.FC<ConsultationProps> = ({
     setDirectAdmissionForm(prev => ({
       ...prev,
       reason: data?.diagnosis || data?.motif || activePatient.motif || '',
-      service: activePatient.service || 'Médecine Générale'
+      service: activePatient.service || 'Médecine Générale',
+      stayType: 'HOSPITALISATION'
     }));
     setShowDirectAdmissionModal(true);
   };
@@ -3713,6 +3723,40 @@ const Consultation: React.FC<ConsultationProps> = ({
             <div className="p-8 max-h-[70vh] overflow-y-auto no-scrollbar">
               <div className="space-y-8">
                 {/* Fixed Context Info */}
+                <div className="space-y-2.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Type de Prise en Charge</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'HOSPITALISATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'HOSPITALISATION'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🛏️ Hospitalisation Complète</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'HOSPITALISATION' ? 'text-blue-100' : 'text-slate-500'}`}>
+                        Facturation au tarif journalier du lit dès l&apos;admission
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'OBSERVATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'OBSERVATION'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🩺 Mise en Observation</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'OBSERVATION' ? 'text-amber-100' : 'text-slate-500'}`}>
+                        Montant défini lors de la libération du lit
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-6">
                   <div className="space-y-1">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Patient (Lecture seule)</label>
@@ -3727,6 +3771,40 @@ const Consultation: React.FC<ConsultationProps> = ({
                       <Activity size={18} className="text-slate-400" />
                       <span className="font-black text-slate-600 uppercase tracking-tight">{user?.name || 'Dr. Sarr'}</span>
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Type de Prise en Charge</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'HOSPITALISATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'HOSPITALISATION'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🛏️ Hospitalisation Complète</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'HOSPITALISATION' ? 'text-blue-100' : 'text-slate-500'}`}>
+                        Facturation au tarif journalier du lit dès l&apos;admission
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'OBSERVATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'OBSERVATION'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🩺 Mise en Observation</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'OBSERVATION' ? 'text-amber-100' : 'text-slate-500'}`}>
+                        Montant défini lors de la libération du lit
+                      </p>
+                    </button>
                   </div>
                 </div>
 
@@ -3830,6 +3908,40 @@ const Consultation: React.FC<ConsultationProps> = ({
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Type de Prise en Charge</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'HOSPITALISATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'HOSPITALISATION'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🛏️ Hospitalisation Complète</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'HOSPITALISATION' ? 'text-blue-100' : 'text-slate-500'}`}>
+                        Facturation au tarif journalier du lit dès l&apos;admission
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectAdmissionForm({ ...directAdmissionForm, stayType: 'OBSERVATION' })}
+                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        directAdmissionForm.stayType === 'OBSERVATION'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black uppercase tracking-tight">🩺 Mise en Observation</div>
+                      <p className={`text-[10px] mt-0.5 font-semibold ${directAdmissionForm.stayType === 'OBSERVATION' ? 'text-amber-100' : 'text-slate-500'}`}>
+                        Montant défini lors de la libération du lit
+                      </p>
+                    </button>
                   </div>
                 </div>
 

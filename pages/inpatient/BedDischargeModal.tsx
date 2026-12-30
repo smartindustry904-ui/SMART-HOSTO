@@ -71,9 +71,11 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
 
   const stayHours = getStayHours();
   const isLessThanOneDay = stayHours < 24;
+  const isAdmittedAsObservation = (bed as any).stayBillingType === 'OBSERVATION';
+  const isObservationEligible = isAdmittedAsObservation || isLessThanOneDay;
   const dailyRate = Number(bed.dailyRate ?? bed.tarifJournalier ?? 15000);
   const daysStayed = getDaysStayed();
-  const isObservationBilling = isLessThanOneDay && stayBillingMode === 'OBSERVATION';
+  const isObservationBilling = isObservationEligible && stayBillingMode === 'OBSERVATION';
   const parsedObservationCost = Math.max(0, parseFloat(observationAmount) || 0);
   const estimatedBedCost = isObservationBilling ? parsedObservationCost : daysStayed * dailyRate;
 
@@ -355,6 +357,7 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
         admissionReason: null,
         admissionOrigin: null,
         priority: null,
+        stayBillingType: null,
         lastUpdated: now.toISOString()
       });
 
@@ -411,12 +414,16 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
             </div>
           )}
 
-          {/* Facturation Automatique du Séjour ou Mise en Observation (< 24h) */}
-          <div className={`p-4 border rounded-2xl space-y-3 ${isLessThanOneDay ? 'bg-amber-50/70 border-amber-200' : 'bg-indigo-50/70 border-indigo-200'}`}>
+          {/* Facturation Automatique du Séjour ou Mise en Observation */}
+          <div className={`p-4 border rounded-2xl space-y-3 ${isObservationEligible ? 'bg-amber-50/70 border-amber-200' : 'bg-indigo-50/70 border-indigo-200'}`}>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className={`text-[10px] font-black uppercase tracking-wider ${isLessThanOneDay ? 'text-amber-700' : 'text-indigo-600'}`}>
-                  {isLessThanOneDay ? `⏱️ Séjour < 24h (${getStayDuration()}) — Observation` : 'Facturation Automatique Lit'}
+                <p className={`text-[10px] font-black uppercase tracking-wider ${isObservationEligible ? 'text-amber-700' : 'text-indigo-600'}`}>
+                  {isAdmittedAsObservation
+                    ? `🩺 Admission en Observation (${getStayDuration()})`
+                    : isLessThanOneDay
+                    ? `⏱️ Séjour < 24h (${getStayDuration()}) — Observation`
+                    : 'Facturation Automatique Lit'}
                 </p>
                 <p className="text-xs font-bold text-slate-700 mt-0.5">
                   {isObservationBilling
@@ -425,14 +432,14 @@ export const BedDischargeModal: React.FC<BedDischargeModalProps> = ({
                 </p>
               </div>
               <div className="text-right">
-                <span className={`text-base font-black tabular-nums ${isLessThanOneDay ? 'text-amber-800' : 'text-indigo-700'}`}>
+                <span className={`text-base font-black tabular-nums ${isObservationEligible ? 'text-amber-800' : 'text-indigo-700'}`}>
                   {estimatedBedCost.toLocaleString()} FCFA
                 </span>
                 <p className="text-[10px] text-slate-500 font-medium">+ impayés Labo/Pharma</p>
               </div>
             </div>
 
-            {isLessThanOneDay && (
+            {isObservationEligible && (
               <div className="space-y-2.5 pt-2 border-t border-amber-200/70">
                 <div className="grid grid-cols-2 gap-2">
                   <button
