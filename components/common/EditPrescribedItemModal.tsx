@@ -71,45 +71,108 @@ export const EditPrescribedItemModal: React.FC<EditPrescribedItemModalProps> = (
       let updates: Record<string, any> = {};
 
       if (target.kind === 'SOIN') {
+        const qty = Math.max(1, Number(quantity) || 1);
+        const unitPrice = Math.max(0, Number(d.unitPrice ?? d.price ?? 0));
+        const newTotal = unitPrice * qty;
         updates = {
           actName: title.trim(),
           actType: title.trim(),
           frequency: dosageOrFreq.trim(),
           timing: dosageOrFreq.trim(),
-          durationDays: Math.max(1, Number(quantity) || 1),
+          durationDays: qty,
+          quantity: qty,
           instructions: notes.trim(),
           notes: notes.trim(),
+          ...(unitPrice > 0
+            ? {
+                _paymentRequestPatch: {
+                  totalAmount: newTotal,
+                  remainingAmount: newTotal,
+                  items: [
+                    {
+                      id: d.actId || d.id,
+                      name: `Soin Infirmier : ${title.trim()} (${qty}x)`,
+                      quantity: qty,
+                      unitPrice,
+                      totalPrice: newTotal,
+                    },
+                  ],
+                },
+              }
+            : {}),
         };
       } else if (target.kind === 'PHARMA') {
         const existingItems = Array.isArray(d.items) && d.items.length > 0 ? [...d.items] : [{}];
         const unitPrice = Number(existingItems[0]?.unitPrice ?? existingItems[0]?.price ?? 0);
         const qty = Math.max(1, Number(quantity) || 1);
+        const lineTotal = unitPrice > 0 ? unitPrice * qty : Number(existingItems[0]?.totalPrice ?? d.totalAmount ?? 0);
         existingItems[0] = {
           ...existingItems[0],
           name: title.trim(),
           quantity: qty,
           dosage: dosageOrFreq.trim(),
           posologie: dosageOrFreq.trim(),
+          ...(unitPrice > 0 ? { price: lineTotal, totalPrice: lineTotal } : {}),
         };
-        const newTotal = unitPrice > 0 ? unitPrice * qty : Number(d.totalAmount || 0);
+        const newTotal = existingItems.reduce((sum, it: any, i: number) => {
+          if (i === 0) return sum + lineTotal;
+          return sum + Number(it?.totalPrice ?? (Number(it?.unitPrice ?? it?.price ?? 0) * Number(it?.quantity ?? 1)));
+        }, 0);
         updates = {
           items: existingItems,
           dosage: dosageOrFreq.trim(),
           instructions: notes.trim(),
           notes: notes.trim(),
-          ...(newTotal > 0 ? { totalAmount: newTotal } : {}),
+          ...(newTotal > 0
+            ? {
+                totalAmount: newTotal,
+                _paymentRequestPatch: {
+                  items: existingItems.map((it: any, idx: number) => ({
+                    id: it.id || `item-rx-${d.id}-${idx}`,
+                    name: it.name,
+                    quantity: Number(it.quantity || 1),
+                    unitPrice: Number(it.unitPrice ?? it.price ?? 0),
+                    totalPrice: Number(it.totalPrice ?? (Number(it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1))),
+                  })),
+                  totalAmount: newTotal,
+                  remainingAmount: newTotal,
+                },
+              }
+            : {}),
         };
       } else {
         const examNames = title
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
+        const prevExams: any[] = Array.isArray(d.exams) ? d.exams : [];
+        const nextExams = examNames.map((name) => {
+          const matched = prevExams.find((ex: any) => String(ex?.name || '').trim().toLowerCase() === name.toLowerCase());
+          return matched ? { ...matched, name } : { name, price: Number(d.totalCost ?? d.totalAmount ?? 0) / Math.max(1, examNames.length) };
+        });
+        const newLabTotal = nextExams.reduce((sum, ex) => sum + Number(ex.price || 0), 0);
         updates = {
           examName: examNames[0] || title.trim(),
-          exams: examNames.map((name) => ({ name })),
+          exams: nextExams,
+          ...(newLabTotal > 0 ? { totalCost: newLabTotal, totalAmount: newLabTotal } : {}),
           urgent,
           notes: notes.trim(),
           instructions: notes.trim(),
+          ...(newLabTotal > 0
+            ? {
+                _paymentRequestPatch: {
+                  items: nextExams.map((ex: any, idx: number) => ({
+                    id: `item-exam-${d.id}-${idx}`,
+                    name: `Examen Lab : ${ex.name}`,
+                    quantity: 1,
+                    unitPrice: Number(ex.price || 0),
+                    totalPrice: Number(ex.price || 0),
+                  })),
+                  totalAmount: newLabTotal,
+                  remainingAmount: newLabTotal,
+                },
+              }
+            : {}),
         };
       }
 

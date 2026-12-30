@@ -17,6 +17,7 @@ import {
   Plus,
   Stethoscope,
   Syringe,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -396,9 +397,7 @@ export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProp
       const cs = String(lr.clinicalStatus || '').toLowerCase();
       const isCancelled = lr.isCancelled === true || st.includes('annul') || cs.includes('annul');
       const isDone = !isCancelled && (st.includes('termin') || st.includes('valid') || st.includes('publish') || cs.includes('termin') || cs.includes('publish') || resultsList.length > 0);
-      // Strict "Executed Only" Timeline: Lab exams must be TERMINE / published
-      if (!isDone) return;
-      const isInProgress = false;
+      const isInProgress = !isCancelled && !isDone && (st.includes('cours') || st.includes('prélèv') || st.includes('prelev') || cs.includes('cours'));
 
       items.push({
         id: `lab-${lr.id}`,
@@ -451,9 +450,7 @@ export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProp
           ['DISPENSED', 'DELIVERED', 'DÉLIVRÉ', 'SERVI'].includes(st) ||
           cs.includes('délivr') ||
           cs.includes('dispens'));
-      const isAwaitingDisp = false;
-      // Strict "Executed Only" Timeline: medications must be ADMINISTRÉ or DÉLIVRÉ
-      if (!isAdministered && !isDispensed) return;
+      const isAwaitingDisp = !isCancelled && !isAdministered && !isDispensed;
 
       const clinicalLabel = isCancelled
         ? 'Statut : Annulé'
@@ -740,29 +737,66 @@ export const InpatientTrackingDashboard: React.FC<InpatientTrackingDashboardProp
                             <Edit3 size={11} />
                             <span>Modifier</span>
                           </button>
+                          {!guard.isCancelled && !guard.isPaid && (
+                            <button
+                              type="button"
+                              disabled={cancellingId === item.id}
+                              onClick={async () => {
+                                if (!window.confirm(`Supprimer « ${item.title} » ? Les consommables/médicaments liés seront retournés en stock et la facturation Pharmacie/Caisse sera annulée.`)) {
+                                  return;
+                                }
+                                setCancellingId(item.id);
+                                try {
+                                  const res = await cancelPrescribedItemWithRefund({
+                                    kind: item.rawKind!,
+                                    docId: item.rawDoc.id,
+                                    item: item.rawDoc,
+                                    reason: 'Suppression en Hospitalisation',
+                                    paymentRequests,
+                                    user: currentUser,
+                                  });
+                                  window.dispatchEvent(
+                                    new CustomEvent('app-notification', {
+                                      detail: {
+                                        message: `✓ Élément supprimé${res.restoredCount > 0 ? ` • ${res.restoredCount} article(s) retourné(s) en stock` : ''}${res.cancelledPrCount > 0 ? ' • Facture Caisse mise à jour' : ''}.`,
+                                        type: 'success',
+                                      },
+                                    })
+                                  );
+                                } finally {
+                                  setCancellingId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-black transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 size={11} />
+                              <span>{cancellingId === item.id ? 'Suppression...' : 'Supprimer'}</span>
+                            </button>
+                          )}
                           {guard.canCancelForRefund && (
                             <button
                               type="button"
                               disabled={cancellingId === item.id}
                               onClick={async () => {
                                 const reason = window.prompt(
-                                  "Motif d'annulation (une alerte d'Avoir/Remboursement sera transmise à la Caisse) :",
+                                  "Motif d'annulation (une alerte d'Avoir/Remboursement sera transmise à la Caisse et le stock lié sera retourné) :",
                                   'Erreur de prescription'
                                 );
                                 if (reason === null) return;
                                 setCancellingId(item.id);
                                 try {
-                                  await cancelPrescribedItemWithRefund({
+                                  const res = await cancelPrescribedItemWithRefund({
                                     kind: item.rawKind!,
                                     docId: item.rawDoc.id,
                                     item: item.rawDoc,
                                     reason,
+                                    paymentRequests,
                                     user: currentUser,
                                   });
                                   window.dispatchEvent(
                                     new CustomEvent('app-notification', {
                                       detail: {
-                                        message: 'Élément annulé et notification Avoir transmise à la Caisse.',
+                                        message: `Élément annulé et notification Avoir transmise à la Caisse${res.restoredCount > 0 ? ` (${res.restoredCount} article(s) retourné(s) en stock)` : ''}.`,
                                         type: 'info',
                                       },
                                     })

@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRightLeft, BedDouble, Activity, Heart, Thermometer, 
   Stethoscope, Plus, CheckCircle2, Clock, Calendar, 
   User, AlertCircle, FileText, Check, Mic, Volume2, 
-  Printer, LogOut, ShieldAlert, Sparkles, Droplet, Eye, Beaker, Pill, Search, X, Loader2
+  Printer, LogOut, ShieldAlert, Sparkles, Droplet, Eye, Beaker, Pill, Search, X, Loader2, Edit3, Trash2, Ban
 } from 'lucide-react';
 import { db, sanitizeData } from '../../src/firebase';
 import { 
@@ -30,6 +30,11 @@ import {
   executeAtomicPatientTransfer,
   PatientLocationStage,
 } from '../../src/utils/patientAtomicity';
+import {
+  cancelPrescribedItemWithRefund,
+  evaluatePrescriptionGuardrails,
+} from '../../src/utils/prescriptionGuardrails';
+import { EditPrescribedItemModal } from '../../components/common/EditPrescribedItemModal';
 
 interface PatientBedWorkspaceProps {
   bed: Bed;
@@ -74,6 +79,8 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
   const [medDosage, setMedDosage] = useState('1 cp matin et soir');
   const [medQty, setMedQty] = useState('1');
   const [isSendingMed, setIsSendingMed] = useState(false);
+  const [editingNursingTask, setEditingNursingTask] = useState<any | null>(null);
+  const [cancellingNursingTaskId, setCancellingNursingTaskId] = useState<string | null>(null);
 
   // Inter-service atomic transfer menu & confirmation modal
   const [showTransferMenu, setShowTransferMenu] = useState(false);
@@ -1592,23 +1599,29 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
               <div className="divide-y divide-slate-100">
                 {patientNursingTasks.map((task: any) => {
                   const isDone = task.status === 'FAIT' || task.status === 'REALISE';
+                  const isCancelled = task.isCancelled === true || String(task.status || '').toUpperCase().includes('ANNUL');
+                  const guard = evaluatePrescriptionGuardrails(task, 'SOIN');
                   return (
                     <div key={task.id} className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-3">
                         <span className={`px-2.5 py-1 rounded-lg text-xs font-black font-mono ${
-                          isDone ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-600 text-white'
+                          isCancelled ? 'bg-rose-100 text-rose-800' : isDone ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-600 text-white'
                         }`}>
                           [{task.scheduledTime || '--:--'}]
                         </span>
                         <div>
-                          <p className="text-xs font-black text-slate-900">{task.actName || task.actType}</p>
+                          <p className={`text-xs font-black ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'}`}>{task.actName || task.actType}</p>
                           <p className="text-[10px] text-slate-500 font-bold">
                             {task.scheduledDate || ''} {task.unitPrice > 0 ? `• ${Number(task.unitPrice).toLocaleString()} FCFA` : ''}
                           </p>
                         </div>
                       </div>
-                      <div className="text-right">
-                        {isDone ? (
+                      <div className="flex items-center gap-2 flex-wrap justify-end">
+                        {isCancelled ? (
+                          <span className="inline-flex items-center gap-1 px-3 py-1 bg-rose-100 text-rose-700 rounded-xl text-[10px] font-black">
+                            Annulé
+                          </span>
+                        ) : isDone ? (
                           <span className="inline-flex items-center gap-1 px-3 py-1 bg-emerald-100 text-emerald-800 rounded-xl text-[10px] font-black">
                             <CheckCircle2 size={12} />
                             Fait à {task.executionTime || '--:--'} • {task.executedBy || task.practitionerName || 'Infirmier'}
@@ -1617,6 +1630,60 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
                           <span className="inline-flex items-center gap-1 px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-xl text-[10px] font-black">
                             <Clock size={12} /> En attente (Soins Infirmiers)
                           </span>
+                        )}
+                        {!isCancelled && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={!guard.editable}
+                              title={guard.editable ? 'Modifier ce soin' : guard.lockReason}
+                              onClick={() => guard.editable && setEditingNursingTask(task)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-black border transition-colors ${
+                                guard.editable
+                                  ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 cursor-pointer'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-70'
+                              }`}
+                            >
+                              <Edit3 size={11} />
+                              <span>Modifier</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={cancellingNursingTaskId === task.id}
+                              onClick={async () => {
+                                const isPaid = guard.isPaid;
+                                if (!isPaid) {
+                                  if (!window.confirm(`Supprimer le soin « ${task.actName || task.actType} » ? Les consommables liés seront retournés en stock et la facturation Caisse mise à jour.`)) return;
+                                }
+                                const reason = isPaid
+                                  ? window.prompt("Motif d'annulation (alerte Avoir Caisse + retour stock) :", 'Erreur de prescription')
+                                  : 'Suppression en Hospitalisation';
+                                if (reason === null) return;
+                                setCancellingNursingTaskId(task.id);
+                                try {
+                                  const res = await cancelPrescribedItemWithRefund({
+                                    kind: 'SOIN',
+                                    docId: task.id,
+                                    item: task,
+                                    reason,
+                                    user: currentUser,
+                                  });
+                                  window.dispatchEvent(new CustomEvent('app-notification', {
+                                    detail: {
+                                      message: `✓ Soin ${isPaid ? 'annulé (Avoir Caisse)' : 'supprimé'}${res.restoredCount > 0 ? ` • ${res.restoredCount} article(s) retourné(s) en stock` : ''}.`,
+                                      type: 'success',
+                                    },
+                                  }));
+                                } finally {
+                                  setCancellingNursingTaskId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-black transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {guard.isPaid ? <Ban size={11} /> : <Trash2 size={11} />}
+                              <span>{cancellingNursingTaskId === task.id ? '...' : guard.isPaid ? 'Annuler (Avoir)' : 'Supprimer'}</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -2077,6 +2144,12 @@ export const PatientBedWorkspace: React.FC<PatientBedWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      <EditPrescribedItemModal
+        target={editingNursingTask ? { kind: 'SOIN', rawDoc: editingNursingTask } : null}
+        onClose={() => setEditingNursingTask(null)}
+        user={currentUser}
+      />
 
       <TransferConfirmationModal
         isOpen={Boolean(pendingTransferTarget)}

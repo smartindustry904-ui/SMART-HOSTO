@@ -1,5 +1,5 @@
 import { db, sanitizeData } from '../firebase';
-import { collection, doc, getDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import { User, EstablishmentConfig } from '../../types';
 import { getActiveTenantId, belongsToTenant, stampTenantData } from './tenant';
 
@@ -236,5 +236,203 @@ export async function deductConsumablesForAct({
   } catch (err) {
     console.warn('deductConsumablesForAct failed:', err);
     return { deductedCount: 0, lowStockItems: [] };
+  }
+}
+
+export interface RestoreConsumablesParams {
+  sourceDocCollection: 'nursing_acts' | 'lab_requests' | 'pending_prescriptions' | 'payment_requests';
+  sourceDocId: string;
+  user?: User | null;
+  establishment?: EstablishmentConfig | null;
+  moduleSource?: string;
+  patientId?: string;
+  patientName?: string;
+  reason?: string;
+  fallbackItems?: Array<{ id?: string; produit_id?: string; medicationId?: string; name?: string; quantity?: number; quantite_unite_base_totale?: number }>;
+}
+
+/**
+ * Reverses previously deducted consumables (`hospital_consumables`) and medications (`pharmacy_inventory`)
+ * when a prescribed soin, lab exam, or medication is cancelled/deleted.
+ * Uses `mouvements_stock` (SORTIE -> ENTREE) with strict idempotency (`stock_restored = true`).
+ */
+export async function restoreConsumablesForAct({
+  sourceDocCollection,
+  sourceDocId,
+  user,
+  establishment,
+  moduleSource = 'Hospitalisation',
+  patientId = '',
+  patientName = '',
+  reason = 'Annulation / Suppression prescription',
+  fallbackItems = [],
+}: RestoreConsumablesParams): Promise<{ restoredCount: number }> {
+  if (!sourceDocCollection || !sourceDocId) return { restoredCount: 0 };
+  const activeTenantId = getActiveTenantId(user, establishment);
+
+  try {
+    const srcRef = doc(db, sourceDocCollection, sourceDocId);
+    const srcSnap = await getDoc(srcRef);
+    const srcData = srcSnap.exists() ? (srcSnap.data() as any) : null;
+    if (srcData?.stock_restored === true) {
+      return { restoredCount: 0 };
+    }
+
+    const mvtSnap = await getDocs(
+      query(collection(db, 'mouvements_stock'), where('sourceDocId', '==', sourceDocId))
+    );
+    const allMvts = mvtSnap.docs
+      .map(d => ({ id: d.id, ...d.data() } as any))
+      .filter(m => belongsToTenant(m, activeTenantId));
+
+    const alreadyReversed = allMvts.some(
+      m => m.type === 'ENTREE' && m.subType === 'RETOUR_ANNULATION'
+    );
+    if (alreadyReversed) {
+      return { restoredCount: 0 };
+    }
+
+    const sortieMvts = allMvts.filter(m => m.type === 'SORTIE' && m.itemId && m.stockCollection);
+    const batch = writeBatch(db);
+    const nowIso = new Date().toISOString();
+    let restoredCount = 0;
+
+    if (sortieMvts.length > 0) {
+      for (const mvt of sortieMvts) {
+        const colName = mvt.stockCollection as 'hospital_consumables' | 'pharmacy_inventory';
+        const qty = Math.max(0, Number(mvt.quantity || 0));
+        if (!colName || !mvt.itemId || qty <= 0) continue;
+
+        const itemRef = doc(db, colName, String(mvt.itemId));
+        const itemSnap = await getDoc(itemRef);
+        if (!itemSnap.exists()) continue;
+
+        const stockDoc = itemSnap.data() as any;
+        const currentStock = Number(
+          stockDoc.stock_actuel_base ?? stockDoc.stock ?? stockDoc.stockInitial ?? stockDoc.quantite ?? 0
+        );
+        const nextStock = currentStock + qty;
+
+        batch.update(itemRef, sanitizeData({
+          stock: nextStock,
+          stock_actuel_base: nextStock,
+          stockInitial: nextStock,
+          quantite: nextStock,
+          lastUpdated: nowIso,
+        }));
+
+        const revRef = doc(collection(db, 'mouvements_stock'));
+        batch.set(revRef, sanitizeData(stampTenantData({
+          id: revRef.id,
+          type: 'ENTREE',
+          subType: 'RETOUR_ANNULATION',
+          stockCollection: colName,
+          itemId: String(mvt.itemId),
+          itemName: mvt.itemName || stockDoc.nom || stockDoc.name || stockDoc.nomCommercial || String(mvt.itemId),
+          quantity: qty,
+          selectedUnitLabel: mvt.selectedUnitLabel || stockDoc.unite_base_label || 'Unité',
+          conversionFactor: 1,
+          packagingSummary: `+${qty} ${mvt.selectedUnitLabel || stockDoc.unite_base_label || 'Unité'} (Retour annulation)`,
+          previousStock: currentStock,
+          newStock: nextStock,
+          visite_id: mvt.visite_id || srcData?.visite_id || '',
+          acte_id: mvt.acte_id || '',
+          acte_name: mvt.acte_name || '',
+          user_id: user?.id || '',
+          user_name: user?.name || user?.username || moduleSource,
+          patientId: patientId || mvt.patientId || srcData?.patientId || '',
+          patientName: patientName || mvt.patientName || srcData?.patientName || '',
+          moduleSource,
+          sourceDocCollection,
+          sourceDocId,
+          reason,
+          createdAt: nowIso,
+        }, user, establishment)));
+
+        restoredCount++;
+      }
+    } else if (
+      sourceDocCollection === 'pending_prescriptions' &&
+      (srcData?.stock_deduit === true || srcData?.isDelivered === true || ['DELIVERED', 'DISPENSED', 'DÉLIVRÉ', 'SERVI'].includes(String(srcData?.status || '').toUpperCase())) &&
+      Array.isArray(fallbackItems) &&
+      fallbackItems.length > 0
+    ) {
+      // Fallback for pharmacy prescriptions dispensed directly without a sourceDocId movement tag
+      const pharmSnap = await getDocs(collection(db, 'pharmacy_inventory'));
+      const pharmDocs = pharmSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(d => belongsToTenant(d, activeTenantId));
+
+      for (const it of fallbackItems) {
+        const pid = String(it.produit_id || it.medicationId || it.id || '').trim();
+        const qty = Math.max(0, Number(it.quantite_unite_base_totale ?? it.quantity ?? 1));
+        if (qty <= 0) continue;
+        const match: any =
+          (pid ? pharmDocs.find((p: any) => p.id === pid) : null) ||
+          (it.name
+            ? pharmDocs.find((p: any) =>
+                String(p.name || p.nomCommercial || p.nom || '')
+                  .toLowerCase()
+                  .includes(String(it.name).split('(')[0].trim().toLowerCase())
+              )
+            : null);
+        if (!match) continue;
+
+        const currentStock = Number(match.stock_actuel_base ?? match.stock ?? match.stockInitial ?? match.quantite ?? 0);
+        const nextStock = currentStock + qty;
+        batch.update(doc(db, 'pharmacy_inventory', match.id), sanitizeData({
+          stock: nextStock,
+          stock_actuel_base: nextStock,
+          stockInitial: nextStock,
+          quantite: nextStock,
+          lastUpdated: nowIso,
+        }));
+
+        const revRef = doc(collection(db, 'mouvements_stock'));
+        batch.set(revRef, sanitizeData(stampTenantData({
+          id: revRef.id,
+          type: 'ENTREE',
+          subType: 'RETOUR_ANNULATION',
+          stockCollection: 'pharmacy_inventory',
+          itemId: match.id,
+          itemName: match.name || match.nomCommercial || it.name || match.id,
+          quantity: qty,
+          selectedUnitLabel: match.unite_base_label || 'Unité',
+          conversionFactor: 1,
+          packagingSummary: `+${qty} ${match.unite_base_label || 'Unité'} (Retour annulation)`,
+          previousStock: currentStock,
+          newStock: nextStock,
+          visite_id: srcData?.visite_id || '',
+          user_id: user?.id || '',
+          user_name: user?.name || user?.username || moduleSource,
+          patientId: patientId || srcData?.patientId || '',
+          patientName: patientName || srcData?.patientName || '',
+          moduleSource,
+          sourceDocCollection,
+          sourceDocId,
+          reason,
+          createdAt: nowIso,
+        }, user, establishment)));
+
+        restoredCount++;
+      }
+    }
+
+    if (srcSnap.exists()) {
+      batch.update(srcRef, sanitizeData({
+        stock_deduit: false,
+        stock_restored: restoredCount > 0,
+        stock_restored_at: nowIso,
+      }));
+    }
+
+    if (restoredCount > 0 || srcSnap.exists()) {
+      await batch.commit();
+    }
+
+    return { restoredCount };
+  } catch (err) {
+    console.warn('restoreConsumablesForAct failed:', err);
+    return { restoredCount: 0 };
   }
 }
