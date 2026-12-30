@@ -17,6 +17,7 @@ import { getActiveTenantId, belongsToTenant } from '../../src/utils/tenant';
 import { isStatusTermine, isStatusPrelevementFait } from '../../src/utils/labStatus';
 import { printElementDirectly } from '../../src/utils/print';
 import { useHospitalBranding } from '../../src/utils/hospitalBranding';
+import { useSettings } from '../../hooks/useSettings';
 import { PrintableHeader } from './PrintableHeader';
 
 interface ClinicalFeedbackProps {
@@ -163,7 +164,11 @@ export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
   linkedRequest,
   onClose,
 }) => {
-  const branding = useHospitalBranding(undefined, result?.hospital_id || result?.clinicId || getActiveTenantId());
+  const { establishment } = useSettings();
+  const branding = useHospitalBranding(
+    establishment,
+    result?.hospital_id || result?.clinicId || establishment?.hospital_id || establishment?.tenantId || getActiveTenantId()
+  );
   if (!result) return null;
 
   const { examTitle, paramsList, conclusion } = extractLabResultNormalized(result);
