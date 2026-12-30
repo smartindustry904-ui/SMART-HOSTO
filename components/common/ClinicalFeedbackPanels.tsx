@@ -39,9 +39,14 @@ const matchesPatientOrVisit = (docData: any, cleanIds: Set<string>, visiteId?: s
 
 const isValueAbnormal = (param: any): boolean => {
   if (!param) return false;
-  if (param.isAbnormal === true || param.abnormal === true || param.horsNorme === true) return true;
+  if (param.isAbnormal === true || param.isAnormal === true || param.abnormal === true || param.horsNorme === true) return true;
   const flag = String(param.flag || param.interpretation || param.status || '').toUpperCase();
   if (['HIGH', 'LOW', 'ABNORMAL', 'ANORMAL', 'CRITIQUE', 'POSITIF', 'POSITIVE', 'H', 'L'].includes(flag)) {
+    return true;
+  }
+  const valStr = String(param.valeur ?? param.value ?? '').trim().toUpperCase();
+  const refStr = String(param.valeurReference ?? param.valeursNormales ?? param.referenceRange ?? '').trim().toUpperCase();
+  if ((valStr === 'POSITIF' || valStr === 'POSITIVE') && (!refStr || refStr.includes('NÉGATIF') || refStr.includes('NEGATIF'))) {
     return true;
   }
   const valNum = parseFloat(String(param.valeur ?? param.value ?? '').replace(',', '.'));
@@ -51,6 +56,67 @@ const isValueAbnormal = (param: any): boolean => {
     if (!isNaN(minN) && !isNaN(maxN) && (valNum < minN || valNum > maxN)) return true;
   }
   return false;
+};
+
+const extractLabResultNormalized = (res: any) => {
+  if (!res) {
+    return { examTitle: 'Examen Biologique', paramsList: [] as any[], conclusion: '' };
+  }
+  const lignes: any[] = Array.isArray(res.lignes) ? res.lignes : [];
+  const ligneTitles = lignes
+    .map((l: any) => l?.examName || l?.examen || l?.nom || l?.name)
+    .filter(Boolean);
+  const examTitle =
+    res.examen ||
+    res.examName ||
+    res.nomExamen ||
+    (ligneTitles.length > 0 ? Array.from(new Set(ligneTitles)).join(', ') : 'Examen Biologique');
+
+  let paramsList: any[] = [];
+  if (Array.isArray(res.parametres) && res.parametres.length > 0) {
+    paramsList = res.parametres;
+  } else if (Array.isArray(res.parameters) && res.parameters.length > 0) {
+    paramsList = res.parameters;
+  } else if (Array.isArray(res.results) && res.results.length > 0) {
+    paramsList = res.results;
+  } else if (Array.isArray(res.values) && res.values.length > 0) {
+    paramsList = res.values;
+  } else if (lignes.length > 0) {
+    const showGroupPrefix = lignes.length > 1;
+    lignes.forEach((l: any) => {
+      const subParams: any[] = Array.isArray(l?.parametres)
+        ? l.parametres
+        : Array.isArray(l?.parameters)
+        ? l.parameters
+        : [];
+      const grpName = l?.examName || l?.examen || l?.nom || '';
+      subParams.forEach((p: any) => {
+        paramsList.push({
+          ...p,
+          _examGroup: showGroupPrefix ? grpName : '',
+        });
+      });
+    });
+  }
+
+  const conclusionParts: string[] = [];
+  const topConc = res.commentaireGlobal || res.interpretation || res.conclusion || res.commentaire;
+  if (topConc && String(topConc).trim()) {
+    conclusionParts.push(String(topConc).trim());
+  }
+  lignes.forEach((l: any) => {
+    const c = l?.conclusion || l?.interpretation || l?.commentaire;
+    if (c && String(c).trim()) {
+      const lbl = l?.examName || l?.examen || '';
+      conclusionParts.push(lbl && lignes.length > 1 ? `${lbl} : ${String(c).trim()}` : String(c).trim());
+    }
+  });
+
+  return {
+    examTitle,
+    paramsList,
+    conclusion: Array.from(new Set(conclusionParts)).join('\n'),
+  };
 };
 
 const resolveAnomalyBadge = (param: any): { label: string; isAbnormal: boolean; cls: string } => {
@@ -97,17 +163,13 @@ export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
 }) => {
   if (!result) return null;
 
-  const examTitle = result.examen || result.examName || result.nomExamen || 'Examen Biologique';
-  const paramsList: any[] = Array.isArray(result.parametres)
-    ? result.parametres
-    : (Array.isArray(result.parameters) ? result.parameters : (Array.isArray(result.results) ? result.results : []));
+  const { examTitle, paramsList, conclusion } = extractLabResultNormalized(result);
 
   const prescribedAt = linkedRequest?.createdAt || result.datePrescription || result.createdAt;
   const sampledAt = linkedRequest?.sampledAt || linkedRequest?.prelevementAt || result.datePrelevement || result.sampledAt;
   const validatedAt = result.dateValidation || result.validatedAt || result.updatedAt || result.createdAt;
   const prescriberName = linkedRequest?.doctorName || linkedRequest?.doctor || result.prescriberName || result.medecinPrescripteur || result.doctorName || 'Non renseigné';
   const techName = result.validatedBy || result.technicianName || result.practitionerName || 'Laborantin';
-  const conclusion = result.interpretation || result.conclusion || result.commentaire || '';
 
   const fmtDateTime = (val?: string) => {
     if (!val) return '—';
@@ -208,12 +270,16 @@ export const LabResultDetailModal: React.FC<LabResultDetailModalProps> = ({
                   paramsList.map((p: any, idx: number) => {
                     const badge = resolveAnomalyBadge(p);
                     const label = p.nom || p.name || p.parameter || `Paramètre ${idx + 1}`;
-                    const val = p.valeur ?? p.value ?? '—';
+                    const rawVal = p.valeur ?? p.value;
+                    const val = rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? rawVal : '—';
                     const unit = p.unite || p.unit || '—';
-                    const refRange = p.valeursNormales || p.referenceRange || (p.min !== undefined && p.max !== undefined ? `${p.min} – ${p.max}` : '—');
+                    const refRange = p.valeursNormales || p.valeurReference || p.referenceRange || (p.min !== undefined && p.max !== undefined ? `${p.min} – ${p.max}` : '—');
                     return (
                       <tr key={idx} className={badge.isAbnormal ? 'bg-rose-50/70' : idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                        <td className="px-4 py-2.5 font-bold text-slate-900">{label}</td>
+                        <td className="px-4 py-2.5 font-bold text-slate-900">
+                          {p._examGroup ? <span className="text-[10px] font-black text-purple-600 block">{p._examGroup}</span> : null}
+                          {label}
+                        </td>
                         <td className={`px-4 py-2.5 text-right font-mono font-black ${badge.isAbnormal ? 'text-rose-700 text-sm' : 'text-slate-900'}`}>
                           {val}
                         </td>
@@ -361,11 +427,8 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
             Résultats Validés (TERMINÉ)
           </p>
           {completedResults.map((res) => {
-            const paramsList: any[] = Array.isArray(res.parametres)
-              ? res.parametres
-              : (Array.isArray(res.parameters) ? res.parameters : (Array.isArray(res.results) ? res.results : []));
+            const { examTitle, paramsList, conclusion: cardConclusion } = extractLabResultNormalized(res);
             const hasAnyAbnormal = paramsList.some(isValueAbnormal) || Boolean(res.isAbnormal);
-            const examTitle = res.examen || res.examName || res.nomExamen || 'Examen Biologique';
             const validatedAt = res.dateValidation || res.validatedAt || res.updatedAt || res.createdAt;
             const validatedAtStr = validatedAt ? new Date(validatedAt).toLocaleString('fr-FR') : (res.date || '--');
             const techName = res.validatedBy || res.technicianName || res.practitionerName || 'Technicien Labo';
@@ -411,9 +474,10 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
                     {paramsList.map((p: any, idx: number) => {
                       const abnormal = isValueAbnormal(p);
                       const label = p.nom || p.name || p.parameter || `Paramètre ${idx + 1}`;
-                      const val = p.valeur ?? p.value ?? '-';
+                      const rawVal = p.valeur ?? p.value;
+                      const val = rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? rawVal : '-';
                       const unit = p.unite || p.unit || '';
-                      const refRange = p.valeursNormales || p.referenceRange || (p.min !== undefined && p.max !== undefined ? `${p.min} - ${p.max}` : '');
+                      const refRange = p.valeursNormales || p.valeurReference || p.referenceRange || (p.min !== undefined && p.max !== undefined ? `${p.min} - ${p.max}` : '');
                       return (
                         <div
                           key={idx}
@@ -442,10 +506,10 @@ export const LiveLabResultsPanel: React.FC<ClinicalFeedbackProps> = ({
                   </p>
                 )}
 
-                {(res.interpretation || res.conclusion || res.commentaire) && (
-                  <div className="p-2.5 bg-white rounded-xl border border-slate-200/80 text-xs text-slate-700">
+                {cardConclusion && (
+                  <div className="p-2.5 bg-white rounded-xl border border-slate-200/80 text-xs text-slate-700 whitespace-pre-line">
                     <span className="font-black text-slate-900 uppercase text-[10px] mr-1.5">Interprétation :</span>
-                    {res.interpretation || res.conclusion || res.commentaire}
+                    {cardConclusion}
                   </div>
                 )}
               </div>
