@@ -18,7 +18,8 @@ import {
   query,
   where,
   arrayUnion,
-  limit
+  limit,
+  orderBy
 } from 'firebase/firestore';
 
 const app = express();
@@ -1972,10 +1973,13 @@ async function getRecentConversationHistory(
     .filter(l => l.phone && phonesMatch(l.phone, clean))
     .slice(0, 20);
 
-  // 2. If memory is thin (e.g. after restart), fetch recent logs from Firestore
+  // 2. If memory is thin (e.g. after restart), fetch most recent logs from Firestore
   if (candidates.length < 4) {
     try {
-      const snap = await withFastTimeout(getDocs(query(collection(db, 'whatsapp_logs'), limit(40))), 1500);
+      const snap = await withFastTimeout(
+        getDocs(query(collection(db, 'whatsapp_logs'), orderBy('createdAt', 'desc'), limit(120))),
+        2000
+      );
       const fsLogs = snap.docs
         .map(d => d.data() as any)
         .filter(d => d && d.phone && phonesMatch(d.phone, clean));
@@ -2001,6 +2005,7 @@ async function getRecentConversationHistory(
     const trimmed = c.message.trim();
     if (trimmed.startsWith('[DOCUMENT ENVOYÉ]')) return false;
     if (trimmed.startsWith('[DOCUMENT ENVOYE]')) return false;
+    if (trimmed.startsWith('[NOTE VOCALE AUDIO ENVOY')) return false;
     if (trimmed.startsWith('🔒 *Accès Restreint')) return false;
     return true;
   });
@@ -2009,6 +2014,7 @@ async function getRecentConversationHistory(
   const recent = filtered.slice(-limitCount);
 
   // Group into strictly alternating turns for Gemini: user -> model -> user -> model
+  // Preserve leading outbound messages (e.g. campaign cards/notifications) so the AI sees what the user is replying to
   const turns: Array<{ role: 'user' | 'model'; text: string }> = [];
 
   for (const item of recent) {
@@ -2016,6 +2022,9 @@ async function getRecentConversationHistory(
     if (turns.length === 0) {
       if (role === 'user') {
         turns.push({ role, text: item.message });
+      } else {
+        turns.push({ role: 'user', text: "[Contexte : message récemment envoyé par l'établissement]" });
+        turns.push({ role: 'model', text: item.message });
       }
     } else {
       const lastRole = turns[turns.length - 1].role;
@@ -3506,8 +3515,15 @@ async function generateStaffAgentReply(
 
   // Build multi-turn conversational history for continuous contextual memory
   const historyTurns = await getRecentConversationHistory(staffDoc?.phone || staffDoc?.id || '', 8);
+  const clinicDisplayName = (config.hospitalName || ctx?.hospital?.name || 'SMART-HOSTO').trim();
+  const staffConversationalRules =
+    `\n\nRÈGLES DE CONVERSATION NATURELLE & IDENTITÉ :\n` +
+    `- Établissement actif : *${clinicDisplayName}*. Signe toujours au nom de _${clinicDisplayName}_ (et non "SMART-HOSTO SIH" lorsque l'établissement a son propre nom).\n` +
+    `- Si le membre du personnel envoie un simple emoji (🙏, 👍, ❤️, 😊), un remerciement ("Merci", "Bien reçu"), des vœux ("Bonne année", "Meilleurs vœux") ou une salutation simple ("Bonjour", "Bonsoir", "Salut"), réponds de façon chaleureuse, naturelle et brève (1 à 2 phrases) en tenant compte du dernier message envoyé dans l'historique (par exemple une carte de vœux ou une notification).\n` +
+    `- NE DUMPE JAMAIS un tableau de bord complet (commissions, hospitalisations, ruptures de stock, menu d'options) sauf si la personne demande explicitement un bilan, ses commissions, les stocks, les patients ou un rapport.`;
+
   const fullSystemPrompt =
-    `${config.systemPrompt || DEFAULT_WHATSAPP_SYSTEM_PROMPT}\n\n` +
+    `${config.systemPrompt || DEFAULT_WHATSAPP_SYSTEM_PROMPT}${staffConversationalRules}\n\n` +
     `CONTEXTE TEMPS RÉEL DE L'HÔPITAL ET DU MEMBRE DU PERSONNEL CONNECTÉ (JSON) :\n${JSON.stringify(ctx, null, 2)}`;
 
   // 1. Primary AI Engine: NVIDIA Nemotron 3.5 via NVIDIA NIM
@@ -3525,7 +3541,7 @@ async function generateStaffAgentReply(
       apiKey: nvidiaKey,
       primaryModel: config.nvidiaModel,
       messages: nimMessages,
-      temperature: 0.25,
+      temperature: 0.45,
       maxTokens: 2048
     });
 
@@ -3565,7 +3581,7 @@ async function generateStaffAgentReply(
       system_instruction: { parts: [{ text: fullSystemPrompt }] },
       contents: contentsPayload,
       generationConfig: {
-        temperature: 0.25,
+        temperature: 0.45,
         maxOutputTokens: 2048
       }
     };
@@ -6827,8 +6843,8 @@ app.post(['/api/whatsapp/webhook', '/whatsapp/webhook'], async (req, res) => {
               phoneNumberId: config.phoneNumberId
             });
 
-            // If voice note was received or voice is enabled in settings, also send the audio voice note
-            if ((isVoiceMessage || config.voiceEnabled) && config.phoneNumberId && config.accessToken) {
+            // Only reply with an audio voice note when the staff member actually sent a voice note
+            if (isVoiceMessage && config.voiceEnabled !== false && config.phoneNumberId && config.accessToken) {
               try {
                 const speechBuf = await synthesizeSpeechAudio(
                   reply,
